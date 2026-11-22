@@ -7,6 +7,7 @@ import java.time.Instant
 import javax.sql.DataSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import net.kigawa.kivra.config.DatabaseConfig
@@ -25,6 +26,7 @@ internal fun newDbStore(
     runHard: String? = "1000",
     hard: String = "10000",
     database: Database = db.database,
+    daily: String? = null,
 ): DbBudgetStore {
     val h = BigDecimal(hard)
     return DbBudgetStore(
@@ -33,6 +35,7 @@ internal fun newDbStore(
         tenantLimit = BudgetLimit(h, soft = h.multiply(BigDecimal("0.8")), currency = "JPY"),
         runLimit = runHard?.let { BudgetLimit(BigDecimal(it), currency = "JPY") },
         clock = clock,
+        dailyLimit = daily?.let { BudgetLimit(BigDecimal(it), currency = "JPY") },
     )
 }
 
@@ -68,6 +71,57 @@ class DbBudgetStoreContractTest : BudgetPortContract() {
 /** DB-only behaviour: periods, rounding, rollback, restart. */
 class DbBudgetStoreTest {
     private val t = BUDGET_TENANT
+
+    @Test
+    fun `daily limit uses the stored override including null and falls back to the environment after clear`() = TestDb().use { db ->
+        val clock = MutableClock(Instant.parse("2026-11-14T01:00:00Z"))
+        val store = newDbStore(db, clock, daily = "100")
+        assertEquals("env", store.operatorStatus().dailyLimitSource)
+        assertEquals(BigDecimal("100"), store.operatorStatus().daily?.limitJpy)
+
+        store.setDailyLimit(BigDecimal("200"), "first")
+        store.setDailyLimit(BigDecimal("300"), "second")
+        val fresh = newDbStore(db, clock, daily = "100")
+        assertEquals("db", fresh.operatorStatus().dailyLimitSource)
+        assertEquals(BigDecimal("300"), fresh.operatorStatus().daily?.limitJpy)
+        transaction(db.database) {
+            val actor = execQuery("SELECT updated_by FROM tenant_budget_settings WHERE tenant_id = ?", t) { it.getString(1) }.single()
+            assertEquals("second", actor)
+            execUpdate("UPDATE tenant_budget_settings SET daily_limit_jpy = NULL WHERE tenant_id = ?", t)
+        }
+        assertEquals("none", fresh.operatorStatus().dailyLimitSource)
+        assertNull(fresh.operatorStatus().daily)
+        assertNull(fresh.admission(listOf(t), jpy("400")))
+        assertEquals(ReserveResult.Reserved, fresh.reserve("without-daily", listOf(t), jpy("400")))
+
+        fresh.clearDailyLimit()
+        fresh.clearDailyLimit()
+        assertEquals("env", store.operatorStatus().dailyLimitSource)
+        assertEquals(BigDecimal("100"), store.operatorStatus().daily?.limitJpy)
+        assertEquals("none", newDbStore(db, clock).operatorStatus().dailyLimitSource)
+    }
+
+    @Test
+    fun `changing the daily limit affects new admissions and keeps the scopes of an open reservation`() = TestDb().use { db ->
+        val clock = MutableClock(Instant.parse("2026-11-14T01:00:00Z"))
+        val store = newDbStore(db, clock, daily = "100")
+        assertEquals(ReserveResult.Reserved, store.reserve("open", listOf(t), jpy("70")))
+        store.setDailyLimit(BigDecimal("75"), "operator")
+        val dailyScope = t + DbBudgetStore.DAILY_SUFFIX
+        assertEquals(dailyScope, store.admission(listOf(t), jpy("6"))?.scopeId)
+        assertEquals(BudgetDenial.BUDGET, assertIs<ReserveResult.Denied>(store.reserve("denied", listOf(t), jpy("6"))).code)
+        assertSame("70", store.operatorStatus().daily!!.reservedJpy)
+
+        store.clearDailyLimit()
+        store.commit("open", jpy("65"))
+        assertEquals(ReserveResult.Reserved, store.reserve("after-clear", listOf(t), jpy("35")))
+        assertSame("65", store.operatorStatus().daily!!.committedJpy)
+
+        store.setDailyLimit(BigDecimal("150"), "operator")
+        store.recordSpend("coding:one", jpy("40"), unpriced = false)
+        assertSame("105", store.operatorStatus().daily!!.committedJpy)
+        assertEquals(dailyScope, store.admission(listOf(t), jpy("11"))?.scopeId)
+    }
 
     @Test
     fun `a new JST month starts at zero, carries nothing over, and a month-crossing commit settles in its own month`() {

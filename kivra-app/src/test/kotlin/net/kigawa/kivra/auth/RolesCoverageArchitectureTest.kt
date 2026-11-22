@@ -80,6 +80,8 @@ class RolesCoverageArchitectureTest {
         "DELETE /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
         "GET /api/admin/budget/fx" to Permission.READ,
         "POST /api/admin/budget/acknowledge" to Permission.BUDGET_OVERRIDE,
+        "PUT /api/admin/budget/daily" to Permission.BUDGET_OVERRIDE,
+        "DELETE /api/admin/budget/daily" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-unbound-pr" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-stuck-developing" to Permission.BUDGET_OVERRIDE,
@@ -191,23 +193,25 @@ class RolesCoverageArchitectureTest {
         val found = registration.findAll(text).toList()
         found.mapIndexed { i, m ->
             val end = found.getOrNull(i + 1)?.range?.first ?: text.length
-            Registration(file, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", text.substring(m.range.first, end))
+            val body = text.substring(m.range.first, end).substringBefore("\n}")
+            Registration(file, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", body)
         }
     }
 
     /**
-     * The registration's text, followed by the text of the same file's functions it hands the call to (`name(deps, call)`). A route may share
-     * its handler with its alias (ADR 0022 PR-E2), so the permission is named in that function.
+     * The registration's text, followed by the same file's handlers (`name(deps, call)`) and shared permission gates
+     * (`call.name(identity, guard)`) it invokes.
      */
     private fun Registration.withHandlers(): String {
         val text = file.readText()
-        val called = Regex("\\b([a-z][A-Za-z]+)\\(deps, call\\)").findAll(body).map { it.groupValues[1] }.toSet()
+        val handlerCall = Regex("\\b(?:call\\.)?([a-z][A-Za-z]+)\\((?:deps, call|identity, guard)\\)")
+        val called = handlerCall.findAll(body).map { it.groupValues[1] }.toSet()
         return body + called.joinToString("") { name -> functionText(text, name) }
     }
 
-    /** The source of the top-level `private suspend fun name(` in [text], up to its closing brace in column 0; empty when there is none. */
+    /** The top-level private suspend function in [text], optionally on ApplicationCall, through its closing brace in column 0. */
     private fun functionText(text: String, name: String): String {
-        val start = Regex("(?m)^private suspend fun $name\\(").find(text)?.range?.first ?: return ""
+        val start = Regex("(?m)^private suspend fun (?:ApplicationCall\\.)?$name\\(").find(text)?.range?.first ?: return ""
         val end = Regex("(?m)^}$").find(text, start)?.range?.last ?: text.length - 1
         return text.substring(start, end + 1)
     }
@@ -341,7 +345,7 @@ class RolesCoverageArchitectureTest {
         "routes/SelfDevAdminRoutes.kt" to 3,
         // ADR 0010 追補 9: the Claude account registry resolves the Task API identity once per handler.
         "routes/ClaudeAccountRoutes.kt" to 1,
-        "routes/BudgetAdminRoutes.kt" to 3,
+        "routes/BudgetAdminRoutes.kt" to 4,
         "routes/RunExecutionRoutes.kt" to 1,
         "routes/AgentApiRoutes.kt" to 1,
         "mcp/McpRoutes.kt" to 2,

@@ -47,8 +47,8 @@ import org.slf4j.LoggerFactory
  *   in a cycle. The other rows are locked after the tenant rows, in the order of [lockOrder]: project rows first, then run
  *   rows, each sorted by (scope id, period). A change of a project's limit takes the tenant lock too, so it is ordered with
  *   every admission.
- * - Period rows are created in their own short transaction before the locked transaction, so an insert never waits on
- *   the locked transaction. A concurrent creation of the same row is a duplicate key and is ignored.
+ * - Tenant, project and run period rows are created before the locked transaction. Concurrent duplicate inserts are ignored.
+ *   Daily period rows are created under the tenant lock, once the effective daily limit is known.
  * - A reservation is inserted in the same transaction as the check that admitted it. An exception rolls back the
  *   whole operation: no partial reservation remains. Any failure of reserve / admission / softExceeded is a denial
  *   with [BudgetDenial.STORE_UNAVAILABLE] (fail closed).
@@ -61,7 +61,7 @@ import org.slf4j.LoggerFactory
  * on every scope of its path until an operator releases it with [acknowledgeUnpriced] (ADR 0003). The charged amount is kept
  * in `budget_reservations.amount_micro_yen`, so a release computes the correction from what is actually charged.
  *
- * Limits are fixed at construction. The database user only needs DML: nothing here issues DDL.
+ * The database user only needs DML: nothing here issues DDL.
  */
 class DbBudgetStore(
     private val database: Database,
@@ -71,7 +71,7 @@ class DbBudgetStore(
     private val clock: Clock = Clock.systemUTC(),
     private val reservationTtl: Duration = Duration.ofMinutes(5),
     /**
-     * The tenant's daily hard limit (JST calendar day, scope `<tenant>:daily`), or null for none. When set, every charge to the tenant also
+     * The environment default for the daily hard limit (JST calendar day, scope `<tenant>:daily`). When set, every charge to the tenant also
      * counts against its day, and a reservation is refused when the day would exceed it. Charged the same way as the monthly limit.
      */
     private val dailyLimit: BudgetLimit? = null,
@@ -106,18 +106,18 @@ class DbBudgetStore(
     }
 
     override fun admission(requested: List<String>, amount: BudgetAmount?): ReserveResult.Denied? {
-        val scopes = withDaily(requested)
-        preDenial(scopes, amount)?.let { return it }
+        preDenial(requested, amount)?.let { return it }
         val micro = microOf(amount!!)
         return try {
             transaction<ReserveResult.Denied?>(database) {
                 val now = clock.instant()
                 lockTenant()
                 expireDue(now)
-                admissionDenial(scopes, micro, now)
+                val daily = effectiveDailyLimit().limit
+                admissionDenial(withDaily(requested, daily), micro, now, daily)
             }
         } catch (e: Exception) {
-            storeUnavailable(scopes)
+            storeUnavailable(requested)
         }
     }
 
@@ -139,18 +139,20 @@ class DbBudgetStore(
     }
 
     override fun reserve(key: String, requested: List<String>, amount: BudgetAmount?): ReserveResult {
-        val scopes = withDaily(requested)
-        preDenial(scopes, amount)?.let { return it }
+        preDenial(requested, amount)?.let { return it }
         val micro = microOf(amount!!)
         return try {
             val now = clock.instant()
-            ensurePeriodRows(scopes, now)
+            ensurePeriodRows(requested.filterNot { it == dailyScopeId() }, now)
             transaction<ReserveResult>(database) {
                 lockTenant()
                 expireDue(clock.instant())
                 if (reservationExists(key)) return@transaction ReserveResult.Denied("", "duplicate reservation key", BudgetDenial.BUDGET)
-                val denial = admissionDenial(scopes, micro, now)
+                val daily = effectiveDailyLimit().limit
+                val scopes = withDaily(requested, daily)
+                val denial = admissionDenial(scopes, micro, now, daily)
                 if (denial != null) return@transaction denial
+                if (daily != null) ensureDailyPeriod(now, daily)
                 val createdAt = utcNow(clock)
                 execUpdate(
                     "INSERT INTO budget_reservations (reservation_key, amount_micro_yen, state, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -166,7 +168,7 @@ class DbBudgetStore(
                 ReserveResult.Reserved
             }
         } catch (e: Exception) {
-            storeUnavailable(scopes)
+            storeUnavailable(requested)
         }
     }
 
@@ -232,16 +234,18 @@ class DbBudgetStore(
         val micro = (if (amount.currency == tenantLimit.currency && amount.unit == tenantLimit.unit) microOrNull(amount) else null)
             ?: return SpendOutcome(SpendResult.FAILURE)
         // The tenant always; the project too when the Run has one (ADR 0022 PR-E). The project's limit does not gate a booking.
-        val scopes = withDaily(listOfNotNull(tenantScope, projectId?.let { projectScope(it) }))
-        ensurePeriodRows(scopes, clock.instant())
+        val requested = listOfNotNull(tenantScope, projectId?.let { projectScope(it) })
         return try {
+            val now = clock.instant()
+            ensurePeriodRows(requested, now)
             transaction<SpendOutcome>(database) {
                 lockTenant()
                 expireDue(clock.instant())
                 if (reservationExists(key)) return@transaction SpendOutcome(SpendResult.ALREADY_RECORDED)
-                val now = clock.instant()
-                val pairs = scopes.map { it to periodFor(it, now) }
+                val daily = effectiveDailyLimit().limit
+                val pairs = withDaily(requested, daily).map { it to periodFor(it, now) }
                 lockScopeRows(pairs)
+                if (daily != null) ensureDailyPeriod(now, daily)
                 val at = utcNow(clock)
                 execUpdate(
                     "INSERT INTO budget_reservations (reservation_key, amount_micro_yen, state, expires_at, created_at, settled_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -374,6 +378,7 @@ class DbBudgetStore(
             """.trimIndent(),
             tenantScope, UNPRICED, LAPSED,
         ) { it.getLong(1) }.single()
+        val effectiveDaily = effectiveDailyLimit()
         BudgetOperatorStatus(
             period = period,
             limitJpy = tenantLimit.hard,
@@ -382,7 +387,8 @@ class DbBudgetStore(
             cliCommittedJpy = micro(cli),
             unpricedCount = count,
             unpriced = rows.take(UNPRICED_LIST_LIMIT),
-            daily = dailyLimit?.let { limit ->
+            dailyLimitSource = effectiveDaily.source,
+            daily = effectiveDaily.limit?.let { limit ->
                 // The current JST day only: a reservation or a charge on an earlier day is in its own period and is not shown here.
                 val day = periodFor(dailyScopeId(), now)
                 DailyBudgetStatus(
@@ -393,6 +399,33 @@ class DbBudgetStore(
                 )
             },
         )
+    }
+
+    /** Overrides the environment default under the same lock as admission. */
+    fun setDailyLimit(hardJpy: BigDecimal, operatorId: String) {
+        require(isValidDailyLimit(hardJpy)) { "daily limit must be a positive whole yen amount below 10^12" }
+        // Create a tenant period before locking so the first settings write has a tenant row to lock.
+        ensurePeriodRows(listOf(tenantScope), clock.instant())
+        transaction(database) {
+            lockTenant()
+            execUpdate(
+                """
+                INSERT INTO tenant_budget_settings (tenant_id, daily_limit_jpy, updated_at, updated_by) VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE daily_limit_jpy = VALUES(daily_limit_jpy),
+                    updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)
+                """.trimIndent(),
+                tenantScope, hardJpy.setScale(0), utcNow(clock), operatorId,
+            )
+        }
+    }
+
+    /** Removes the override. The next admission uses the environment default. */
+    fun clearDailyLimit() {
+        ensurePeriodRows(listOf(tenantScope), clock.instant())
+        transaction(database) {
+            lockTenant()
+            execUpdate("DELETE FROM tenant_budget_settings WHERE tenant_id = ?", tenantScope)
+        }
     }
 
     // ---- project budgets (ADR 0022 PR-E) -------------------------------------------------------------------------------
@@ -512,7 +545,7 @@ class DbBudgetStore(
         for (id in scopes) {
             val limit = when {
                 // A project limit is JPY, as the tenant's. Whether the project has a limit row is read in the locked transaction.
-                isProjectScope(id) -> tenantLimit
+                isProjectScope(id) || id == dailyScopeId() -> tenantLimit
                 else -> staticLimitFor(id) ?: return ReserveResult.Denied(id, "unknown budget scope", BudgetDenial.BUDGET_POLICY_MISSING)
             }
             if (a.currency != limit.currency || a.unit != limit.unit) {
@@ -528,8 +561,8 @@ class DbBudgetStore(
      * Must be called inside a transaction that holds the tenant lock. Missing period rows count as zero. A scope with no limit here
      * (a project whose limit row was removed after the path was chosen) is denied with BUDGET_POLICY_MISSING: fail closed.
      */
-    private fun Transaction.admissionDenial(scopes: List<String>, micro: Long, now: Instant): ReserveResult.Denied? {
-        val limits = scopes.associateWith { limitFor(it) }
+    private fun Transaction.admissionDenial(scopes: List<String>, micro: Long, now: Instant, daily: BudgetLimit?): ReserveResult.Denied? {
+        val limits = scopes.associateWith { if (it == dailyScopeId()) daily else limitFor(it) }
         limits.forEach { (id, limit) ->
             if (limit == null) return ReserveResult.Denied(id, "unknown budget scope", BudgetDenial.BUDGET_POLICY_MISSING)
         }
@@ -557,7 +590,7 @@ class DbBudgetStore(
     // ---- period rows and locks ---------------------------------------------------------------------------------------
 
     /**
-     * Creates missing period rows in their own transactions, so the locked transaction never waits on an insert. A row that already
+     * Creates missing non-daily period rows in their own transactions, so the locked transaction never waits on an insert. A row that already
      * exists is detected by a plain SELECT first, so the common path issues no INSERT (and so no duplicate-key error for the
      * transaction layer to log). Only a row that is missing is inserted; if another replica creates it in between, the duplicate
      * key is ignored as before.
@@ -569,16 +602,32 @@ class DbBudgetStore(
             try {
                 transaction(database) {
                     // The hard value is informational for a project (its limit is read from project_budgets); 0 when it has none.
-                    val hard = limitFor(id)?.let { microFloor(it.hard) } ?: 0L
-                    execUpdate(
-                        "INSERT INTO budget_periods (scope_id, period, hard_micro_yen, committed_micro_yen, unpriced_calls, created_at) VALUES (?, ?, ?, 0, 0, ?)",
-                        id, period, hard, utcNow(clock),
-                    )
+                    insertPeriod(id, period, limitFor(id))
                 }
             } catch (e: Exception) {
                 if (!e.isDuplicateKey()) throw e // a concurrent creation of the same row is fine
             }
         }
+    }
+
+    /** Daily rows are created only under the tenant lock, after resolving the active limit. */
+    private fun Transaction.ensureDailyPeriod(now: Instant, limit: BudgetLimit) {
+        val id = dailyScopeId()
+        val period = periodFor(id, now)
+        if (periodRow(id, period) != null) return
+        try {
+            insertPeriod(id, period, limit)
+        } catch (e: SQLException) {
+            // An older replica can still create the daily row outside the tenant lock.
+            if (!e.isDuplicateKey()) throw e
+        }
+    }
+
+    private fun Transaction.insertPeriod(id: String, period: String, limit: BudgetLimit?) {
+        execUpdate(
+            "INSERT INTO budget_periods (scope_id, period, hard_micro_yen, committed_micro_yen, unpriced_calls, created_at) VALUES (?, ?, ?, 0, 0, ?)",
+            id, period, limit?.let { microFloor(it.hard) } ?: 0L, utcNow(clock),
+        )
     }
 
     /** Locks every tenant period row (all months) in period order. Every operation takes this lock first. */
@@ -668,13 +717,13 @@ class DbBudgetStore(
     /** The limit of a scope that has one in the configuration (tenant, run). Project limits are in the database: see [limitFor]. */
     private fun staticLimitFor(scopeId: String): BudgetLimit? = when {
         scopeId == tenantScope -> tenantLimit
-        scopeId == dailyScopeId() -> dailyLimit
         scopeId.startsWith(RUN_PREFIX) -> runLimit
         else -> null
     }
 
     /** The limit of [scopeId] now, or null when it has none. A project's limit is read from `project_budgets` in the caller's transaction. */
     private fun Transaction.limitFor(scopeId: String): BudgetLimit? {
+        if (scopeId == dailyScopeId()) return effectiveDailyLimit().limit
         if (!isProjectScope(scopeId)) return staticLimitFor(scopeId)
         val row = projectBudgetRow(scopeId.removePrefix(PROJECT_PREFIX)) ?: return null
         return BudgetLimit(hard = row.monthlyLimitJpy, soft = row.monthlyLimitJpy.multiply(row.softRatio), currency = tenantLimit.currency, unit = tenantLimit.unit)
@@ -685,9 +734,24 @@ class DbBudgetStore(
     /** The tenant's daily scope (its id is never a project or run id). It is in use only when a daily limit is configured. */
     private fun dailyScopeId(): String = tenantScope + DAILY_SUFFIX
 
+    private data class EffectiveDailyLimit(val limit: BudgetLimit?, val source: String)
+
+    private fun Transaction.effectiveDailyLimit(): EffectiveDailyLimit {
+        val overrides = try {
+            execQuery("SELECT daily_limit_jpy FROM tenant_budget_settings WHERE tenant_id = ?", tenantScope) { it.getBigDecimal(1) }
+        } catch (e: SQLException) {
+            // The project backfill gate can leave the database at V51 until old rows are assigned.
+            if (e.sqlState != "42S02") throw e
+            emptyList()
+        }
+        if (overrides.isEmpty()) return EffectiveDailyLimit(dailyLimit, if (dailyLimit == null) "none" else "env")
+        val hard = overrides.single() ?: return EffectiveDailyLimit(null, "none")
+        return EffectiveDailyLimit(BudgetLimit(hard = hard, currency = tenantLimit.currency, unit = tenantLimit.unit), "db")
+    }
+
     /** [scopes] with the tenant's daily scope added when the tenant is charged and a daily limit is configured. */
-    private fun withDaily(scopes: List<String>): List<String> =
-        if (dailyLimit != null && tenantScope in scopes && dailyScopeId() !in scopes) scopes + dailyScopeId() else scopes
+    private fun withDaily(scopes: List<String>, limit: BudgetLimit?): List<String> =
+        if (limit != null && tenantScope in scopes && dailyScopeId() !in scopes) scopes + dailyScopeId() else scopes
 
     /**
      * The period a scope is charged to at [now]: the JST calendar day for the daily scope, the JST calendar month for the tenant and project
@@ -734,6 +798,9 @@ class DbBudgetStore(
         /** The most unpriced rows the operator screen lists. The count is still exact. */
         const val UNPRICED_LIST_LIMIT = 100
         const val PERIOD_ALL = "ALL"
+
+        internal fun isValidDailyLimit(hardJpy: BigDecimal): Boolean =
+            hardJpy.signum() > 0 && hardJpy < BigDecimal.TEN.pow(12) && hardJpy.stripTrailingZeros().scale() <= 0
 
         /** Appended to the tenant scope id for its daily scope. */
         const val DAILY_SUFFIX = ":daily"
@@ -788,6 +855,8 @@ data class BudgetOperatorStatus(
     val unpriced: List<UnpricedReservation>,
     /** The tenant's daily usage on the current JST day, or null when no daily limit is configured. */
     val daily: DailyBudgetStatus? = null,
+    /** Source of the active daily limit. A NULL DB override suppresses the environment default and reports "none". */
+    val dailyLimitSource: String = if (daily == null) "none" else "env",
 )
 
 /** The tenant's daily budget on one JST calendar day (scope `<tenant>:daily`). Amounts in yen. */

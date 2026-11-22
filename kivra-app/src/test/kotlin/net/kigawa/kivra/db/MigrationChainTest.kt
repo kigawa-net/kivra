@@ -81,17 +81,16 @@ internal val MIGRATION_FILES = mapOf(
     58 to "V58__selfdev_order_policy_8000.sql",
     59 to "V59__selfdev_order_assignments.sql",
     60 to "V60__project_chat_summaries.sql",
+    61 to "V61__tenant_budget_settings.sql",
 )
 /**
- * Versions left unused on purpose: a migration with one of these numbers is not written on this branch (V22 is reserved; V30 is left
- * for another change, and V31 is the auto-merge pause, ADR 0014 U-10). A change that takes V30 removes it from this set.
+ * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
  */
-internal val RESERVED_MIGRATION_VERSIONS: Set<Int> =
-    if (59 in MIGRATION_FILES) setOf(22, 30) else setOf(22, 30, 59)
+internal val RESERVED_MIGRATION_VERSIONS: Set<Int> = setOf(22, 30)
 
 /** The versions applied on the full chain. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    (1..60).filterNot { it in RESERVED_MIGRATION_VERSIONS }.map { it.toString() }
+    (1..61).filterNot { it in RESERVED_MIGRATION_VERSIONS }.map { it.toString() }
 
 /**
  * Migration chain V1 -> V2 -> ... -> V21 (Issue #88, #94, #53, #100, #112, #26, #56, #229, #277). Runs on H2 by default and on MariaDB with `KIVRA_TEST_DB=mariadb`.
@@ -102,7 +101,7 @@ internal val EXPECTED_APPLIED_VERSIONS: List<String> =
 class MigrationChainTest {
 
     @Test
-    fun `empty database applies V1 to V21, V23, V24, V25, V26 and V27 in order and flyway validate passes`() = TestDb().use { db ->
+    fun `empty database applies the migration chain through V61 and flyway validate passes`() = TestDb().use { db ->
         val flyway = classpathFlyway(db.dataSource)
         flyway.validate()
         assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
@@ -134,6 +133,7 @@ class MigrationChainTest {
         assertEquals(1, db.tableCount("coding_monitor_events"))
         assertEquals(1, db.tableCount("coding_attempt_usage"))
         assertEquals(1, db.tableCount("budget_periods"))
+        assertEquals(1, db.tableCount("tenant_budget_settings"))
         assertEquals(1, db.tableCount("budget_reservations"))
         assertEquals(1, db.tableCount("budget_reservation_scopes"))
         assertEquals(1, db.tableCount("task_bindings"))
@@ -305,6 +305,9 @@ class MigrationChainTest {
             // Held: no failure, V52 not applied, the NULL rows are kept.
             runMigrations(db.dataSource)
             assertTrue("52" !in appliedVersions(db.dataSource))
+            assertEquals(0, db.tableCount("tenant_budget_settings"))
+            val store = newDbStore(db, java.time.Clock.systemUTC(), daily = "100")
+            assertEquals("env", store.operatorStatus().dailyLimitSource)
             assertEquals(1, db.count("selfdev_tasks", "project_id IS NULL"))
             assertEquals(1, db.count("selfdev_memory_records", "project_id IS NULL"))
 

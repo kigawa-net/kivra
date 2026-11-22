@@ -239,6 +239,8 @@ data class ApiBudget(
     val dailyCommittedJpy: String? = null,
     val dailyReservedJpy: String? = null,
     val dailyRemainingJpy: String? = null,
+    val dailyLimitSource: String = if (dailyLimitJpy == null) "none" else "env",
+    val canEditDailyLimit: Boolean = false,
 ) {
     val limitValue: Double? get() = limitJpy.toDoubleOrNull()
 
@@ -249,6 +251,9 @@ data class ApiBudget(
         return committed + reserved
     }
 }
+
+@Serializable
+data class SetDailyLimitRequest(val dailyLimitJpy: String)
 
 @Serializable
 data class ApiBudgetPaths(val api: ApiBudgetPathAmount, val cli: ApiBudgetPathAmount)

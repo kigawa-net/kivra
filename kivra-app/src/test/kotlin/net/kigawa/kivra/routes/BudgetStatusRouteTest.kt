@@ -84,7 +84,7 @@ class BudgetStatusRouteTest {
                 """"unpriced":[{"reservationKey":"coding:01ATTEMPTAAAAAAAAAAAAAAAAAA:1","scopeId":"tenant","period":"2026-10",""" +
                 """"state":"UNPRICED","path":"cli","amountJpy":"120","reason":"COST_NOT_ESTABLISHED"},""" +
                 """{"reservationKey":"api-req-1","scopeId":"tenant","period":"2026-09","state":"LAPSED","path":"api",""" +
-                """"amountJpy":"80.5","reason":"TTL_ELAPSED"}]}""",
+                """"amountJpy":"80.5","reason":"TTL_ELAPSED"}],"dailyLimitSource":"none"}""",
             res.bodyAsText(),
         )
     }
@@ -98,18 +98,22 @@ class BudgetStatusRouteTest {
     }
 
     @Test
-    fun `with a daily limit the current day's figures are added to the response`() = testApplication {
-        val daily = sampleStatus.copy(daily = DailyBudgetStatus("2026-11-14", yen("100"), yen("30"), yen("20")))
+    fun `with a daily limit the current day's figures and their limit source are returned`() = testApplication {
+        val daily = sampleStatus.copy(
+            daily = DailyBudgetStatus("2026-11-14", yen("100"), yen("30"), yen("20")),
+            dailyLimitSource = "db",
+        )
         statusApp(FixedView(daily))
         val body = client.get("/api/admin/budget/status") { header("X-Test-Operator", "alice") }.bodyAsText()
-        assertTrue(body.contains(""""dailyPeriod":"2026-11-14","dailyLimitJpy":"100","dailyCommittedJpy":"30","dailyReservedJpy":"20","dailyRemainingJpy":"50""""), body)
+        assertTrue(body.contains(""""dailyPeriod":"2026-11-14","dailyLimitJpy":"100","dailyCommittedJpy":"30","dailyReservedJpy":"20","dailyRemainingJpy":"50","dailyLimitSource":"db""""), body)
     }
 
     @Test
-    fun `without a daily limit the response has no daily keys, as before`() = testApplication {
+    fun `without a daily limit the source is none and daily amounts are omitted`() = testApplication {
         statusApp(FixedView(sampleStatus))
         val body = client.get("/api/admin/budget/status") { header("X-Test-Operator", "alice") }.bodyAsText()
-        assertFalse(body.contains("daily"), body)
+        assertTrue(body.contains(""""dailyLimitSource":"none""""), body)
+        assertFalse(body.contains("dailyLimitJpy"), body)
     }
 
     @Test

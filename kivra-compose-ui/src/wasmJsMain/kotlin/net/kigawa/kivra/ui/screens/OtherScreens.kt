@@ -11,11 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.kigawa.kivra.ui.ActionNotice
 import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.OperatorAction
+import net.kigawa.kivra.ui.SESSION_EXPIRED_MESSAGE
 import net.kigawa.kivra.ui.budgetPathLabel
 import net.kigawa.kivra.ui.budgetSummaryText
 import net.kigawa.kivra.ui.dailyBudgetOverspent
@@ -28,6 +30,8 @@ import net.kigawa.kivra.ui.clipText
 import net.kigawa.kivra.ui.reservationLabel
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiBudget
+import net.kigawa.kivra.ui.api.ApiException
+import net.kigawa.kivra.ui.api.ApiSession
 import net.kigawa.kivra.ui.api.ApiUnpricedReservation
 
 /**
@@ -99,6 +103,10 @@ fun BudgetScreen() {
                     }
                 }
             }
+            if (b.canEditDailyLimit) {
+                Spacer(modifier = Modifier.height(12.dp))
+                DailyBudgetEditor(b, onChanged = { reloadKey++ })
+            }
             BudgetFxNotice()
             Spacer(modifier = Modifier.height(12.dp))
             UnpricedReservationsSection(
@@ -147,6 +155,74 @@ fun BudgetScreen() {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun DailyBudgetEditor(budget: ApiBudget, onChanged: () -> Unit) {
+    var input by remember(budget.dailyLimitJpy, budget.dailyLimitSource) { mutableStateOf(budget.dailyLimitJpy.orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<ActionNotice?>(null) }
+    val scope = rememberCoroutineScope()
+    val enabled = !busy && !ApiSession.expired
+    val amount = input.trim()
+    val valid = amount.isNotEmpty() && amount.length <= 12 &&
+        amount.all { it in '0'..'9' } && amount.any { it != '0' }
+
+    fun save(limit: String?) {
+        busy = true
+        notice = null
+        scope.launch {
+            try {
+                if (limit == null) ApiClient.clearDailyLimit() else ApiClient.setDailyLimit(limit)
+                notice = ActionNotice(
+                    if (limit == null) "環境変数の既定値に戻しました。" else "日次上限を設定しました。",
+                    ok = true,
+                )
+                onChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = when ((e as? ApiException)?.status) {
+                    400 -> "日次上限を 1〜999,999,999,999 円の整数で入力してください。"
+                    401 -> SESSION_EXPIRED_MESSAGE
+                    403 -> "日次上限を変更する権限がありません。"
+                    else -> "日次上限を変更できませんでした。"
+                }
+                notice = ActionNotice(message, ok = false)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectableText("日次上限の編集", style = MaterialTheme.typography.titleMedium)
+            SelectableText(
+                when (budget.dailyLimitSource) {
+                    "db" -> "現在の設定元：運用者の設定"
+                    "env" -> "現在の設定元：環境変数"
+                    else -> "日次上限は設定されていません。"
+                },
+            )
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { SelectableText("日次上限（円、正の整数）") },
+                singleLine = true,
+                enabled = enabled,
+                isError = amount.isNotEmpty() && !valid,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = enabled && valid, onClick = { save(amount) }) { SelectableText("設定") }
+                OutlinedButton(enabled = enabled, onClick = { save(null) }) { SelectableText("環境変数の既定値に戻す") }
+            }
+            notice?.let {
+                SelectableText(it.text, color = if (it.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

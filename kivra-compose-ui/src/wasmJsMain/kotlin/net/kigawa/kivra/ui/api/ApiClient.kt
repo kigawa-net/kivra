@@ -666,6 +666,12 @@ object ApiClient {
     suspend fun stopGoal(taskId: String, version: Long, reason: String) =
         postWrite("/api/selfdev/goals/${percentEncode(taskId)}/stop", StopGoalRequest(version, reason))
 
+    suspend fun setDailyLimit(jpy: String) =
+        writeWith(HttpMethod.Put, "/api/admin/budget/daily", SetDailyLimitRequest(jpy))
+
+    suspend fun clearDailyLimit() =
+        writeWith(HttpMethod.Delete, "/api/admin/budget/daily", EmptyJsonBody())
+
     /**
      * 未確定の予約の解除(運用者)。`POST /api/admin/budget/acknowledge`。本文は scopeId・period・reservationKey(一覧の行の値)、
      * evidence・reason(trim 済み)、actualAmountJpy(任意。空欄なら送らない = 実額不明)。冪等キーは取らない(同じ解除は

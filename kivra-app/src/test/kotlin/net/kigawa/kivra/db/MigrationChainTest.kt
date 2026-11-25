@@ -81,16 +81,16 @@ internal val MIGRATION_FILES = mapOf(
     58 to "V58__selfdev_order_policy_8000.sql",
     59 to "V59__selfdev_order_assignments.sql",
     60 to "V60__project_chat_summaries.sql",
-    61 to "V61__tenant_budget_settings.sql",
+    63 to "V63__tenant_budget_settings.sql",
 )
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
  */
 internal val RESERVED_MIGRATION_VERSIONS: Set<Int> = setOf(22, 30)
 
-/** The versions applied on the full chain. */
+/** The versions applied on the full chain. V61 and V62 are reserved for other branches. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    (1..61).filterNot { it in RESERVED_MIGRATION_VERSIONS }.map { it.toString() }
+    ((1..63).filterNot { it in RESERVED_MIGRATION_VERSIONS }.filterNot { it in setOf(61, 62) }).map { it.toString() }
 
 /**
  * Migration chain V1 -> V2 -> ... -> V21 (Issue #88, #94, #53, #100, #112, #26, #56, #229, #277). Runs on H2 by default and on MariaDB with `KIVRA_TEST_DB=mariadb`.
@@ -101,7 +101,7 @@ internal val EXPECTED_APPLIED_VERSIONS: List<String> =
 class MigrationChainTest {
 
     @Test
-    fun `empty database applies the migration chain through V61 and flyway validate passes`() = TestDb().use { db ->
+    fun `empty database applies the migration chain through V63 and flyway validate passes`() = TestDb().use { db ->
         val flyway = classpathFlyway(db.dataSource)
         flyway.validate()
         assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))

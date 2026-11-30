@@ -94,6 +94,13 @@ data class RecallResult(val entries: List<MemoryEntry>, val degraded: Boolean) {
     }
 }
 
+/** Search results with the provider's relevance scores kept, for [ContextAssembler]. */
+data class RecallHits(val hits: List<MemoryHit>, val degraded: Boolean) {
+    companion object {
+        fun degraded() = RecallHits(emptyList(), true)
+    }
+}
+
 sealed interface RememberOutcome {
     data class Saved(val id: MemoryId) : RememberOutcome
     /** Not delivered yet; kept in the write queue under the same idempotency key. */
@@ -209,26 +216,34 @@ class MemoryService(
     }
 
     suspend fun recall(q: MemoryQuery, ctx: AccessContext): RecallResult =
-        guardedRead(ctx, "search") {
+        guardedRead(ctx, "search", { RecallResult.degraded() }) {
             val health = provider.health()
             if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
             RecallResult(provider.search(q, ctx).map { it.entry }, degraded = health == ProviderHealth.DEGRADED)
         }
 
-    suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): RecallResult =
-        guardedRead(ctx, "pinned") { RecallResult(provider.pinned(scopes, ctx), false) }
+    /** The same bounded read as [recall], keeping the provider's relevance scores for [ContextAssembler]. */
+    suspend fun recallHits(q: MemoryQuery, ctx: AccessContext): RecallHits =
+        guardedRead(ctx, "search", { RecallHits.degraded() }) {
+            val health = provider.health()
+            if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
+            RecallHits(provider.search(q, ctx), degraded = health == ProviderHealth.DEGRADED)
+        }
 
-    private suspend fun guardedRead(ctx: AccessContext, op: String, block: suspend () -> RecallResult): RecallResult {
+    suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): RecallResult =
+        guardedRead(ctx, "pinned", { RecallResult.degraded() }) { RecallResult(provider.pinned(scopes, ctx), false) }
+
+    private suspend fun <T> guardedRead(ctx: AccessContext, op: String, fallback: () -> T, block: suspend () -> T): T {
         if (isOpen()) {
             audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to "circuit_open")))
-            return RecallResult.degraded()
+            return fallback()
         }
         return try {
             val r = withTimeoutOrNull(readTimeout.toMillis()) { block() }
             if (r == null) {
                 onFailure()
                 audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to "timeout")))
-                RecallResult.degraded()
+                fallback()
             } else {
                 onSuccess()
                 r
@@ -240,7 +255,7 @@ class MemoryService(
             val reason = (e as? MemoryException)?.kind?.name ?: e.javaClass.simpleName
             if (e !is MemoryException || e.kind in TRANSPORT_FAILURES) onFailure()
             audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to reason)))
-            RecallResult.degraded()
+            fallback()
         }
     }
 

@@ -2,11 +2,13 @@ package net.kigawa.kivra.recl
 
 import net.kigawa.kivra.core.TaskSnapshot
 import net.kigawa.kivra.memory.AccessContext
+import net.kigawa.kivra.memory.ContextAssembler
 import net.kigawa.kivra.memory.ContextBundle
+import net.kigawa.kivra.memory.ContextLimits
 import net.kigawa.kivra.memory.MemoryKind
 import net.kigawa.kivra.memory.MemoryService
 import net.kigawa.kivra.memory.MemoryQuery
-import net.kigawa.kivra.memory.RecallResult
+import net.kigawa.kivra.memory.RecallHits
 import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.memory.Sensitivity
 import org.slf4j.LoggerFactory
@@ -25,6 +27,7 @@ class ReclContextSearch(
     private val memoryService: MemoryService?,
 ) {
     private val logger = LoggerFactory.getLogger(ReclContextSearch::class.java)
+    private val assembler = ContextAssembler()
 
     /**
      * Search for context related to a task before admitting it.
@@ -56,11 +59,24 @@ class ReclContextSearch(
             purpose = "task-admission-context",
         )
 
-        val recall = memoryService?.recall(query, ctx) ?: RecallResult.degraded()
-        val bundle = ContextBundle.from(ctx, recall, maxSensitivity = Sensitivity.INTERNAL)
+        val recall = memoryService?.recallHits(query, ctx) ?: RecallHits.degraded()
+        val bundle = assembler.assemble(
+            ctx = ctx,
+            hits = recall.hits,
+            degraded = recall.degraded,
+            limits = ContextLimits(maxSensitivity = Sensitivity.INTERNAL),
+        )
         if (recall.degraded) {
             logger.warn("recl context search: MEMORY_UNAVAILABLE taskId={}", task.id.value)
         }
+        logger.debug(
+            "recl context search: taskId={}, sections={}, items={}, omitted={}, warnings={}",
+            task.id.value,
+            bundle.sections.joinToString(",") { "${it.name}:${it.items.size}" },
+            bundle.sections.sumOf { it.items.size },
+            bundle.omitted.joinToString(",") { "${it.reason.name}:${it.count}" },
+            bundle.warnings,
+        )
         return bundle
     }
 

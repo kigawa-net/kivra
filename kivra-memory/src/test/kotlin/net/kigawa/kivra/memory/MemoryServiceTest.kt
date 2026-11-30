@@ -53,6 +53,26 @@ class MemoryServiceTest {
     }
 
     @Test
+    fun `recallHits keeps the provider relevance scores for the assembler`() = runTest {
+        val s = service()
+        assertIs<RememberOutcome.Saved>(s.remember(T.entry(summary = "jdk wrapper"), ctx))
+        val hits = s.recallHits(q, ctx)
+        assertFalse(hits.degraded)
+        assertEquals(1, hits.hits.size)
+        assertTrue(hits.hits.single().score > 0.0)
+        assertEquals(MemoryStatus.ACTIVE, hits.hits.single().entry.status)
+    }
+
+    @Test
+    fun `recallHits degrades like recall when recl is down`() = runTest {
+        fake.failure = down
+        val hits = service().recallHits(q, ctx)
+        assertTrue(hits.degraded)
+        assertTrue(hits.hits.isEmpty())
+        assertEquals(MemoryAuditType.READ_DEGRADED, events.first().type)
+    }
+
+    @Test
     fun `even unexpected adapter bugs and permission errors degrade instead of stopping the core`() = runTest {
         fake.failure = MemoryException(MemoryErrorKind.FORBIDDEN, "denied")
         assertTrue(service().recall(q, ctx).degraded)

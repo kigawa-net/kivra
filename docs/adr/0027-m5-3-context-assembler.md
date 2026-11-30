@@ -48,3 +48,13 @@ M5-1 / M5-2（ADR 0026）で recl の結線と縮退経路は動くようにな�
 2. セクション順・スコア順・重複排除・予算切詰めがテストで固定されている。
 3. 矛盾と agent_inferred が警告として現れ、内容はエージェントへ渡らない。
 4. 既存の `recall` / `ContextBundle.from` の呼び出し側のテストが通る。
+
+## 追補 2026-12-01: pinned の結線
+
+- `MemoryService.recallSet` を追加し、検索と pinned を **1 回の guardedRead** で読む。timeout と circuit breaker は
+  まとめて 1 回分だけ効くので、admission 前の遅延は `KIVRA_RECL_READ_TIMEOUT_MS` を超えない。
+- どちらかが失敗したら集合全体を劣化扱いにする（片方だけ返すと、要求した pinned 設定が黙って欠けるため）。
+- `ReclContextSearch` は `recallSet` の結果を `ContextAssembler` に渡し、preferences セクションに pinned が載る。
+  ログは hits / pinned / セクション件数 / omitted / warnings のみ。
+- テスト: `recallSet` が pinned を含むこと、pinned 失敗で全体が劣化すること、preferences セクションに
+  pinned が載ること、`:pinned` が 1 回だけ呼ばれること。

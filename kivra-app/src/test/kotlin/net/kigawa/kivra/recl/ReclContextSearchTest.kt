@@ -31,6 +31,38 @@ class ReclContextSearchTest {
     }
 
     @Test
+    fun `pinned preferences arrive with the hits in the preferences section`() = runTest {
+        val fake = FakeMemoryPort()
+        val preference = NewMemoryEntry(
+            kind = MemoryKind.PREFERENCE, scope = listOf(F.scope), title = "prefer JDK 21", summary = "prefer JDK 21 for builds",
+            sources = listOf(SourceRef(SourceType.USER_MESSAGE, "https://example.test/pref", null, F.task.updatedAt)),
+            provenance = MemoryProvenance.USER_STATED, confidence = 1.0, importance = 0.9,
+            sensitivity = Sensitivity.INTERNAL, retention = "default", pinned = true,
+            writtenBy = WriteProvenance(F.task.id.value, "execution", "user:kigawa"),
+        )
+        val prefId = fake.save(preference, IdempotencyKey("pref"), F.ctx)
+        fake.save(F.entry(), IdempotencyKey("seed"), F.ctx)
+
+        val bundle = search(MemoryService(fake))
+        assertEquals("preferences", bundle.sections.first().name)
+        assertEquals(listOf(CitationId.of(prefId, 1)), bundle.sections.first().items.map { it.citationId })
+        assertTrue(bundle.sections.any { it.name == "knowledge" })
+        assertEquals(1, fake.calls["pinned"])
+    }
+
+    @Test
+    fun `a failing pinned read degrades the bundle instead of losing the warning`() = runTest {
+        val fake = FakeMemoryPort()
+        val provider = object : MemoryProvider by fake {
+            override suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): List<MemoryEntry> =
+                throw MemoryException(MemoryErrorKind.UNAVAILABLE, "down")
+        }
+        val bundle = search(MemoryService(provider))
+        assertTrue(bundle.sections.isEmpty())
+        assertEquals(setOf(ContextWarning.MEMORY_UNAVAILABLE), bundle.warnings)
+    }
+
+    @Test
     fun `null service and null provider both warn`() = runTest {
         for (service in listOf(null, MemoryService(null))) {
             assertEquals(setOf(ContextWarning.MEMORY_UNAVAILABLE), search(service).warnings)

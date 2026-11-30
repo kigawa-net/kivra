@@ -16,6 +16,7 @@ M5 の実装対象を M5-1（環境設定・結線）と M5-2（読み取り縮�
 
 - `ReclSettings.fromEnv` は既存 JVM モジュールの `System.getenv()` / 注入可能な環境 Map の方式を使う。
 - `KIVRA_RECL_ENABLED` は既定 `false`。OFF の場合は他の recl 設定を読まず、provider / HTTP client を構築しない。
+  値は厳密な真偽値（`true` / `false`）のみを受け付け、`TRUE` や `1` は起動時に失敗させる。
 - ON の場合は `KIVRA_RECL_BASE_URL`（HTTPS）と `KIVRA_RECL_TOKEN`（空白を含まない bearer token）を必須とする。
 - `KIVRA_RECL_READ_TIMEOUT_MS` は既定 2000、`KIVRA_RECL_CIRCUIT_BREAKER_THRESHOLD` は既定 3、
   `KIVRA_RECL_CIRCUIT_BREAKER_COOLDOWN_MS` は既定 30000。全て正の整数とし、不正値は起動時に失敗させる。
@@ -27,7 +28,8 @@ M5 の実装対象を M5-1（環境設定・結線）と M5-2（読み取り縮�
   既存の設定済み tenant（budgetConfig.tenantId）を検索スコープとし、タスク本文から権限を組み立てない。
   実行前の相関 ID には admission の requestId を使う（実 agent execution ID ではない）。
 - bundle は ID・件数・警告のみをログに記録し、内容はログやエージェントへ渡さない。
-  OFF 時もタスク処理結果・外部通信は従来と等価であり、縮退警告と bundle メタデータのログのみ追加される。
+  OFF 時はスコープを組み立てず検索も行わない（`memoryScope` は null）。既存デプロイの tenant ID が `ScopeRef` の
+  形式に合わなくても起動に影響せず、タスク処理結果・外部通信・ログは従来と完全に等価である。
 - 書き込み（writeRunSummary）、WorkingMemory の結線は行わない。
   M5-3 以降の AccessContext の本格的な結線、Context Assembler、書き込みは別マイルストーンとする。
   本段階では既存の最小 AccessContext / ContextBundle.from のみを利用する。

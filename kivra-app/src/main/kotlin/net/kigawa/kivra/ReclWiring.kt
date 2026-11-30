@@ -19,6 +19,11 @@ class ReclSettings private constructor(
 ) {
     internal fun credentials() = ReclCredentials { requireNotNull(token) }
 
+    /** Never print the bearer token, even if this class is later turned into a data class. */
+    override fun toString(): String =
+        "ReclSettings(enabled=$enabled, baseUrl=$baseUrl, token=<redacted>, readTimeout=$readTimeout, " +
+            "circuitBreakerThreshold=$circuitBreakerThreshold, circuitBreakerCooldown=$circuitBreakerCooldown)"
+
     companion object {
         fun fromEnv(env: Map<String, String>): ReclSettings {
             val enabled = env["KIVRA_RECL_ENABLED"]?.toBooleanStrict() ?: false

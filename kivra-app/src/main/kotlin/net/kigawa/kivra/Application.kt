@@ -29,6 +29,7 @@ import net.kigawa.kivra.db.DbCodingResultStore
 import net.kigawa.kivra.db.ProjectBackfillRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.SqlLeaseStore
+import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.config.BudgetConfig
 import net.kigawa.kivra.config.FushaTaskConfigLoader
 import net.kigawa.kivra.config.AdmissionPolicyConfigLoader
@@ -582,7 +583,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 config = PlannerPipelineConfig(),
             ),
             reclContextSearch = ReclContextSearch(memoryService = reclMemory),
-            memoryScope = net.kigawa.kivra.memory.ScopeRef.tenant(budgetConfig.tenantId),
+            // The scope is built only when recl is wired: OFF must not validate the tenant id (it may contain
+            // characters that ScopeRef rejects) and must not search.
+            memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) },
             reclSummaryWriter = ReclSummaryWriter(provider = null),
             orchestratorMetrics = orchestratorMetrics,
             killSwitch = killSwitch,

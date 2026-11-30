@@ -81,7 +81,19 @@ class M5DegradationE2ETest {
         assertEquals(1, fake.calls["search"])
     }
 
-    private suspend fun verifyAdmission(service: MemoryService?, degraded: Boolean, items: Int = 0) {
+    @Test
+    fun `F OFF wiring performs no search and logs no memory entries`() = runTest {
+        verifyAdmission(null, degraded = false, search = null, scope = null, expectMemoryLogs = false)
+    }
+
+    private suspend fun verifyAdmission(
+        service: MemoryService?,
+        degraded: Boolean,
+        items: Int = 0,
+        search: ReclContextSearch? = ReclContextSearch(service),
+        scope: ScopeRef? = F.scope,
+        expectMemoryLogs: Boolean = true,
+    ) {
         TestDb().use { db ->
             // Establish poller health separately; deliver the task through the public event sink below.
             val poller = TaskPoller(FakeTaskProvider(), TaskEventSink { },
@@ -95,7 +107,7 @@ class M5DegradationE2ETest {
                 leaderLeaseRepo = LeaderLeaseRepository(db.database), runRepo = db.runs,
                 config = OrchestratorConfig(), policy = policy,
                 outboxPublisher = null, agentManager = null, reviewerPipeline = null, plannerPipeline = null,
-                reclContextSearch = ReclContextSearch(service), memoryScope = F.scope,
+                reclContextSearch = search, memoryScope = scope,
                 reclSummaryWriter = null, orchestratorMetrics = null, killSwitch = null,
             )
             val loggers = listOf(ReclContextSearch::class.java, Orchestrator::class.java)
@@ -107,6 +119,12 @@ class M5DegradationE2ETest {
                 orchestrator.publish(listOf(TaskDiscovered(F.task, "m5-task")))
                 assertEquals(1L, db.runs.countActiveRuns()) // proves execution continued beyond recall
                 val events = appender.list
+                if (!expectMemoryLogs) {
+                    // OFF: no search is attempted, so neither a degrade warning nor a bundle log may appear.
+                    assertFalse(events.any { it.formattedMessage.contains("MEMORY_UNAVAILABLE") })
+                    assertFalse(events.any { it.formattedMessage.contains("ContextBundle bundleId=") })
+                    return@use
+                }
                 assertEquals(degraded, events.any {
                     it.level == Level.WARN && it.formattedMessage.contains("MEMORY_UNAVAILABLE")
                 })

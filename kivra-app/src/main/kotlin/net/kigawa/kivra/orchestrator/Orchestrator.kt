@@ -24,6 +24,7 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.LeaderLease
 import net.kigawa.kivra.db.LeaderLeaseRepository
 import net.kigawa.kivra.fusha.outbox.FushaTaskOutboxPublisher
+import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.planner.PlannerPipeline
 import net.kigawa.kivra.recl.ReclContextSearch
 import net.kigawa.kivra.recl.ReclSummaryWriter
@@ -62,6 +63,8 @@ class Orchestrator(
     private val reviewerPipeline: ReviewerPipeline?,
     private val plannerPipeline: PlannerPipeline?,
     private val reclContextSearch: ReclContextSearch?,
+    /** Null unless recl is wired (KIVRA_RECL_ENABLED=true); OFF does no search and no memory logging. */
+    private val memoryScope: ScopeRef?,
     private val reclSummaryWriter: ReclSummaryWriter?,
     private val orchestratorMetrics: OrchestratorMetrics?,
     private val killSwitch: KillSwitch?,
@@ -151,6 +154,8 @@ class Orchestrator(
                         logger.info("orchestrator: task possibly gone, taskId={}", event.taskId.value)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn("orchestrator: event processing failed, taskId={} exception={}",
                     event.taskId.value, e.javaClass.simpleName)
@@ -193,6 +198,22 @@ class Orchestrator(
         val requestId = "orchestrator:${task.id.value}:${task.updatedAt}"
         logger.info("orchestrator admission: admitting taskId={}, requestId={}",
             task.id.value, requestId)
+        // M5 reads are advisory only; the bundle is not forwarded to agents or planners.
+        // Both are null unless recl is wired: OFF does no search, no scope construction and no memory logging.
+        val search = reclContextSearch
+        val scope = memoryScope
+        if (search != null && scope != null) {
+            try {
+                val bundle = search.searchForTask(task, scope, traceId = requestId, executionId = requestId)
+                logger.info("orchestrator memory: ContextBundle bundleId={}, taskId={}, items={}, warnings={}",
+                    bundle.bundleId, task.id.value, bundle.sections.sumOf { it.items.size }, bundle.warnings)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn("orchestrator memory: MEMORY_UNAVAILABLE taskId={}, exception={}",
+                    task.id.value, e.javaClass.simpleName)
+            }
+        }
         val result = admission.admit(task, requestId)
         when (result) {
             is AdmissionResult.Accepted -> {

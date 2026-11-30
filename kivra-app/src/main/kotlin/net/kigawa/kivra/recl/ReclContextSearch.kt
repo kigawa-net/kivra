@@ -8,7 +8,7 @@ import net.kigawa.kivra.memory.ContextLimits
 import net.kigawa.kivra.memory.MemoryKind
 import net.kigawa.kivra.memory.MemoryService
 import net.kigawa.kivra.memory.MemoryQuery
-import net.kigawa.kivra.memory.RecallHits
+import net.kigawa.kivra.memory.RecallSet
 import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.memory.Sensitivity
 import org.slf4j.LoggerFactory
@@ -59,10 +59,12 @@ class ReclContextSearch(
             purpose = "task-admission-context",
         )
 
-        val recall = memoryService?.recallHits(query, ctx) ?: RecallHits.degraded()
+        // Pinned preferences and search hits are read in one bounded call (a single read timeout applies to both).
+        val recall = memoryService?.recallSet(query, ctx) ?: RecallSet.degraded()
         val bundle = assembler.assemble(
             ctx = ctx,
             hits = recall.hits,
+            pinned = recall.pinned,
             degraded = recall.degraded,
             limits = ContextLimits(maxSensitivity = Sensitivity.INTERNAL),
         )
@@ -70,8 +72,10 @@ class ReclContextSearch(
             logger.warn("recl context search: MEMORY_UNAVAILABLE taskId={}", task.id.value)
         }
         logger.debug(
-            "recl context search: taskId={}, sections={}, items={}, omitted={}, warnings={}",
+            "recl context search: taskId={}, hits={}, pinned={}, sections={}, items={}, omitted={}, warnings={}",
             task.id.value,
+            recall.hits.size,
+            recall.pinned.size,
             bundle.sections.joinToString(",") { "${it.name}:${it.items.size}" },
             bundle.sections.sumOf { it.items.size },
             bundle.omitted.joinToString(",") { "${it.reason.name}:${it.count}" },

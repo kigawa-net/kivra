@@ -101,6 +101,16 @@ data class RecallHits(val hits: List<MemoryHit>, val degraded: Boolean) {
     }
 }
 
+/**
+ * Search hits plus the pinned entries of the same scopes, read in ONE guarded read so the timeout and the circuit
+ * breaker bound the whole lookup, not each call separately (design #6 section 5.1 step 2: pinned + search).
+ */
+data class RecallSet(val hits: List<MemoryHit>, val pinned: List<MemoryEntry>, val degraded: Boolean) {
+    companion object {
+        fun degraded() = RecallSet(emptyList(), emptyList(), true)
+    }
+}
+
 sealed interface RememberOutcome {
     data class Saved(val id: MemoryId) : RememberOutcome
     /** Not delivered yet; kept in the write queue under the same idempotency key. */
@@ -228,6 +238,17 @@ class MemoryService(
             val health = provider.health()
             if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
             RecallHits(provider.search(q, ctx), degraded = health == ProviderHealth.DEGRADED)
+        }
+
+    /**
+     * [recallHits] and [pinned] under one bounded read. A failure of either degrades the whole set: a partial answer
+     * would hide the pinned preferences the caller asked for.
+     */
+    suspend fun recallSet(q: MemoryQuery, ctx: AccessContext): RecallSet =
+        guardedRead(ctx, "search+pinned", { RecallSet.degraded() }) {
+            val health = provider.health()
+            if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
+            RecallSet(provider.search(q, ctx), provider.pinned(q.scopes, ctx), degraded = health == ProviderHealth.DEGRADED)
         }
 
     suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): RecallResult =

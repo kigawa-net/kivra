@@ -48,9 +48,11 @@ private class FakeSource(
         return breaker
     }
 
-    override fun mainCiRedCount(since: Instant): Long {
+    var redMainSha: String? = null
+
+    override fun mainCiRed(since: Instant): MainCiRed {
         reads++
-        return redMain
+        return MainCiRed(redMain, redMainSha)
     }
 }
 
@@ -235,8 +237,10 @@ class IncidentIssueWatchTest {
         store.record("run-green", "kigawa-net/kivra", 2, "d".repeat(40), now, now.plusSeconds(3600))
         store.settle("run-green", "GREEN", now)
         val source = DbIncidentSource(db.database, SelfDevAutopilotControlRepository(db.database))
-        assertEquals(1L, source.mainCiRedCount(now.minus(Duration.ofHours(1))))
-        assertEquals(0L, source.mainCiRedCount(now.plus(Duration.ofHours(1))))
+        val red = source.mainCiRed(now.minus(Duration.ofHours(1)))
+        assertEquals(1L, red.count)
+        assertEquals("c".repeat(40), red.latestSha)
+        assertEquals(0L, source.mainCiRed(now.plus(Duration.ofHours(1))).count)
     }
 
     @Test

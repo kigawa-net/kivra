@@ -42,9 +42,12 @@ interface IncidentSource {
     /** Whether the autopilot's circuit breaker is open. */
     fun breakerOpen(): Boolean
 
-    /** How many automatic merges turned `main` red with `merged_at` at or after [since] (ADR 0030). */
-    fun mainCiRedCount(since: Instant): Long
+    /** How many automatic merges turned `main` red with `merged_at` at or after [since], and the newest merge commit (ADR 0030). */
+    fun mainCiRed(since: Instant): MainCiRed
 }
+
+/** [count] red merges in the window; [latestSha] is the newest of them (40 hex), or null when the count is 0. */
+data class MainCiRed(val count: Long, val latestSha: String?)
 
 /** The database side of the claim, over the V46 table. Every write is one statement; the primary key and a compare-and-set guard it. */
 class DbIncidentStore(
@@ -64,9 +67,9 @@ class DbIncidentStore(
         val inserted = try {
             transaction(database) {
                 execUpdate(
-                    "INSERT INTO selfdev_incident_issues (fingerprint, incident_code, reason_code, state, issue_number, created_at, updated_at) " +
-                        "VALUES (?, ?, ?, 'CLAIMED', NULL, ?, ?)",
-                    fingerprint, incident.code.name, incident.reason, now, now,
+                    "INSERT INTO selfdev_incident_issues (fingerprint, incident_code, reason_code, state, issue_number, detail, created_at, updated_at) " +
+                        "VALUES (?, ?, ?, 'CLAIMED', NULL, ?, ?, ?)",
+                    fingerprint, incident.code.name, incident.reason, incident.detail, now, now,
                 )
             }
             true
@@ -111,10 +114,16 @@ class DbIncidentSource(
 
     override fun breakerOpen(): Boolean = control.read().breakerOpen
 
-    override fun mainCiRedCount(since: Instant): Long = transaction(database) {
-        execQuery(
+    override fun mainCiRed(since: Instant): MainCiRed = transaction(database) {
+        val count = execQuery(
             "SELECT COUNT(*) FROM selfdev_post_merge_watch WHERE state = 'RED' AND merged_at_ms >= ?",
             since.toEpochMilli(),
         ) { it.getLong(1) }.firstOrNull() ?: 0L
+        val sha = if (count == 0L) null else execQuery(
+            "SELECT merge_sha FROM selfdev_post_merge_watch WHERE state = 'RED' AND merged_at_ms >= ? " +
+                "ORDER BY merged_at_ms DESC, run_id LIMIT 1",
+            since.toEpochMilli(),
+        ) { it.getString(1) }.firstOrNull()
+        MainCiRed(count, sha)
     }
 }

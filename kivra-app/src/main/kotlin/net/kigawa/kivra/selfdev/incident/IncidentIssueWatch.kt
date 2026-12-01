@@ -108,8 +108,10 @@ class IncidentIssueWatch(
         }.toMutableList()
         if (source.breakerOpen()) incidents += Incident(IncidentCode.BREAKER_OPEN, REASON_NONE, 1)
         // ADR 0030: a red main after an automatic merge. The post-merge watch has already paused the merge and the intake.
-        val redMain = source.mainCiRedCount(since)
-        if (redMain > 0) incidents += Incident(IncidentCode.MAIN_CI_RED, IncidentCode.MAIN_CI_RED.name, redMain)
+        val redMain = source.mainCiRed(since)
+        if (redMain.count > 0) {
+            incidents += Incident(IncidentCode.MAIN_CI_RED, IncidentCode.MAIN_CI_RED.name, redMain.count, redMain.latestSha)
+        }
         return incidents.sortedWith(compareBy({ it.code.ordinal }, { it.reason }))
     }
 

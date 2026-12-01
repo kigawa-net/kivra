@@ -89,6 +89,8 @@ class IncidentMainCiRedFlowTest {
         assertEquals(1, tasks.titles.size)
         assertEquals("[kivra-incident] MAIN_CI_RED MAIN_CI_RED", tasks.titles.single())
         assertTrue(tasks.bodies.single().contains("incident: MAIN_CI_RED"))
+        // The fix task names the merge commit so the agent can look at it; the issue still carries no SHA.
+        assertTrue(tasks.bodies.single().contains("- merge commit: $sha"), tasks.bodies.single())
     }
 
     @Test

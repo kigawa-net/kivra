@@ -38,8 +38,11 @@ fun fixedReasonCode(raw: String?): String = when {
     else -> REASON_OTHER
 }
 
-/** One detected incident: its code, its reason code and the number of Runs behind it in the window (1 for the breaker). */
-data class Incident(val code: IncidentCode, val reason: String, val count: Long) {
+/**
+ * One detected incident: its code, its reason code, the number of Runs behind it in the window (1 for the breaker) and, when the code has
+ * one, a fixed-shape detail (a 40-hex merge commit for MAIN_CI_RED). [detail] is never free text.
+ */
+data class Incident(val code: IncidentCode, val reason: String, val count: Long, val detail: String? = null) {
     fun fingerprint(repo: RepoRef): String = incidentFingerprint(repo, code, reason)
 }
 

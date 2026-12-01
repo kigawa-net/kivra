@@ -50,3 +50,11 @@ ADR 0014 §4 は「自動マージのあと `main` の CI が赤になったら�
 - `KIVRA_SELFDEV_AUTO_ISSUE_ENABLED` が無効なら従来どおり何も起票しない。`KIVRA_SELFDEV_AUTO_FIX_ENABLED` が
   有効なら、既存の #226 の仕組みがその Issue から自己開発のタスクを作る（追加の配線は不要）。
 - 停止は監視が行い、修復はインシデント経由で人が承認するか、自動修正の設定に従う。**停止の自動解除はしない**。
+
+## 追補 2026-12-02: 修復タスクに merge commit を渡す
+
+- インシデントに固定形の `detail`（40 hex の merge commit）を持たせ、`V67` で
+  `selfdev_incident_issues.detail` に保存する（expand-only）。`MAIN_CI_RED` のときだけ、監視行の最新 SHA を入れる。
+- Issue の本文には従来どおり SHA を載せない（#225 の規約）。`#226` の修復タスクの本文にだけ
+  `- merge commit: <sha>` を 1 行足す（固定形だけを通す）。修復するエージェントが対象のマージを特定できる。
+- 値が 40 hex でなければ無視する（自由文・id の列挙は決して載らない）。

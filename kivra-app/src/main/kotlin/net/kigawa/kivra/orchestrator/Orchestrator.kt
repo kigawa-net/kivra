@@ -28,6 +28,7 @@ import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.memory.WorkingMemoryStore
 import net.kigawa.kivra.planner.PlannerPipeline
 import net.kigawa.kivra.recl.ReclContextSearch
+import net.kigawa.kivra.recl.RunCompletionRecorder
 import net.kigawa.kivra.recl.ReclSummaryWriter
 import net.kigawa.kivra.reviewer.ReviewerPipeline
 import net.kigawa.kivra.scheduler.ScheduleTrigger
@@ -74,6 +75,8 @@ class Orchestrator(
     private val killSwitch: KillSwitch?,
     /** Working Memory (design #6 section 5.5). Best-effort: a failure never blocks the admission. */
     private val workingMemory: WorkingMemoryStore? = null,
+    /** Closes the run's Working Memory and writes the episodic summary when a run reaches a terminal outcome. */
+    private val runCompletion: RunCompletionRecorder? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : TaskEventSink, ScheduleTriggerSink {
 
@@ -244,6 +247,7 @@ class Orchestrator(
                         val outcome = it.run(result.runId, profile)
                         logger.info("orchestrator: agentManager.run outcome={}, runId={}",
                             outcome::class.simpleName, result.runId.value)
+                        runCompletion?.record(result.runId.value, task, outcome, requestId)
                     } catch (e: Exception) {
                         logger.warn("orchestrator: agentManager.run failed, runId={} exception={}",
                             result.runId.value, e.javaClass.simpleName)

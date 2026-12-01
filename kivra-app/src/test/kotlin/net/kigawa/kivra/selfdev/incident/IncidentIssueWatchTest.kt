@@ -32,7 +32,11 @@ private class StepClock(var now: Instant) : Clock() {
 }
 
 /** The facts of the detector, set by the test. Counts every read, so a disabled watch can be shown to read nothing. */
-private class FakeSource(var counts: List<RunFailureCount> = emptyList(), var breaker: Boolean = false) : IncidentSource {
+private class FakeSource(
+    var counts: List<RunFailureCount> = emptyList(),
+    var breaker: Boolean = false,
+    var redMain: Long = 0,
+) : IncidentSource {
     var reads = 0
     override fun failedRunCounts(since: Instant): List<RunFailureCount> {
         reads++
@@ -42,6 +46,11 @@ private class FakeSource(var counts: List<RunFailureCount> = emptyList(), var br
     override fun breakerOpen(): Boolean {
         reads++
         return breaker
+    }
+
+    override fun mainCiRedCount(since: Instant): Long {
+        reads++
+        return redMain
     }
 }
 
@@ -196,6 +205,38 @@ class IncidentIssueWatchTest {
         assertEquals(a, incidentFingerprint(REPO, IncidentCode.RUN_FAILED, "CI_TIMEOUT"))
         assertNotEquals(a, incidentFingerprint(REPO, IncidentCode.RUN_UNKNOWN, "CI_TIMEOUT"))
         assertNotEquals(a, incidentFingerprint(RepoRef("kigawa-net", "other"), IncidentCode.RUN_FAILED, "CI_TIMEOUT"))
+    }
+
+    @Test
+    fun `a red main after an automatic merge files one MAIN_CI_RED incident`() = runBlocking {
+        val db = TestDb()
+        try {
+            val source = FakeSource(redMain = 1)
+            val h = Harness(db, StepClock(T0), source)
+            h.source.redMain = 1
+            assertEquals(1, h.watch().tick())
+            val (title, body) = h.github.issues.single()
+            assertTrue(title.contains(IncidentCode.MAIN_CI_RED.name), title)
+            assertTrue(body.contains("code: ${IncidentCode.MAIN_CI_RED.name}"), body)
+            // Same cause again inside the window: no second issue.
+            assertEquals(0, h.watch().tick())
+            assertEquals(1, h.github.issues.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `the source counts red main rows of the window`() = TestDb().use { db ->
+        val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(db.database)
+        val now = Instant.now()
+        store.record("run-red", "kigawa-net/kivra", 1, "c".repeat(40), now, now.plusSeconds(3600))
+        store.settle("run-red", "RED", now, "MAIN_CI_RED")
+        store.record("run-green", "kigawa-net/kivra", 2, "d".repeat(40), now, now.plusSeconds(3600))
+        store.settle("run-green", "GREEN", now)
+        val source = DbIncidentSource(db.database, SelfDevAutopilotControlRepository(db.database))
+        assertEquals(1L, source.mainCiRedCount(now.minus(Duration.ofHours(1))))
+        assertEquals(0L, source.mainCiRedCount(now.plus(Duration.ofHours(1))))
     }
 
     @Test

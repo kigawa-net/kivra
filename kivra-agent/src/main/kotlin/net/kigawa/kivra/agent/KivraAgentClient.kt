@@ -252,7 +252,7 @@ class KivraAgentClient(
             attemptId = body.attemptId,
             generation = body.generation,
             baseSha = input.baseSha,
-            task = taskOf(input.task),
+            task = taskOf(input.task, input.memory),
             limits = AgentLimits(
                 maxRuntimeSeconds = l.maxRuntimeSeconds,
                 maxTurns = l.maxTurns,
@@ -273,9 +273,15 @@ class KivraAgentClient(
      * [MAX_BODY_CHARS] code points is cut to that many and marked truncated (kivra also limits it; this is the agent's own check).
      * Control characters are kept as they are, as for the title: the task file escapes them in JSON.
      */
-    private fun taskOf(t: TaskBody): AgentTask {
+    /**
+     * The task of a claim, with the run's memory block. A memory block longer than [MAX_MEMORY_CHARS] code points is cut and marked
+     * truncated (the server also limits it; this is the agent's own check).
+     */
+    private fun taskOf(t: TaskBody, memory: String): AgentTask {
         val cut = t.body.offsetByCodePoints(0, minOf(t.body.codePointCount(0, t.body.length), MAX_BODY_CHARS))
         val overflow = cut < t.body.length
+        val memoryCut = memory.offsetByCodePoints(0, minOf(memory.codePointCount(0, memory.length), MAX_MEMORY_CHARS))
+        val memoryOverflow = memoryCut < memory.length
         return AgentTask(
             origin = t.origin,
             value = t.value,
@@ -283,6 +289,8 @@ class KivraAgentClient(
             truncated = t.truncated,
             body = if (overflow) t.body.substring(0, cut) else t.body,
             bodyTruncated = t.bodyTruncated || overflow,
+            memory = if (memoryOverflow) memory.substring(0, memoryCut) else memory,
+            memoryTruncated = memoryOverflow,
         )
     }
 
@@ -327,6 +335,9 @@ class KivraAgentClient(
         val SHA = Regex("^[0-9a-f]{40}$")
         val STATE = Regex("^[A-Z_]{1,32}$")
         const val MAX_BODY_CHARS = 8_000
+
+        /** The most memory text the agent keeps (the server sends at most this many characters). */
+        const val MAX_MEMORY_CHARS = 8_000
         const val MAX_RETRY_AFTER_SECONDS = 3_600L
     }
 }
@@ -364,6 +375,8 @@ private class ClaimBody(
 private class InputBody(
     val baseSha: String,
     val task: TaskBody,
+    /** The reference-data block of the run; absent for a kivra that sends none. */
+    val memory: String = "",
     val limits: LimitsBody,
     val allowedPathPatterns: List<String>,
     val deniedPathPatterns: List<String>,

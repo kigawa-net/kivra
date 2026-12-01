@@ -62,6 +62,9 @@ class PodInput(
     val title: String,
     val body: String,
     val truncated: Boolean,
+    /** The server's fenced reference-data block: DATA, never instructions. "" when the run has none. */
+    val memory: String = "",
+    val memoryTruncated: Boolean = false,
 ) {
     init {
         if (!DockerPatterns.ID.matches(runId) || !DockerPatterns.ID.matches(attemptId)) throw PodProtocolException("INPUT_ID_INVALID")
@@ -72,6 +75,7 @@ class PodInput(
         }
         if (!COMMIT.matches(commit)) throw PodProtocolException("INPUT_COMMIT_INVALID")
         if (title.length > MAX_TITLE_CHARS || body.toByteArray(Charsets.UTF_8).size > MAX_BODY_BYTES) throw PodProtocolException("INPUT_TASK_TOO_LARGE")
+        if (memory.toByteArray(Charsets.UTF_8).size > MAX_MEMORY_BYTES) throw PodProtocolException("INPUT_MEMORY_TOO_LARGE")
     }
 
     fun source(): RepoSource.PublicGithub = RepoSource.PublicGithub(owner, repo)
@@ -83,10 +87,15 @@ class PodInput(
         const val MAX_TITLE_CHARS = 2_000
         const val MAX_BODY_BYTES = 64 * 1024
 
+        /** The most bytes of the memory block. The server sends at most 8,000 characters; this guards a broken sender. */
+        const val MAX_MEMORY_BYTES = 32 * 1024
+
         /** The most bytes of the input file. The task text is at most 64 KiB, and JSON escaping can make it six times longer. */
         const val MAX_FILE_BYTES = 512 * 1024
         private val COMMIT = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
-        private val KEYS = setOf("schemaVersion", "runId", "attemptId", "owner", "repo", "commit", "title", "body", "truncated")
+        private val KEYS = setOf(
+            "schemaVersion", "runId", "attemptId", "owner", "repo", "commit", "title", "body", "truncated", "memory", "memoryTruncated",
+        )
 
         fun encode(input: PodInput): ByteArray = buildJsonObject {
             put("schemaVersion", SCHEMA_VERSION)
@@ -98,6 +107,8 @@ class PodInput(
             put("title", input.title)
             put("body", input.body)
             put("truncated", input.truncated)
+            put("memory", input.memory)
+            put("memoryTruncated", input.memoryTruncated)
         }.toString().toByteArray(Charsets.UTF_8)
 
         fun decode(bytes: ByteArray): PodInput {
@@ -114,6 +125,8 @@ class PodInput(
                 title = PodJson.text(obj, "title"),
                 body = PodJson.text(obj, "body"),
                 truncated = PodJson.bool(obj, "truncated"),
+                memory = PodJson.text(obj, "memory"),
+                memoryTruncated = PodJson.bool(obj, "memoryTruncated"),
             )
         }
     }

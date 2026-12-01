@@ -76,8 +76,19 @@ class AutopilotDispatcher(
         val isEmpty: Boolean get() = this == WaitingSummary()
     }
 
+    @Volatile
     private var lastSummary = WaitingSummary()
+
+    @Volatile
     private var lastSummaryAt: java.time.Instant? = null
+
+    /**
+     * The summary of the last pass (why QUEUED tasks were left alone). Read-only for the operator surfaces; counts and fixed words only.
+     */
+    val waiting: WaitingSummary get() = lastSummary
+
+    /** When [waiting] was last refreshed, or null before the first pass. */
+    val waitingAt: java.time.Instant? get() = lastSummaryAt
 
     private val operations = SelfDevOperatorRepository(database)
     private val control = SelfDevAutopilotControlRepository(database)

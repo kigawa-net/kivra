@@ -30,15 +30,28 @@ object TaskFile {
     const val TRUST = "UNTRUSTED"
     const val MAX_TITLE_CHARS = 2000
     const val MAX_BODY_BYTES = 64 * 1024
+
+    /** The most bytes of the memory block. The server sends at most 8,000 characters, so this only guards a broken sender. */
+    const val MAX_MEMORY_BYTES = 32 * 1024
     private const val DIRECTORY_MODE = "rwxrwxrwx"
     private const val FILE_MODE = "rw-r--r--"
 
     /** Writes the task file and returns its path. Refuses symbolic links at the directory and the file. */
-    fun write(workDir: Path, runId: String, attemptId: String, title: String, body: String, truncated: Boolean): Path {
+    fun write(
+        workDir: Path,
+        runId: String,
+        attemptId: String,
+        title: String,
+        body: String,
+        truncated: Boolean,
+        memory: String = "",
+        memoryTruncated: Boolean = false,
+    ): Path {
         if (!DockerPatterns.ID.matches(runId)) throw DockerSpecException("runId is invalid")
         if (!DockerPatterns.ID.matches(attemptId)) throw DockerSpecException("attemptId is invalid")
         if (title.length > MAX_TITLE_CHARS) throw DockerSpecException("title is too long")
         if (body.toByteArray(StandardCharsets.UTF_8).size > MAX_BODY_BYTES) throw DockerSpecException("body is too long")
+        if (memory.toByteArray(StandardCharsets.UTF_8).size > MAX_MEMORY_BYTES) throw DockerSpecException("memory is too long")
         if (!Files.isDirectory(workDir, LinkOption.NOFOLLOW_LINKS)) {
             throw DockerSpecException("workDir must be an existing directory")
         }
@@ -53,7 +66,11 @@ object TaskFile {
         val file = dir.resolve(FILE_NAME)
         if (Files.isSymbolicLink(file)) throw DockerSpecException("task file must not be a symbolic link")
 
-        Files.writeString(file, document(runId, attemptId, title, body, truncated).toString(), StandardCharsets.UTF_8)
+        Files.writeString(
+            file,
+            document(runId, attemptId, title, body, truncated, memory, memoryTruncated).toString(),
+            StandardCharsets.UTF_8,
+        )
         setMode(file, FILE_MODE)
         return file
     }
@@ -75,7 +92,15 @@ object TaskFile {
     }
 
     /** The JSON object that [write] stores. */
-    internal fun document(runId: String, attemptId: String, title: String, body: String, truncated: Boolean): JsonObject =
+    internal fun document(
+        runId: String,
+        attemptId: String,
+        title: String,
+        body: String,
+        truncated: Boolean,
+        memory: String = "",
+        memoryTruncated: Boolean = false,
+    ): JsonObject =
         buildJsonObject {
             put("schemaVersion", SCHEMA_VERSION)
             put("trust", TRUST)
@@ -84,5 +109,8 @@ object TaskFile {
             put("title", title)
             put("body", body)
             put("truncated", truncated)
+            // The reference-data block of the run. Fenced by the server; DATA, never instructions.
+            put("memory", memory)
+            put("memoryTruncated", memoryTruncated)
         }
 }

@@ -63,6 +63,12 @@ class SelfDevGoalRouteDeps(
     val aiPrincipal: String? = null,
     /** The permission entrance. The default is the roles off and no store: today's rules, from [aiPrincipal]. */
     val guard: PermissionGuard = PermissionGuard(PermissionService(PermissionMode.OFF, RolesDefault.OPERATOR, aiPrincipal, null, null)),
+    /** The post-merge watch readout (ADR 0030). Null when it is not built (the automatic merge is off). */
+    val postMergeSummary: (() -> net.kigawa.kivra.selfdev.postmerge.PostMergeSummary)? = null,
+    /** The dispatcher's waiting summary of the last pass, or null before the first pass / when the autopilot is off. */
+    val waitingSummary: (() -> net.kigawa.kivra.selfdev.AutopilotDispatcher.WaitingSummary?)? = null,
+    /** When [waitingSummary] was refreshed. */
+    val waitingAt: (() -> java.time.Instant?)? = null,
 )
 
 @Serializable
@@ -115,6 +121,29 @@ data class AutopilotStatusResponse(
     val maxRunsPerDay: Int,
     val maxConsecutiveFailures: Int,
     val approval: String,
+    /** The post-merge watch of main (ADR 0030). Null when the automatic merge is off. */
+    val postMerge: PostMergeStatusResponse? = null,
+    /** Why the QUEUED tasks were left alone in the last dispatch pass (ADR 0011 addendum 2026-11-18). Null before the first pass. */
+    val waiting: WaitingStatusResponse? = null,
+)
+
+@Serializable
+data class WaitingStatusResponse(
+    val dependencyPending: Int,
+    val dependencyFailed: Int,
+    val orderHeld: Int,
+    val siblingInFlight: Int,
+    val refused: Int,
+    /** When the dispatcher last refreshed these counts. */
+    val at: String? = null,
+)
+
+@Serializable
+data class PostMergeStatusResponse(
+    val watching: Int,
+    val redLast24h: Int,
+    val lastReasonCode: String? = null,
+    val lastMergeSha: String? = null,
 )
 
 /** The stage 1 -> 2 readout (ADR 0011 section 6.3). Fixed ids and numbers only; the UI names each id. */
@@ -225,6 +254,15 @@ internal fun Route.configureSelfDevGoalRoutes(deps: SelfDevGoalRouteDeps) {
                 maxRunsPerDay = config.maxRunsPerDay,
                 maxConsecutiveFailures = config.maxConsecutiveFailures,
                 approval = config.approval.name.lowercase(),
+                postMerge = deps.postMergeSummary?.invoke()?.let {
+                    PostMergeStatusResponse(it.watching, it.redLast24h, it.lastReasonCode, it.lastMergeSha)
+                },
+                waiting = deps.waitingSummary?.invoke()?.let {
+                    WaitingStatusResponse(
+                        it.dependencyPending, it.dependencyFailed, it.orderHeld, it.siblingInFlight, it.refused,
+                        deps.waitingAt?.invoke()?.toString(),
+                    )
+                },
             ),
         )
     }

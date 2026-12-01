@@ -63,6 +63,8 @@ class SelfDevGoalRouteDeps(
     val aiPrincipal: String? = null,
     /** The permission entrance. The default is the roles off and no store: today's rules, from [aiPrincipal]. */
     val guard: PermissionGuard = PermissionGuard(PermissionService(PermissionMode.OFF, RolesDefault.OPERATOR, aiPrincipal, null, null)),
+    /** The post-merge watch readout (ADR 0030). Null when it is not built (the automatic merge is off). */
+    val postMergeSummary: (() -> net.kigawa.kivra.selfdev.postmerge.PostMergeSummary)? = null,
 )
 
 @Serializable
@@ -115,6 +117,16 @@ data class AutopilotStatusResponse(
     val maxRunsPerDay: Int,
     val maxConsecutiveFailures: Int,
     val approval: String,
+    /** The post-merge watch of main (ADR 0030). Null when the automatic merge is off. */
+    val postMerge: PostMergeStatusResponse? = null,
+)
+
+@Serializable
+data class PostMergeStatusResponse(
+    val watching: Int,
+    val redLast24h: Int,
+    val lastReasonCode: String? = null,
+    val lastMergeSha: String? = null,
 )
 
 /** The stage 1 -> 2 readout (ADR 0011 section 6.3). Fixed ids and numbers only; the UI names each id. */
@@ -225,6 +237,9 @@ internal fun Route.configureSelfDevGoalRoutes(deps: SelfDevGoalRouteDeps) {
                 maxRunsPerDay = config.maxRunsPerDay,
                 maxConsecutiveFailures = config.maxConsecutiveFailures,
                 approval = config.approval.name.lowercase(),
+                postMerge = deps.postMergeSummary?.invoke()?.let {
+                    PostMergeStatusResponse(it.watching, it.redLast24h, it.lastReasonCode, it.lastMergeSha)
+                },
             ),
         )
     }

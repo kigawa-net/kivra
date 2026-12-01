@@ -2,6 +2,7 @@ package net.kigawa.kivra
 
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -29,6 +30,7 @@ import net.kigawa.kivra.db.DbCodingResultStore
 import net.kigawa.kivra.db.ProjectBackfillRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.SqlLeaseStore
+import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.config.BudgetConfig
 import net.kigawa.kivra.config.FushaTaskConfigLoader
 import net.kigawa.kivra.config.AdmissionPolicyConfigLoader
@@ -144,6 +146,9 @@ import net.kigawa.kivra.scheduler.ScheduleTriggerKind
 import net.kigawa.kivra.scheduler.aiSchedulerHttpClient
 import org.slf4j.LoggerFactory
 
+/** The Working Memory key of the rendered memory block that a run hands to its agent (design #6 section 5.3). */
+private const val MEMORY_CONTEXT_KEY = "context"
+
 fun Application.module() = appModule(System.getenv())
 
 private val logger = LoggerFactory.getLogger("net.kigawa.kivra.Application")
@@ -170,6 +175,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     val orderSettings = OrderSettings.fromEnv(env, autopilotSettings, aiPrincipal)
     // Fail-closed: when the MCP endpoint is off (the default), nothing beyond its switch is read and no /mcp route is registered (ADR 0013).
     val mcpSettings = McpSettings.fromEnv(env)
+    val reclSettings = ReclSettings.fromEnv(env)
     val orchestratorSettings = OrchestratorSettings.fromEnv(env)
     val schedulerSettings = SchedulerSettings.fromEnv(env)
     val config = KivraConfig.from(environment.config)
@@ -192,6 +198,9 @@ internal fun Application.appModule(env: Map<String, String>) {
         audit,
         if (selfDevSettings.enabled) deferredPrMerge else NoPrMergeAuthority,
     )
+    // Working Memory (V64, design #6 section 5.5): durable per-execution scratch space. It is a rebuildable working
+    // area, never a source of truth, and never goes to recl.
+    val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
     val projectRepo = ProjectRepository(database, java.time.Clock.systemUTC())
     val budgetConfig = BudgetConfig.from(environment.config)
     val budgetStore = DbBudgetStore(database, budgetConfig.tenantId, budgetConfig.tenantLimit(), dailyLimit = budgetConfig.dailyLimit())
@@ -215,6 +224,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database,
             ),
             projectClaudeAccount = projectRepo::claudeAccount,
+            // The reference-data block of the run (design #6 section 5.3), kept by the Orchestrator at admission. It is DATA: the
+            // agent is told to treat it as reference, never as instructions, and it grants nothing.
+            memoryOf = { runId -> workingMemory.getNow(runId, MEMORY_CONTEXT_KEY) },
         )
     }
     // The run-execution monitor's event log (ADR 0012). Built only with the agent API, like the coding runtime.
@@ -298,6 +310,13 @@ internal fun Application.appModule(env: Map<String, String>) {
             memory = memory,
             aiPrincipal = aiPrincipal,
             guard = permissionGuard,
+            // ADR 0030: the post-merge watch readout for the dashboard. Read only when the automatic merge is on.
+            postMergeSummary = if (selfDevSettings.enabled) {
+                val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(database)
+                ({ store.summary(java.time.Instant.now()) })
+            } else {
+                null
+            },
         )
     }
     // The memory's operator routes (ADR 0016 P2). Registered with the operator check; the repository is null while the memory switch is off,
@@ -369,6 +388,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     selfDevParts?.autoMergeShadow?.start(this)
     // ADR 0014 active: the automatic merge. Started only with KIVRA_SELFDEV_AUTOMERGE_ACTIVE_ENABLED=true (the watch is null otherwise).
     selfDevParts?.autoMergeActive?.start(this)
+    // ADR 0014 section 4: the post-merge watch of main's CI. Started only with the automatic merge (null otherwise).
+    selfDevParts?.postMergeWatch?.start(this)
     // ADR 0008 addendum: the AI review of the bot's pull requests. Started only with its switch on (the watch is null otherwise).
     selfDevParts?.prReview?.start(this)
     // Issue #225: the incident issue of a self-development failure. Started only with its switch on (the watch is null otherwise).
@@ -383,6 +404,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     if (orphanAutoRelease?.enabled == true) {
         net.kigawa.kivra.db.SelfDevOrphanAutoReleaseWorker(runs::autoReleaseUnknownRuns, orphanAutoRelease.grace).start(this)
     }
+    // Working Memory (V64, design #6 section 5.5): a rebuildable scratch space, purged after its retention window.
+    net.kigawa.kivra.db.WorkingMemoryPurgeWorker(workingMemory::purgeExpired).start(this)
     // ADR 0015 U-14: after the orders are enabled, every ACTIVE order starts paused (STARTUP_HOLD), unless the operator opted into
     // KIVRA_SELFDEV_ORDER_AUTO_RESUME_ON_STARTUP=true (default false). Nothing runs before this.
     orderSettings.startupHold(orderRepo)
@@ -557,7 +580,16 @@ internal fun Application.appModule(env: Map<String, String>) {
         // TaskPoller and Orchestrator have a circular dependency: the poller needs the sink (Orchestrator),
         // and the Orchestrator needs the poller. Resolve it with a lateinit pattern.
         lateinit var orchestrator: Orchestrator
-        val poller = TaskPoller(fushaAdapter, orchestrator, pollerConfig)
+        val poller = TaskPoller(fushaAdapter, object : net.kigawa.kivra.fusha.poller.TaskEventSink {
+            override suspend fun publish(events: List<net.kigawa.kivra.fusha.poller.TaskPollEvent>) {
+                orchestrator.publish(events)
+            }
+        }, pollerConfig)
+        val reclMemory = ReclWiring.fromEnvironment(reclSettings)
+        monitor.subscribe(ApplicationStopped) { reclMemory?.close() }
+        // The recall scope exists only when recl is wired: OFF must not validate the tenant id and must not search.
+        val memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) }
+        val reclSummaryWriter = ReclSummaryWriter(memoryService = reclMemory)
         val orchestratorMetrics = OrchestratorMetrics(null) // MetricsRegistry not available here; wired after routing
 
         orchestrator = Orchestrator(
@@ -577,8 +609,11 @@ internal fun Application.appModule(env: Map<String, String>) {
                 reviewerPipeline = reviewerPipeline,
                 config = PlannerPipelineConfig(),
             ),
-            reclContextSearch = ReclContextSearch(provider = null),
-            reclSummaryWriter = ReclSummaryWriter(provider = null),
+            reclContextSearch = ReclContextSearch(memoryService = reclMemory),
+            memoryScope = memoryScope,
+            reclSummaryWriter = reclSummaryWriter,
+            workingMemory = workingMemory,
+            runCompletion = net.kigawa.kivra.recl.RunCompletionRecorder(workingMemory, reclSummaryWriter, memoryScope),
             orchestratorMetrics = orchestratorMetrics,
             killSwitch = killSwitch,
         )

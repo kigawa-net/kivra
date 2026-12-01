@@ -226,3 +226,15 @@ data class CodingReconcileReport(
     val runsHeldForOperator: Int,
     val runsSkipped: Int,
 )
+
+/** Citation tags reported for one accepted summary (design #6 section 5.3): counts only, never the text. */
+data class CitationReport(val total: Int, val served: Int, val unknown: Int) {
+    init {
+        require(total >= 0 && served >= 0 && unknown >= 0 && served + unknown == total) { "invalid citation report" }
+    }
+}
+
+/** Where [CitationReport]s go (an audit chain in production). A failure must never refuse an accepted result. */
+fun interface CitationSink {
+    fun record(runId: String, report: CitationReport)
+}

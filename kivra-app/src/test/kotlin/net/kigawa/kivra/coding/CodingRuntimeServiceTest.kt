@@ -72,6 +72,7 @@ class CodingRuntimeServiceTest {
         val store: InMemoryCodingResultStore = InMemoryCodingResultStore(),
         tasks: CodingTaskSource = CodingTaskSource { it.taskTitle },
         memory: (String) -> String? = { null },
+        citations: CitationSink? = null,
     ) {
         val repo = CodingAttemptRepository(db.database)
         val service = CodingRuntimeService(
@@ -83,6 +84,7 @@ class CodingRuntimeServiceTest {
             policyConfig = policy,
             config = config,
             memoryOf = memory,
+            citations = citations,
         )
 
         /** A Run in [state] whose task title is [title]. */
@@ -137,6 +139,42 @@ class CodingRuntimeServiceTest {
     }
 
     // ---- claim ----
+
+    @Test
+    fun `accepted citations are counted against the served block, ids and counts only`() = TestDb().use { db ->
+        val reports = mutableListOf<Pair<String, CitationReport>>()
+        val served = "<<<KIVRA-REFERENCE-DATA b>>>\n[M:mem-1@v2 section=knowledge]\n| note\n<<<END KIVRA-REFERENCE-DATA b>>>"
+        val h = Harness(db, memory = { served }, citations = { runId, report -> reports += runId to report })
+        val runId = h.run()
+        val attempt = h.queued(runId)
+        val input = h.claimedInput()
+        val summary = "done [M:mem-1@v2] and also [M:mem-9@v1]"
+        assertIs<CodingSubmitOutcome.Accepted>(
+            h.service.submitResult(attempt.attemptId, "agent-1", input.leaseGeneration, goodResult(summary = summary)),
+        )
+        assertEquals(1, reports.size)
+        assertEquals(runId, reports.single().first)
+        assertEquals(CitationReport(total = 2, served = 1, unknown = 1), reports.single().second)
+    }
+
+    @Test
+    fun `a summary without tags reports nothing, and a failing sink never refuses the result`() = TestDb().use { db ->
+        val reports = mutableListOf<CitationReport>()
+        val h = Harness(db, memory = { "block" }, citations = { _, report -> reports += report })
+        val attempt = h.queued(h.run())
+        val input = h.claimedInput()
+        assertIs<CodingSubmitOutcome.Accepted>(
+            h.service.submitResult(attempt.attemptId, "agent-1", input.leaseGeneration, goodResult(summary = "no tags here")),
+        )
+        assertEquals(0, reports.size)
+
+        val failing = Harness(db, memory = { "block" }, citations = { _, _ -> error("audit is down") })
+        val attempt2 = failing.queued(failing.run())
+        val input2 = failing.claimedInput()
+        assertIs<CodingSubmitOutcome.Accepted>(
+            failing.service.submitResult(attempt2.attemptId, "agent-1", input2.leaseGeneration, goodResult(summary = "[M:mem-1@v1]")),
+        )
+    }
 
     @Test
     fun `the claim carries the run's memory block as untrusted reference data`() = TestDb().use { db ->

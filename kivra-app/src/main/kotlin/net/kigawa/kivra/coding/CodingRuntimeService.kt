@@ -5,6 +5,7 @@ import net.kigawa.kivra.core.DevelopmentRunState
 import net.kigawa.kivra.core.RunId
 import net.kigawa.kivra.core.patch.PatchPolicy
 import net.kigawa.kivra.core.patch.PatchPolicyConfig
+import net.kigawa.kivra.memory.CitationTags
 import net.kigawa.kivra.core.patch.PatchSet
 import net.kigawa.kivra.db.CodingAttempt
 import net.kigawa.kivra.db.CodingAttemptRepository
@@ -78,6 +79,11 @@ class CodingRuntimeService(
      * assembled for this run. The default sends nothing, as a kivra without memory did.
      */
     private val memoryOf: (runId: String) -> String? = { null },
+    /**
+     * Where the citation tags of an accepted summary are reported (design #6 section 5.3, T-CITE-1). The report holds counts only;
+     * null records nothing. A failure never refuses the result.
+     */
+    private val citations: CitationSink? = null,
 ) {
     private val policy = PatchPolicy(policyConfig)
 
@@ -204,8 +210,10 @@ class CodingRuntimeService(
                 attempts.recordResultRejected(attemptId, agentId, codes)
                 CodingSubmitOutcome.Rejected(verdict.reasons, verdict.policyReasons)
             }
-            is CodingResultValidator.Verdict.Accepted ->
+            is CodingResultValidator.Verdict.Accepted -> {
+                reportCitations(current.runId, result.summary)
                 store(attemptId, agentId, generation, result, verdict.patch, verdict.digest, reported = usage != null, projectId = projectId)
+            }
         }
     }
 
@@ -362,6 +370,23 @@ class CodingRuntimeService(
         deniedPathPatterns = policyConfig.deniedPathPatterns,
         claudeAccount = claudeAccount,
     )
+
+    /**
+     * Counts the citation tags of [summary] and how many of them were served to this run (they appear in the memory block the agent
+     * received). Ids, counts and the fixed codes only; the summary itself is never stored or logged.
+     */
+    private fun reportCitations(runId: String, summary: String) {
+        val sink = citations ?: return
+        try {
+            val tags = CitationTags.extract(summary)
+            if (tags.isEmpty()) return
+            val served = memoryOf(runId).orEmpty()
+            val hits = tags.count { served.contains(it.value) }
+            sink.record(runId, CitationReport(total = tags.size, served = hits, unknown = tags.size - hits))
+        } catch (e: Exception) {
+            logger.warn("coding citations not recorded: exception={}", e.javaClass.simpleName)
+        }
+    }
 
     companion object {
         private val logger = LoggerFactory.getLogger(CodingRuntimeService::class.java)

@@ -227,6 +227,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             // The reference-data block of the run (design #6 section 5.3), kept by the Orchestrator at admission. It is DATA: the
             // agent is told to treat it as reference, never as instructions, and it grants nothing.
             memoryOf = { runId -> workingMemory.getNow(runId, MEMORY_CONTEXT_KEY) },
+            // The citation tags of an accepted summary are counted against the block the run was served (design #6 section 5.3).
+            citations = net.kigawa.kivra.db.AuditCitationSink(database, audit),
         )
     }
     // The run-execution monitor's event log (ADR 0012). Built only with the agent API, like the coding runtime.

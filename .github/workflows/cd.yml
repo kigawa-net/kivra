@@ -218,7 +218,9 @@ jobs:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
           PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
-          curl -sf -X POST             -H "Authorization: token ${GH_TOKEN}"             -H "Content-Type: application/json"             -d '{"Do":"squash","delete_branch_after_merge":true}'             "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls/${PR_NUMBER}/merge"
+          # The manifest pull request is opened on GitHub (the checkout above is GitHub, and ArgoCD reads it), so it is
+          # merged there too. The Forgejo endpoint this used to call answered 401/22 for a GitHub token.
+          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash --delete-branch
 
   # kivra-agent 本体と egress プロキシのイメージタグを、manifest repo の kivra/dev-agent に反映する(dev 限定)。
   # deploy-dev と同じ方式(manifest repo に PR を作って自動マージ)。別ジョブなので、agent 側の失敗が kivra 本体のデプロイを止めない。
@@ -296,4 +298,6 @@ jobs:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
           PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
-          curl -sf -X POST             -H "Authorization: token ${GH_TOKEN}"             -H "Content-Type: application/json"             -d '{"Do":"squash","delete_branch_after_merge":true}'             "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls/${PR_NUMBER}/merge"
+          # The manifest pull request is opened on GitHub (the checkout above is GitHub, and ArgoCD reads it), so it is
+          # merged there too. The Forgejo endpoint this used to call answered 401/22 for a GitHub token.
+          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash --delete-branch

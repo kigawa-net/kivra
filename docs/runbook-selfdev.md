@@ -734,6 +734,8 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 
 **ポストマージ監視(ADR 0030)**: 自動マージが成功すると、その merge commit を 60 分間監視する(`selfdev_post_merge_watch`)。`main` の CI が赤くなったら、自動マージと投入を自動で止め、Run の監査に `POST_MERGE_HALTED` / `MAIN_CI_RED` を残す。**自動では再開しない**。`main` を人が直したあと、`POST /api/selfdev/automerge/resume` などで再開する。監査の `POST_MERGE_HALTED` を検索すると、止めた Run と SHA が分かる。
 
+**赤のあとの流れ**: `KIVRA_SELFDEV_AUTO_ISSUE_ENABLED=true` なら、赤は `[kivra-incident] MAIN_CI_RED MAIN_CI_RED` の Issue として 1 窓 1 回だけ起票される(§4.13)。`KIVRA_SELFDEV_AUTO_FIX_ENABLED=true` なら、その Issue から自己開発のタスクが作られる(§4.14)。停止の解除は人の操作で行う。
+
 **残るリスク(運用で見る)**: 監視はマージから 60 分までで、それ以降に赤くなった CI や、CI が検出しない退行は自動で検知しない。週に 1 回、`AUTO_MERGE_MERGED` の一覧と `main` の CI を人が確認する(U-9)。
 
 ### 4.16 既存データをプロジェクトに振り分ける(ADR 0022 PR-B、運用者のみ)

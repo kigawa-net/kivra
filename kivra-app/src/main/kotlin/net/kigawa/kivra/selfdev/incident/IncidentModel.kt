@@ -17,6 +17,12 @@ enum class IncidentCode {
     RUN_UNKNOWN,
     /** The autopilot's circuit breaker is open. */
     BREAKER_OPEN,
+
+    /**
+     * `main` turned red after an automatic merge (ADR 0014 section 4 / ADR 0030). The post-merge watch has already paused the
+     * automatic merge and the intake; this incident only asks for the repair.
+     */
+    MAIN_CI_RED,
 }
 
 /** A reason code is an upper-case identifier. Anything else (free text, a value that looks like a secret) becomes [REASON_OTHER]. */

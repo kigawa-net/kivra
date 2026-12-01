@@ -76,7 +76,18 @@ class AutopilotDispatcher(
         val isEmpty: Boolean get() = this == WaitingSummary()
     }
 
+    /** Why one QUEUED task was left alone in the last pass. Fixed words; no title, no body. */
+    enum class WaitingReason { DEPENDENCY_PENDING, DEPENDENCY_FAILED, ORDER_HELD, SIBLING_IN_FLIGHT, REFUSED }
+
+    /** One QUEUED task in the last pass, by id. Ids only: never a title or a body. */
+    data class WaitingTask(val taskId: String, val reason: WaitingReason)
+
     @Volatile
+    private var lastTasks: List<WaitingTask> = emptyList()
+
+    /** The ids (at most [MAX_WAITING_TASKS]) of the tasks the last pass left QUEUED, with the fixed reason. */
+    val waitingTasks: List<WaitingTask> get() = lastTasks
+
     private var lastSummary = WaitingSummary()
 
     @Volatile
@@ -186,28 +197,44 @@ class AutopilotDispatcher(
     private fun dispatchQueued() {
         val ctl = control.read()
         var waiting = WaitingSummary()
+        val tasks = ArrayList<WaitingTask>()
         try {
-            dispatchQueuedCounting(ctl) { waiting = it(waiting) }
+            dispatchQueuedCounting(ctl, tasks) { waiting = it(waiting) }
         } finally {
+            lastTasks = tasks.take(MAX_WAITING_TASKS)
             reportWaiting(waiting)
         }
     }
 
-    private fun dispatchQueuedCounting(ctl: AutopilotControl, count: ((WaitingSummary) -> WaitingSummary) -> Unit) {
+    private fun dispatchQueuedCounting(
+        ctl: AutopilotControl,
+        waitingTasks: MutableList<WaitingTask>,
+        count: ((WaitingSummary) -> WaitingSummary) -> Unit,
+    ) {
         for (taskId in operations.queuedTaskIds(BATCH)) {
             val task = operations.task(taskId) ?: continue
             if (task.state != TaskState.QUEUED) continue
             when (dependencyState(task)) {
                 DependencyState.COMPLETED -> Unit
-                DependencyState.PENDING -> { count { it.copy(dependencyPending = it.dependencyPending + 1) }; continue }
-                DependencyState.FAILED -> { count { it.copy(dependencyFailed = it.dependencyFailed + 1) }; continue }
+                DependencyState.PENDING -> {
+                    count { it.copy(dependencyPending = it.dependencyPending + 1) }
+                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_PENDING)
+                    continue
+                }
+                DependencyState.FAILED -> {
+                    count { it.copy(dependencyFailed = it.dependencyFailed + 1) }
+                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_FAILED)
+                    continue
+                }
             }
             if (!orderGate(taskId)) {
                 count { it.copy(orderHeld = it.orderHeld + 1) }
+                waitingTasks += WaitingTask(taskId, WaitingReason.ORDER_HELD)
                 continue
             }
             if (operations.siblingInFlight(task)) {
                 count { it.copy(siblingInFlight = it.siblingInFlight + 1) }
+                waitingTasks += WaitingTask(taskId, WaitingReason.SIBLING_IN_FLIGHT)
                 continue
             }
             val guard = when {
@@ -228,7 +255,7 @@ class AutopilotDispatcher(
             if (begun !is TaskTransition.Moved) {
                 // Refused by the dependency or sibling rule, or moved by someone else: the slot is not used.
                 control.releaseRunSlot()
-                count { it.copy(refused = it.refused + 1) }
+                count { it.copy(refused = it.refused + 1) }; waitingTasks += WaitingTask(taskId, WaitingReason.REFUSED)
                 continue
             }
             submit(begun.row)
@@ -317,6 +344,8 @@ class AutopilotDispatcher(
         if (ctl.dayUtc == LocalDate.now(ZoneOffset.UTC)) ctl.runsToday else 0
 
     private companion object {
+        const val MAX_WAITING_TASKS = 20
+
         val logger = LoggerFactory.getLogger(AutopilotDispatcher::class.java)
         const val BATCH = 20
         val DISPATCH_INTERVAL: Duration = Duration.ofSeconds(10)

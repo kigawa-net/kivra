@@ -61,7 +61,12 @@ data class ApiWaiting(
     val siblingInFlight: Int = 0,
     val refused: Int = 0,
     val at: String? = null,
+    /** The queued tasks left alone in the last pass: ids and fixed reasons only. */
+    val tasks: List<ApiWaitingTask> = emptyList(),
 )
+
+@Serializable
+data class ApiWaitingTask(val taskId: String, val reason: String)
 
 /** The post-merge watch readout: counts, the last reason code and the merge SHA. Nothing about runs or logs. */
 @Serializable

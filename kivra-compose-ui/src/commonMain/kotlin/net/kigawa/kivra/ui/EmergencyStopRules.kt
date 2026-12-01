@@ -69,6 +69,19 @@ fun waitingText(
     else -> null
 }
 
+/** 待っているタスクの理由(固定コード)の日本語。知らないコードはそのまま出す。 */
+fun waitingReasonLabel(reason: String): String = when (reason) {
+    "DEPENDENCY_FAILED" -> "依存タスクが失敗(再投入か見送り)"
+    "DEPENDENCY_PENDING" -> "依存タスクの完了待ち"
+    "ORDER_HELD" -> "注文が有効でない"
+    "SIBLING_IN_FLIGHT" -> "同じ計画の実行中タスクあり"
+    "REFUSED" -> "投入が拒否された"
+    else -> reason
+}
+
+/** 待っているタスクの1行。id と理由だけ。 */
+fun waitingTaskLine(taskId: String, reason: String): String = "$taskId — ${waitingReasonLabel(reason)}"
+
 /** 一時停止・再開の切り替えのボタンの文言。 */
 fun autopilotToggleLabel(paused: Boolean): String = if (paused) "自律運転を再開" else "自律運転を一時停止"
 

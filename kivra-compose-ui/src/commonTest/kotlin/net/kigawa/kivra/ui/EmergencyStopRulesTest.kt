@@ -82,6 +82,13 @@ class EmergencyStopRulesTest {
     }
 
     @Test
+    fun waitingTaskLineNamesTheReasonInJapanese() {
+        assertEquals("task-1 — 依存タスクが失敗(再投入か見送り)", waitingTaskLine("task-1", "DEPENDENCY_FAILED"))
+        assertEquals("task-2 — 注文が有効でない", waitingTaskLine("task-2", "ORDER_HELD"))
+        assertEquals("task-3 — UNKNOWN_CODE", waitingTaskLine("task-3", "UNKNOWN_CODE"))
+    }
+
+    @Test
     fun toggleLabelSaysWhatItWillDo() {
         assertEquals("自律運転を一時停止", autopilotToggleLabel(paused = false))
         assertEquals("自律運転を再開", autopilotToggleLabel(paused = true))

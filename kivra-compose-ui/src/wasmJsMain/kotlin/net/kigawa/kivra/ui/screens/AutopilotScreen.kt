@@ -32,6 +32,7 @@ import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.autoMergeText
 import net.kigawa.kivra.ui.postMergeText
 import net.kigawa.kivra.ui.waitingText
+import net.kigawa.kivra.ui.waitingTaskLine
 import net.kigawa.kivra.ui.autopilotOverallText
 import net.kigawa.kivra.ui.autopilotToggleLabel
 import net.kigawa.kivra.ui.breakerOpenText
@@ -65,6 +66,13 @@ fun AutopilotScreen() {
                     Spacer(Modifier.height(4.dp))
                     SelectableText(autoMergeText(status.autoMergePaused))
                     status.waiting?.let { w ->
+                        w.tasks.take(5).forEach { task ->
+                            Spacer(Modifier.height(2.dp))
+                            SelectableText(
+                                waitingTaskLine(task.taskId, task.reason),
+                                color = if (task.reason == "DEPENDENCY_FAILED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                         waitingText(w.dependencyPending, w.dependencyFailed, w.orderHeld, w.siblingInFlight, w.refused)?.let { text ->
                             Spacer(Modifier.height(4.dp))
                             SelectableText(

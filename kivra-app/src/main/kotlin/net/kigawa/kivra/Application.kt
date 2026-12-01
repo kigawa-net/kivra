@@ -317,6 +317,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             // ADR 0030: the post-merge watch readout for the dashboard. Read only when the automatic merge is on.
             waitingSummary = { autopilotDispatcherHolder[0]?.waiting },
             waitingAt = { autopilotDispatcherHolder[0]?.waitingAt },
+            waitingTasks = { autopilotDispatcherHolder[0]?.waitingTasks.orEmpty() },
             postMergeSummary = if (selfDevSettings.enabled) {
                 val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(database)
                 ({ store.summary(java.time.Instant.now()) })

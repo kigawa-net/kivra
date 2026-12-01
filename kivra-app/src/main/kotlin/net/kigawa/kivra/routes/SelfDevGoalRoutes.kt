@@ -69,6 +69,8 @@ class SelfDevGoalRouteDeps(
     val waitingSummary: (() -> net.kigawa.kivra.selfdev.AutopilotDispatcher.WaitingSummary?)? = null,
     /** When [waitingSummary] was refreshed. */
     val waitingAt: (() -> java.time.Instant?)? = null,
+    /** The queued tasks left alone in the last pass, ids and fixed reasons only. */
+    val waitingTasks: (() -> List<net.kigawa.kivra.selfdev.AutopilotDispatcher.WaitingTask>)? = null,
 )
 
 @Serializable
@@ -136,7 +138,12 @@ data class WaitingStatusResponse(
     val refused: Int,
     /** When the dispatcher last refreshed these counts. */
     val at: String? = null,
+    /** The ids of the queued tasks left alone in the last pass, with a fixed reason (at most 20). Ids only. */
+    val tasks: List<WaitingTaskResponse> = emptyList(),
 )
+
+@Serializable
+data class WaitingTaskResponse(val taskId: String, val reason: String)
 
 @Serializable
 data class PostMergeStatusResponse(
@@ -261,6 +268,7 @@ internal fun Route.configureSelfDevGoalRoutes(deps: SelfDevGoalRouteDeps) {
                     WaitingStatusResponse(
                         it.dependencyPending, it.dependencyFailed, it.orderHeld, it.siblingInFlight, it.refused,
                         deps.waitingAt?.invoke()?.toString(),
+                        deps.waitingTasks?.invoke().orEmpty().map { task -> WaitingTaskResponse(task.taskId, task.reason.name) },
                     )
                 },
             ),

@@ -86,6 +86,10 @@ class EmergencyStopRulesTest {
         assertEquals("task-1 — 依存タスクが失敗(再投入か見送り)", waitingTaskLine("task-1", "DEPENDENCY_FAILED"))
         assertEquals("task-2 — 注文が有効でない", waitingTaskLine("task-2", "ORDER_HELD"))
         assertEquals("task-3 — UNKNOWN_CODE", waitingTaskLine("task-3", "UNKNOWN_CODE"))
+        assertEquals(
+            "task-4 — 依存タスクが失敗(再投入か見送り): dep-9",
+            waitingTaskLine("task-4", "DEPENDENCY_FAILED", "dep-9"),
+        )
     }
 
     @Test

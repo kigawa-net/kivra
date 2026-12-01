@@ -143,7 +143,7 @@ data class WaitingStatusResponse(
 )
 
 @Serializable
-data class WaitingTaskResponse(val taskId: String, val reason: String)
+data class WaitingTaskResponse(val taskId: String, val reason: String, val detail: String? = null)
 
 @Serializable
 data class PostMergeStatusResponse(
@@ -268,7 +268,7 @@ internal fun Route.configureSelfDevGoalRoutes(deps: SelfDevGoalRouteDeps) {
                     WaitingStatusResponse(
                         it.dependencyPending, it.dependencyFailed, it.orderHeld, it.siblingInFlight, it.refused,
                         deps.waitingAt?.invoke()?.toString(),
-                        deps.waitingTasks?.invoke().orEmpty().map { task -> WaitingTaskResponse(task.taskId, task.reason.name) },
+                        deps.waitingTasks?.invoke().orEmpty().map { task -> WaitingTaskResponse(task.taskId, task.reason.name, task.detail) },
                     )
                 },
             ),

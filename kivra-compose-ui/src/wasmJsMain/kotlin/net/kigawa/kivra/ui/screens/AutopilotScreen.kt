@@ -69,7 +69,7 @@ fun AutopilotScreen() {
                         w.tasks.take(5).forEach { task ->
                             Spacer(Modifier.height(2.dp))
                             SelectableText(
-                                waitingTaskLine(task.taskId, task.reason),
+                                waitingTaskLine(task.taskId, task.reason, task.detail),
                                 color = if (task.reason == "DEPENDENCY_FAILED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                             )
                         }

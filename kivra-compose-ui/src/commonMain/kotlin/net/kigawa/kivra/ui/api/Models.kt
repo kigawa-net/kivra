@@ -48,6 +48,19 @@ data class ApiAutopilot(
     val approval: String,
     /** The post-merge watch of main (ADR 0030). Null when the automatic merge is off. */
     val postMerge: ApiPostMerge? = null,
+    /** Why queued tasks were left alone in the last dispatch pass. Null before the first pass. */
+    val waiting: ApiWaiting? = null,
+)
+
+/** The dispatcher's waiting summary: counts and the time only. */
+@Serializable
+data class ApiWaiting(
+    val dependencyPending: Int = 0,
+    val dependencyFailed: Int = 0,
+    val orderHeld: Int = 0,
+    val siblingInFlight: Int = 0,
+    val refused: Int = 0,
+    val at: String? = null,
 )
 
 /** The post-merge watch readout: counts, the last reason code and the merge SHA. Nothing about runs or logs. */

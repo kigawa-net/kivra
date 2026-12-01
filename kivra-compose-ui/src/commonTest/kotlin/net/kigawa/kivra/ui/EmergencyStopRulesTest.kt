@@ -72,6 +72,16 @@ class EmergencyStopRulesTest {
     }
 
     @Test
+    fun waitingTextNamesTheFirstReasonThatNeedsAPerson() {
+        assertNull(waitingText(0, 0, 0, 0, 0))
+        assertTrue(waitingText(3, 0, 0, 0, 0)!!.contains("依存タスクの完了待ち 3"))
+        assertTrue(waitingText(3, 1, 2, 0, 0)!!.contains("依存タスクが失敗 1"))
+        assertTrue(waitingText(0, 0, 2, 0, 0)!!.contains("注文が有効でない"))
+        assertTrue(waitingText(0, 0, 0, 1, 0)!!.contains("実行中タスク"))
+        assertTrue(waitingText(0, 0, 0, 0, 4)!!.contains("拒否されたタスク 4"))
+    }
+
+    @Test
     fun toggleLabelSaysWhatItWillDo() {
         assertEquals("自律運転を一時停止", autopilotToggleLabel(paused = false))
         assertEquals("自律運転を再開", autopilotToggleLabel(paused = true))

@@ -301,6 +301,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     }
     // The autopilot's operator API (ADR 0011) on the Task model (V40), registered with the operator check like the memory and order routes.
     // While the autopilot is disabled, every endpoint answers 503 AUTOPILOT_DISABLED.
+    // The autopilot dispatcher is built below (it needs the orders); the status route reads it through this holder.
+    val autopilotDispatcherHolder = arrayOfNulls<AutopilotDispatcher>(1)
     val goalRoutes = operatorVerifier?.let { verifier ->
         SelfDevGoalRouteDeps(
             operators = verifier,
@@ -313,6 +315,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             aiPrincipal = aiPrincipal,
             guard = permissionGuard,
             // ADR 0030: the post-merge watch readout for the dashboard. Read only when the automatic merge is on.
+            waitingSummary = { autopilotDispatcherHolder[0]?.waiting },
+            waitingAt = { autopilotDispatcherHolder[0]?.waitingAt },
             postMergeSummary = if (selfDevSettings.enabled) {
                 val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(database)
                 ({ store.summary(java.time.Instant.now()) })
@@ -424,7 +428,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     fxSettings?.let { FxExpiryWatcher(it).start(this) }
     // Built only when the autopilot is enabled (ADR 0011 section 5). Its monthly-budget check reads the same store as the coding ledger.
     autopilotSettings.config?.let { autopilot ->
-        AutopilotDispatcher(
+        val dispatcher = AutopilotDispatcher(
             database = database,
             runs = runs,
             config = autopilot,
@@ -436,7 +440,9 @@ internal fun Application.appModule(env: Map<String, String>) {
             // The order gate (ADR 0015 section 5.4): a task of a PAUSED, STOP_REQUESTED or STOPPED order is not submitted. Without the
             // orders there is no such task, so nothing is held.
             orderGate = { taskId -> orderRepo?.dispatchAllowed(taskId) ?: true },
-        ).start(this)
+        )
+        autopilotDispatcherHolder[0] = dispatcher
+        dispatcher.start(this)
         // The order guards (ADR 0015 section 5.2): the same budget share as the dispatcher, and the FX rate. Only with the orders on.
         orderRepo?.let { repo ->
             val fxForGuard = fxSettingsForWarning(env)

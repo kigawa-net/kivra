@@ -50,6 +50,25 @@ fun postMergeText(watching: Int, redLast24h: Int, lastReasonCode: String?, lastM
     else -> null
 }
 
+/**
+ * 自律ループが「進まない理由」の1行(ADR 0011 追補)。依存の失敗は人の操作(再投入か見送り)が要るので最優先で出す。
+ * どれも 0 なら null(行を出さない)。
+ */
+fun waitingText(
+    dependencyPending: Int,
+    dependencyFailed: Int,
+    orderHeld: Int,
+    siblingInFlight: Int,
+    refused: Int,
+): String? = when {
+    dependencyFailed > 0 -> "停止中: 依存タスクが失敗 $dependencyFailed 件(再投入か見送りが必要です)"
+    orderHeld > 0 -> "保留: 注文が有効でないため $orderHeld 件が止まっています"
+    dependencyPending > 0 -> "待ち: 依存タスクの完了待ち $dependencyPending 件"
+    siblingInFlight > 0 -> "待ち: 同じ計画の実行中タスクがあるため $siblingInFlight 件"
+    refused > 0 -> "待ち: 投入が拒否されたタスク $refused 件"
+    else -> null
+}
+
 /** 一時停止・再開の切り替えのボタンの文言。 */
 fun autopilotToggleLabel(paused: Boolean): String = if (paused) "自律運転を再開" else "自律運転を一時停止"
 

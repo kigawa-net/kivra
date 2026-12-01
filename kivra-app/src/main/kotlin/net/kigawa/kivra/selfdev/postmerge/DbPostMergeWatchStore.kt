@@ -139,6 +139,7 @@ class GitHubPostMergeChecks(private val github: GitHubPort) : PostMergeChecks {
                 when {
                     failed.isNotEmpty() -> CheckResult.Failed(failed.map { it.name })
                     summary.allPassed -> CheckResult.Passed
+                    summary.complete && summary.runs.isEmpty() -> CheckResult.Missing
                     else -> CheckResult.Running
                 }
             }

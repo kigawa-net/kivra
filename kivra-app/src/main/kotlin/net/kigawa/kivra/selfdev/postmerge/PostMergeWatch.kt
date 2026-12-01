@@ -131,6 +131,13 @@ class PostMergeWatch(
                         settled++
                     }
                 }
+                is CheckResult.Missing -> {
+                    // No CI at all: never green, and the reason says why the watch ran out instead of "still running".
+                    if (expired) {
+                        store.settle(row.runId, STATE_EXPIRED, now, REASON_CHECKS_NONE)
+                        settled++
+                    }
+                }
             }
         }
         settled
@@ -152,6 +159,7 @@ class PostMergeWatch(
         const val REASON_MAIN_CI_RED = "MAIN_CI_RED"
         const val REASON_WATCH_WINDOW_ENDED = "WATCH_WINDOW_ENDED"
         const val REASON_UNREADABLE = "CHECKS_UNREADABLE"
+        const val REASON_CHECKS_NONE = "CHECKS_NONE"
 
         /** 60 minutes, as ADR 0014 section 4 (暫定). */
         val DEFAULT_WINDOW: Duration = Duration.ofMinutes(60)
@@ -172,6 +180,9 @@ sealed interface CheckResult {
 
     /** Checks are still running (or none reported yet). */
     data object Running : CheckResult
+
+    /** The commit reports no check runs at all (a repository without CI, or a workflow that never started). */
+    data object Missing : CheckResult
 
     /** GitHub could not be read (network, auth, protocol). Treated as "unknown", never as success. */
     data class Unreadable(val code: String) : CheckResult

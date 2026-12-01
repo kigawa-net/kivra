@@ -736,6 +736,8 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 
 **赤のあとの流れ**: `KIVRA_SELFDEV_AUTO_ISSUE_ENABLED=true` なら、赤は `[kivra-incident] MAIN_CI_RED MAIN_CI_RED` の Issue として 1 窓 1 回だけ起票される(§4.13)。`KIVRA_SELFDEV_AUTO_FIX_ENABLED=true` なら、その Issue から自己開発のタスクが作られる(§4.14)。停止の解除は人の操作で行う。
 
+**CI が無いとき**: merge commit がチェックを 1 件も報告しないと、監視は期限後に `CHECKS_NONE` で終わる(赤でも緑でもない)。自動マージは `MAIN_CI_NOT_GREEN` で保留されたままなので、CI を有効にするか、運用者が判断する。
+
 **残るリスク(運用で見る)**: 監視はマージから 60 分までで、それ以降に赤くなった CI や、CI が検出しない退行は自動で検知しない。週に 1 回、`AUTO_MERGE_MERGED` の一覧と `main` の CI を人が確認する(U-9)。
 
 ### 4.16 既存データをプロジェクトに振り分ける(ADR 0022 PR-B、運用者のみ)

@@ -104,6 +104,22 @@ class PostMergeWatchTest {
     }
 
     @Test
+    fun `a commit without any check run expires with CHECKS_NONE, never green`() = runTest {
+        val store = FakeStore()
+        val halt = FakeHalt()
+        val clock = FixedClock(start)
+        val w = watch(store, { _, _ -> CheckResult.Missing }, halt, clock)
+        w.record("run-1", "kigawa-net/kivra", 42, sha)
+        assertEquals(0, w.tick())
+        assertEquals(PostMergeWatch.STATE_PENDING, store.state("run-1"))
+        clock.now = start.plus(Duration.ofMinutes(61))
+        assertEquals(1, w.tick())
+        assertEquals(PostMergeWatch.STATE_EXPIRED, store.state("run-1"))
+        assertEquals(PostMergeWatch.REASON_CHECKS_NONE, store.lastReason)
+        assertTrue(halt.halted.isEmpty())
+    }
+
+    @Test
     fun `recording the same run twice keeps one row`() = runTest {
         val store = FakeStore()
         val w = watch(store, { _, _ -> CheckResult.Running }, FakeHalt(), FixedClock(start))

@@ -50,3 +50,9 @@ ADR 0014 §4 は「自動マージのあと `main` の CI が赤になったら�
 - `KIVRA_SELFDEV_AUTO_ISSUE_ENABLED` が無効なら従来どおり何も起票しない。`KIVRA_SELFDEV_AUTO_FIX_ENABLED` が
   有効なら、既存の #226 の仕組みがその Issue から自己開発のタスクを作る（追加の配線は不要）。
 - 停止は監視が行い、修復はインシデント経由で人が承認するか、自動修正の設定に従う。**停止の自動解除はしない**。
+
+## 追補 2026-12-01: CI が無い場合の区別
+
+- merge commit が check run を 1 件も報告しない場合（リポジトリで CI が無効、workflow が一度も走っていない等）は
+  `CHECKS_NONE` として期限後に EXPIRED にする。`CHECKS_UNREADABLE`（読めなかった）や「まだ実行中」と混同しない。
+- 緑にも赤にもしない。監視の残り時間は通常どおり。

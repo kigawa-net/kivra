@@ -36,8 +36,23 @@ data class ContextItem(
     val confidence: Double,
     val asOf: Instant,
     val sources: List<SourceRef>,
+    /** Provenance-based: user-stated and primary-source entries carry a traceable record; inferred ones do not. */
     val verified: Boolean = false,
-)
+) {
+    companion object {
+        fun from(e: MemoryEntry): ContextItem = ContextItem(
+            citationId = e.citationId,
+            kind = e.kind,
+            text = UntrustedText(e.summary),
+            fullTextRef = if (e.body != null) e.citationId.value else null,
+            provenance = e.provenance,
+            confidence = e.confidence,
+            asOf = e.updatedAt,
+            sources = e.sources,
+            verified = e.provenance == MemoryProvenance.USER_STATED || e.provenance == MemoryProvenance.PRIMARY_SOURCE,
+        )
+    }
+}
 
 data class ContextSection(val name: String, val items: List<ContextItem>)
 
@@ -84,48 +99,26 @@ data class ContextBundle(
     }
 
     companion object {
-        fun item(e: MemoryEntry): ContextItem = ContextItem(
-            citationId = e.citationId,
-            kind = e.kind,
-            text = UntrustedText(e.summary),
-            fullTextRef = if (e.body != null) e.citationId.value else null,
-            provenance = e.provenance,
-            confidence = e.confidence,
-            asOf = e.updatedAt,
-            sources = e.sources,
-        )
+        fun item(e: MemoryEntry): ContextItem = ContextItem.from(e)
 
         /**
-         * Minimal assembly (the real Context Assembler is a later milestone). The provider's result is NOT trusted:
-         * every entry is re-verified against [ctx] here (scope ACL, ACTIVE status, sensitivity cap). Anything that
-         * fails is dropped fail-closed and only counted in `omitted`. Degraded recall is flagged `MEMORY_UNAVAILABLE`.
+         * Minimal assembly from a plain recall result (no search scores available). The full pipeline lives in
+         * [ContextAssembler]; this keeps the simple callers working and re-verifies everything against [ctx]
+         * (scope ACL, ACTIVE status, validity window, sensitivity cap). Anything that fails is dropped fail-closed
+         * and only counted in `omitted`. Degraded recall is flagged `MEMORY_UNAVAILABLE`.
          */
-        fun from(ctx: AccessContext, recall: RecallResult, maxSensitivity: Sensitivity = Sensitivity.INTERNAL, bundleId: String = UUID.randomUUID().toString()): ContextBundle {
-            val ok = ArrayList<MemoryEntry>()
-            var unauthorized = 0
-            var stale = 0
-            var tooSensitive = 0
-            for (e in recall.entries) {
-                when {
-                    !ctx.permitsEntry(e) -> unauthorized++
-                    e.status != MemoryStatus.ACTIVE -> stale++
-                    e.sensitivity > maxSensitivity -> tooSensitive++
-                    else -> ok += e
-                }
-            }
-            val omitted = buildList {
-                if (tooSensitive > 0) add(Omitted(OmitReason.SENSITIVITY, tooSensitive))
-                if (stale > 0) add(Omitted(OmitReason.STALE, stale))
-                if (unauthorized > 0) add(Omitted(OmitReason.UNAUTHORIZED, unauthorized))
-            }
-            return ContextBundle(
-                bundleId = bundleId, traceId = ctx.traceId, executionId = ctx.executionId, taskId = ctx.taskId,
-                maxSensitivity = maxSensitivity,
-                sections = if (ok.isEmpty()) emptyList() else listOf(ContextSection("memory", ok.map(::item))),
-                omitted = omitted,
-                warnings = recall.warnings,
-            )
-        }
+        fun from(
+            ctx: AccessContext,
+            recall: RecallResult,
+            maxSensitivity: Sensitivity = Sensitivity.INTERNAL,
+            bundleId: String = UUID.randomUUID().toString(),
+        ): ContextBundle = ContextAssembler().assemble(
+            ctx = ctx,
+            hits = recall.entries.map { MemoryHit(it, 1.0) },
+            degraded = recall.degraded,
+            limits = ContextLimits(maxSensitivity = maxSensitivity),
+            bundleId = bundleId,
+        )
     }
 }
 

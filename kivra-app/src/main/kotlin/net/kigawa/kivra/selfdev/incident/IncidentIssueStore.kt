@@ -41,6 +41,9 @@ interface IncidentSource {
 
     /** Whether the autopilot's circuit breaker is open. */
     fun breakerOpen(): Boolean
+
+    /** How many automatic merges turned `main` red with `merged_at` at or after [since] (ADR 0030). */
+    fun mainCiRedCount(since: Instant): Long
 }
 
 /** The database side of the claim, over the V46 table. Every write is one statement; the primary key and a compare-and-set guard it. */
@@ -107,4 +110,11 @@ class DbIncidentSource(
     }
 
     override fun breakerOpen(): Boolean = control.read().breakerOpen
+
+    override fun mainCiRedCount(since: Instant): Long = transaction(database) {
+        execQuery(
+            "SELECT COUNT(*) FROM selfdev_post_merge_watch WHERE state = 'RED' AND merged_at_ms >= ?",
+            since.toEpochMilli(),
+        ) { it.getLong(1) }.firstOrNull() ?: 0L
+    }
 }

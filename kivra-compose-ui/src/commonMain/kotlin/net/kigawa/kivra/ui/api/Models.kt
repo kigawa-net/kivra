@@ -46,6 +46,17 @@ data class ApiAutopilot(
     val maxRunsPerDay: Int,
     val maxConsecutiveFailures: Int,
     val approval: String,
+    /** The post-merge watch of main (ADR 0030). Null when the automatic merge is off. */
+    val postMerge: ApiPostMerge? = null,
+)
+
+/** The post-merge watch readout: counts, the last reason code and the merge SHA. Nothing about runs or logs. */
+@Serializable
+data class ApiPostMerge(
+    val watching: Int = 0,
+    val redLast24h: Int = 0,
+    val lastReasonCode: String? = null,
+    val lastMergeSha: String? = null,
 )
 
 @Serializable

@@ -38,6 +38,21 @@ class DbPostMergeWatchTest {
     }
 
     @Test
+    fun `the summary counts watching and red rows and names the last red`() = TestDb().use { db ->
+        val store = DbPostMergeWatchStore(db.database)
+        store.record("run-red", "kigawa-net/kivra", 1, "c".repeat(40), t0, t0.plusSeconds(3600))
+        store.settle("run-red", PostMergeWatch.STATE_RED, t0.plusSeconds(120), PostMergeWatch.REASON_MAIN_CI_RED)
+        store.record("run-watch", "kigawa-net/kivra", 2, "d".repeat(40), t0, t0.plusSeconds(3600))
+        val summary = store.summary(t0.plusSeconds(600))
+        assertEquals(1, summary.watching)
+        assertEquals(1, summary.redLast24h)
+        assertEquals(PostMergeWatch.REASON_MAIN_CI_RED, summary.lastReasonCode)
+        assertEquals("c".repeat(40), summary.lastMergeSha)
+        // Outside the 24 hour window the red is no longer counted.
+        assertEquals(0, store.summary(t0.plusSeconds(25 * 3600)).redLast24h)
+    }
+
+    @Test
     fun `an unknown run has no state and settling it is a no-op`() = TestDb().use { db ->
         val store = DbPostMergeWatchStore(db.database)
         assertNull(store.state("missing"))

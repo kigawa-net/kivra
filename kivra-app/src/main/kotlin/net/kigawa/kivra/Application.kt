@@ -304,6 +304,13 @@ internal fun Application.appModule(env: Map<String, String>) {
             memory = memory,
             aiPrincipal = aiPrincipal,
             guard = permissionGuard,
+            // ADR 0030: the post-merge watch readout for the dashboard. Read only when the automatic merge is on.
+            postMergeSummary = if (selfDevSettings.enabled) {
+                val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(database)
+                ({ store.summary(java.time.Instant.now()) })
+            } else {
+                null
+            },
         )
     }
     // The memory's operator routes (ADR 0016 P2). Registered with the operator check; the repository is null while the memory switch is off,

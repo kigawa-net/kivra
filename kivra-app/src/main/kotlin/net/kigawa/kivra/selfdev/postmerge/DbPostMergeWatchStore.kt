@@ -77,6 +77,22 @@ class DbPostMergeWatchStore(
         execQuery("SELECT state FROM selfdev_post_merge_watch WHERE run_id = ?", runId) { it.getString(1) }.firstOrNull()
     }
 
+    /** The readout of the operator surfaces (ADR 0030): counts, the last reason and SHA only. */
+    fun summary(now: Instant): PostMergeSummary = transaction(database) {
+        val watching = execQuery(
+            "SELECT COUNT(*) FROM selfdev_post_merge_watch WHERE state = 'PENDING'",
+        ) { it.getLong(1) }.firstOrNull() ?: 0L
+        val since = now.minus(java.time.Duration.ofHours(24)).toEpochMilli()
+        val red = execQuery(
+            "SELECT COUNT(*) FROM selfdev_post_merge_watch WHERE state = 'RED' AND merged_at_ms >= ?",
+            since,
+        ) { it.getLong(1) }.firstOrNull() ?: 0L
+        val last = execQuery(
+            "SELECT reason_code, merge_sha FROM selfdev_post_merge_watch WHERE state = 'RED' ORDER BY merged_at_ms DESC, run_id LIMIT 1",
+        ) { it.getString(1) to it.getString(2) }.firstOrNull()
+        PostMergeSummary(watching = watching.toInt(), redLast24h = red.toInt(), lastReasonCode = last?.first, lastMergeSha = last?.second)
+    }
+
     /** The reason code of [runId], for the operator surfaces and the tests. */
     fun reasonCode(runId: String): String? = transaction(database) {
         execQuery("SELECT reason_code FROM selfdev_post_merge_watch WHERE run_id = ?", runId) { it.getString(1) }.firstOrNull()

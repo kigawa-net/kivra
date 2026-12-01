@@ -21,6 +21,18 @@ data class PostMergeWatchRow(
     val state: String,
 )
 
+/** What the operator surfaces show about the post-merge watch: fixed ids and counts only (ADR 0030). */
+data class PostMergeSummary(
+    /** Rows still being watched. */
+    val watching: Int,
+    /** Automatic merges that turned main red in the last 24 hours. */
+    val redLast24h: Int,
+    /** The reason code of the most recent red, or null when none. */
+    val lastReasonCode: String?,
+    /** The merge commit of the most recent red, or null when none. */
+    val lastMergeSha: String?,
+)
+
 /**
  * Persistence of the post-merge watch. A row starts PENDING when the automatic merge succeeds and ends GREEN, RED or
  * EXPIRED; only PENDING rows are read again. It stores fixed ids, a SHA and a reason code, never PR or task text.

@@ -5,6 +5,7 @@ import net.kigawa.kivra.ui.api.ApiStopRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EmergencyStopRulesTest {
@@ -60,6 +61,14 @@ class EmergencyStopRulesTest {
         assertTrue(autopilotOverallText(paused = true, runsToday = 2, maxRunsPerDay = 5).contains("一時停止中"))
         assertEquals("自動マージ: 一時停止していません", autoMergeText(false))
         assertTrue(autoMergeText(true).contains("一時停止中"))
+    }
+
+    @Test
+    fun postMergeTextNamesTheReasonAndTheShortShaOnlyWhenMainIsRed() {
+        assertNull(postMergeText(watching = 0, redLast24h = 0, lastReasonCode = null, lastMergeSha = null))
+        assertEquals("main の CI: 監視中 2 件", postMergeText(2, 0, null, null))
+        val red = postMergeText(1, 1, "MAIN_CI_RED", "abcdef1234567890")
+        assertTrue(red != null && red.contains("MAIN_CI_RED") && red.contains("abcdef1") && red.contains("停止中"))
     }
 
     @Test

@@ -26,7 +26,8 @@ class PodProtocolTest {
         commit: String = this.commit,
         title: String = "Fix docs",
         body: String = "Body",
-    ) = PodInput(runId, attemptId, owner, repo, commit, title, body, false)
+        memory: String = "",
+    ) = PodInput(runId, attemptId, owner, repo, commit, title, body, false, memory)
 
     private fun write(path: String, content: String? = "text\n") = AgentChange(path, AgentChangeKind.WRITE, content)
 
@@ -49,6 +50,15 @@ class PodProtocolTest {
         assertEquals("t\"q", back.title)
         assertEquals("line1\nline2 あ", back.body)
         assertEquals("kigawa-net", back.owner)
+    }
+
+    @Test
+    fun inputCarriesTheMemoryBlockAsData() {
+        val block = "<<<KIVRA-REFERENCE-DATA b>>>\n| note あ\n<<<END KIVRA-REFERENCE-DATA b>>>"
+        val back = PodInput.decode(PodInput.encode(input(memory = block)))
+        assertEquals(block, back.memory)
+        assertEquals(false, back.memoryTruncated)
+        assertTrue(!back.toString().contains("note"), back.toString())
     }
 
     @Test

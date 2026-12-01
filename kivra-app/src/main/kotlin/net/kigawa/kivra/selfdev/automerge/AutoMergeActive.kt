@@ -151,6 +151,8 @@ class AutoMergeActiveWatch(
     private val clock: Clock = Clock.systemUTC(),
     /** How often a tick runs. The default is one minute, as the shadow judgement. */
     private val interval: Duration = INTERVAL,
+    /** The post-merge watch of `main` (ADR 0014 section 4). Null only in tests that do not exercise it. */
+    private val postMerge: net.kigawa.kivra.selfdev.postmerge.PostMergeWatch? = null,
 ) {
     private val assembler = AutoMergeFactsAssembler(port, shadowStore, settings, clock)
 
@@ -238,6 +240,8 @@ class AutoMergeActiveWatch(
                 }
                 activeStore.finish(repo, number, head, AutoMergeAttemptState.MERGED)
                 activeStore.audit(runId, AUTO_MERGE_MERGED, RESULT_MERGED, payload(judged, mergeCommitSha = mergeCommitSha))
+                // ADR 0014 section 4: watch main until its CI settles; a red main stops the merge and the intake.
+                postMerge?.record(runId.value, repo, number, mergeCommitSha)
                 logger.info("automerge active: merged count=1")
                 return true
             }
@@ -322,6 +326,8 @@ fun buildAutoMergeActiveWatch(
     repo: RepoRef,
     baseBranch: String,
     botAuthorId: Long,
+    /** The post-merge watch of main; built by the caller with the same GitHub access. */
+    postMerge: net.kigawa.kivra.selfdev.postmerge.PostMergeWatch? = null,
 ): AutoMergeActiveWatch? {
     if (!active.enabled) return null
     val config = checkNotNull(autopilot.config?.takeIf { autopilot.enabled && it.autoMergeShadow }) {
@@ -338,5 +344,6 @@ fun buildAutoMergeActiveWatch(
             botAuthorId = botAuthorId,
             requiredChecks = config.autoMergeRequiredChecks,
         ),
+        postMerge = postMerge,
     )
 }

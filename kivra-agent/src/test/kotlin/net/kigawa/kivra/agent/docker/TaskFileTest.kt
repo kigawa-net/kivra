@@ -31,7 +31,24 @@ class TaskFileTest {
         assertEquals("Fix the parser", doc["title"]!!.jsonPrimitive.contentOrNull)
         assertEquals("Body text", doc["body"]!!.jsonPrimitive.contentOrNull)
         assertEquals(false, doc["truncated"]!!.jsonPrimitive.booleanOrNull)
-        assertEquals(setOf("schemaVersion", "trust", "runId", "attemptId", "title", "body", "truncated"), doc.keys)
+        assertEquals(
+            setOf("schemaVersion", "trust", "runId", "attemptId", "title", "body", "truncated", "memory", "memoryTruncated"),
+            doc.keys,
+        )
+        assertEquals("", doc["memory"]!!.jsonPrimitive.contentOrNull)
+        assertEquals(false, doc["memoryTruncated"]!!.jsonPrimitive.booleanOrNull)
+    }
+
+    @Test
+    fun theMemoryBlockIsWrittenAsReferenceDataAndOversizeIsRefused() {
+        val block = "<<<KIVRA-REFERENCE-DATA abc>>>\n| use JDK 21\n<<<END KIVRA-REFERENCE-DATA abc>>>"
+        val path = TaskFile.write(fixture.workDir, TEST_RUN_ID, TEST_ATTEMPT_ID, "t", "b", false, memory = block, memoryTruncated = true)
+        val doc = read(path)
+        assertEquals(block, doc["memory"]!!.jsonPrimitive.contentOrNull)
+        assertEquals(true, doc["memoryTruncated"]!!.jsonPrimitive.booleanOrNull)
+        assertFailsWith<DockerSpecException> {
+            TaskFile.write(fixture.workDir, TEST_RUN_ID, TEST_ATTEMPT_ID, "t", "b", false, memory = "x".repeat(TaskFile.MAX_MEMORY_BYTES + 1))
+        }
     }
 
     @Test

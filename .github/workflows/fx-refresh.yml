@@ -76,9 +76,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
         run: |
-          existing=$(gh pr list --repo "${{ env.manifestRepository }}" --state open --limit 100 \
-            --json headRefName \
-            --jq '[.[] | select(.headRefName | startswith("${{ env.branchPrefix }}")) | .headRefName][0] // ""')
+          existing=$(curl -sf -H "Authorization: token ${GH_TOKEN}" \
+            "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls?state=open&limit=100" \
+            | jq -r --arg p "${{ env.branchPrefix }}" '[.[] | select(.head.ref | startswith($p)) | .head.ref][0] // ""')
           if [ -z "$existing" ]; then
             existing="${{ env.branchPrefix }}$(date -u +%Y-%m-%d)"
           fi

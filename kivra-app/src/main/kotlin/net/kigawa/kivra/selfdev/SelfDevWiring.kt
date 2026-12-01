@@ -328,6 +328,8 @@ internal fun buildSelfDev(
             store = DbPostMergeWatchStore(database),
             checks = GitHubPostMergeChecks(github),
             halt = DbPostMergeHalt(database, control, AuditRepository()),
+            // The window is read only with the automatic merge on; the default is the 60 minutes of ADR 0014.
+            window = net.kigawa.kivra.selfdev.postmerge.PostMergeWatchSettings.fromEnv(env).window,
         )
     } else {
         null

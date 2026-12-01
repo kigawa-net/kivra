@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,9 @@ import net.kigawa.kivra.ui.waitingTaskLine
 import net.kigawa.kivra.ui.autopilotOverallText
 import net.kigawa.kivra.ui.autopilotToggleLabel
 import net.kigawa.kivra.ui.breakerOpenText
+import net.kigawa.kivra.ui.canRequeueDependency
+import net.kigawa.kivra.ui.canRequeueTask
+import kotlinx.coroutines.launch
 
 /**
  * 自律運転の画面(`#/autopilot`、管理グループ)。状態の表示、一時停止・再開、サーキットブレーカーの手動再開。
@@ -48,6 +52,10 @@ fun AutopilotScreen() {
     // 操作の後に増やして、状態を読み直させる。
     var reloadKey by remember { mutableStateOf(0) }
     var notice by remember { mutableStateOf<ActionNotice?>(null) }
+    // A failed dependency of a waiting task: requeue it from here (ADR 0011 addendum). The version is read first.
+    var requeueBusy by remember { mutableStateOf(false) }
+    var requeueNotice by remember { mutableStateOf<ActionNotice?>(null) }
+    val scope = rememberCoroutineScope()
     val perms = LocalCallerPermissions.current
     val gate = rememberOperatorWriteGate()
     val state = rememberLoad("autopilot", reloadKey) { ApiClient.getAutopilot() }
@@ -72,6 +80,38 @@ fun AutopilotScreen() {
                                 waitingTaskLine(task.taskId, task.reason, task.detail),
                                 color = if (task.reason == "DEPENDENCY_FAILED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                             )
+                            // The failed dependency is the task to requeue; the waiting task cannot move until it does.
+                            val dep = task.detail
+                            if (canRequeueDependency(task.reason, dep) && dep != null && perms.can(GatedOperation.APPROVE_GOAL)) {
+                                Spacer(Modifier.height(2.dp))
+                                OutlinedButton(
+                                    enabled = !requeueBusy,
+                                    onClick = {
+                                        requeueBusy = true
+                                        requeueNotice = null
+                                        scope.launch {
+                                            try {
+                                                val task0 = ApiClient.getGoal(dep).task
+                                                if (!canRequeueTask(task0.state, task0.revision)) {
+                                                    requeueNotice = ActionNotice("依存は再投入できません（状態 ${task0.state}）。", ok = false)
+                                                } else {
+                                                    ApiClient.requeueTask(task0.taskId, task0.version)
+                                                    requeueNotice = ActionNotice("依存を再投入しました（新しい Run の投入を待っています）。", ok = true)
+                                                    reloadKey++
+                                                }
+                                            } catch (e: Exception) {
+                                                requeueNotice = ActionNotice("再投入に失敗しました。", ok = false)
+                                            } finally {
+                                                requeueBusy = false
+                                            }
+                                        }
+                                    },
+                                ) { SelectableText("この依存を再投入") }
+                            }
+                        }
+                        requeueNotice?.let { n ->
+                            Spacer(Modifier.height(2.dp))
+                            SelectableText(n.text, color = if (n.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                         }
                         waitingText(w.dependencyPending, w.dependencyFailed, w.orderHeld, w.siblingInFlight, w.refused)?.let { text ->
                             Spacer(Modifier.height(4.dp))

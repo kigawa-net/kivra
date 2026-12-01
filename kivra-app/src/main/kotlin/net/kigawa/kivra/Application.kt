@@ -2,6 +2,7 @@ package net.kigawa.kivra
 
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -29,6 +30,7 @@ import net.kigawa.kivra.db.DbCodingResultStore
 import net.kigawa.kivra.db.ProjectBackfillRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.SqlLeaseStore
+import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.config.BudgetConfig
 import net.kigawa.kivra.config.FushaTaskConfigLoader
 import net.kigawa.kivra.config.AdmissionPolicyConfigLoader
@@ -170,6 +172,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     val orderSettings = OrderSettings.fromEnv(env, autopilotSettings, aiPrincipal)
     // Fail-closed: when the MCP endpoint is off (the default), nothing beyond its switch is read and no /mcp route is registered (ADR 0013).
     val mcpSettings = McpSettings.fromEnv(env)
+    val reclSettings = ReclSettings.fromEnv(env)
     val orchestratorSettings = OrchestratorSettings.fromEnv(env)
     val schedulerSettings = SchedulerSettings.fromEnv(env)
     val config = KivraConfig.from(environment.config)
@@ -192,6 +195,9 @@ internal fun Application.appModule(env: Map<String, String>) {
         audit,
         if (selfDevSettings.enabled) deferredPrMerge else NoPrMergeAuthority,
     )
+    // Working Memory (V64, design #6 section 5.5): durable per-execution scratch space. It is a rebuildable working
+    // area, never a source of truth, and never goes to recl.
+    val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
     val projectRepo = ProjectRepository(database, java.time.Clock.systemUTC())
     val budgetConfig = BudgetConfig.from(environment.config)
     val budgetStore = DbBudgetStore(database, budgetConfig.tenantId, budgetConfig.tenantLimit(), dailyLimit = budgetConfig.dailyLimit())
@@ -383,6 +389,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     if (orphanAutoRelease?.enabled == true) {
         net.kigawa.kivra.db.SelfDevOrphanAutoReleaseWorker(runs::autoReleaseUnknownRuns, orphanAutoRelease.grace).start(this)
     }
+    // Working Memory (V64, design #6 section 5.5): a rebuildable scratch space, purged after its retention window.
+    net.kigawa.kivra.db.WorkingMemoryPurgeWorker(workingMemory::purgeExpired).start(this)
     // ADR 0015 U-14: after the orders are enabled, every ACTIVE order starts paused (STARTUP_HOLD), unless the operator opted into
     // KIVRA_SELFDEV_ORDER_AUTO_RESUME_ON_STARTUP=true (default false). Nothing runs before this.
     orderSettings.startupHold(orderRepo)
@@ -557,7 +565,13 @@ internal fun Application.appModule(env: Map<String, String>) {
         // TaskPoller and Orchestrator have a circular dependency: the poller needs the sink (Orchestrator),
         // and the Orchestrator needs the poller. Resolve it with a lateinit pattern.
         lateinit var orchestrator: Orchestrator
-        val poller = TaskPoller(fushaAdapter, orchestrator, pollerConfig)
+        val poller = TaskPoller(fushaAdapter, object : net.kigawa.kivra.fusha.poller.TaskEventSink {
+            override suspend fun publish(events: List<net.kigawa.kivra.fusha.poller.TaskPollEvent>) {
+                orchestrator.publish(events)
+            }
+        }, pollerConfig)
+        val reclMemory = ReclWiring.fromEnvironment(reclSettings)
+        monitor.subscribe(ApplicationStopped) { reclMemory?.close() }
         val orchestratorMetrics = OrchestratorMetrics(null) // MetricsRegistry not available here; wired after routing
 
         orchestrator = Orchestrator(
@@ -577,8 +591,12 @@ internal fun Application.appModule(env: Map<String, String>) {
                 reviewerPipeline = reviewerPipeline,
                 config = PlannerPipelineConfig(),
             ),
-            reclContextSearch = ReclContextSearch(provider = null),
+            reclContextSearch = ReclContextSearch(memoryService = reclMemory),
+            // The scope is built only when recl is wired: OFF must not validate the tenant id (it may contain
+            // characters that ScopeRef rejects) and must not search.
+            memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) },
             reclSummaryWriter = ReclSummaryWriter(provider = null),
+            workingMemory = workingMemory,
             orchestratorMetrics = orchestratorMetrics,
             killSwitch = killSwitch,
         )

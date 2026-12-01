@@ -162,9 +162,16 @@ jobs:
       contents: read
     steps:
       # 静的 PAT ではなく、組織の GitHub Actions OIDC ブローカーから短命トークンを取得する。
-      - name: Use the CI token
+      # マニフェストリポジトリのトークンは Renovate App から発行する。GIT_TOKEN は GitHub の k8s リポジトリの
+      # 権限を持たず（checkout が "could not read Username" で失敗）、OIDC ブローカーはトークンを返さないため。
+      - name: Mint the manifest token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_SECRET }}
+          owner: kigawa-net
+          repositories: kigawa-net-k8s
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -231,9 +238,16 @@ jobs:
     env:
       tag: ${{ github.ref_name }}-${{ github.sha }}
     steps:
-      - name: Use the CI token
+      # マニフェストリポジトリのトークンは Renovate App から発行する。GIT_TOKEN は GitHub の k8s リポジトリの
+      # 権限を持たず（checkout が "could not read Username" で失敗）、OIDC ブローカーはトークンを返さないため。
+      - name: Mint the manifest token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_SECRET }}
+          owner: kigawa-net
+          repositories: kigawa-net-k8s
 
       - name: checkout manifest repository
         uses: actions/checkout@v4

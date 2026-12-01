@@ -572,6 +572,9 @@ internal fun Application.appModule(env: Map<String, String>) {
         }, pollerConfig)
         val reclMemory = ReclWiring.fromEnvironment(reclSettings)
         monitor.subscribe(ApplicationStopped) { reclMemory?.close() }
+        // The recall scope exists only when recl is wired: OFF must not validate the tenant id and must not search.
+        val memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) }
+        val reclSummaryWriter = ReclSummaryWriter(memoryService = reclMemory)
         val orchestratorMetrics = OrchestratorMetrics(null) // MetricsRegistry not available here; wired after routing
 
         orchestrator = Orchestrator(
@@ -592,11 +595,10 @@ internal fun Application.appModule(env: Map<String, String>) {
                 config = PlannerPipelineConfig(),
             ),
             reclContextSearch = ReclContextSearch(memoryService = reclMemory),
-            // The scope is built only when recl is wired: OFF must not validate the tenant id (it may contain
-            // characters that ScopeRef rejects) and must not search.
-            memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) },
-            reclSummaryWriter = ReclSummaryWriter(provider = null),
+            memoryScope = memoryScope,
+            reclSummaryWriter = reclSummaryWriter,
             workingMemory = workingMemory,
+            runCompletion = net.kigawa.kivra.recl.RunCompletionRecorder(workingMemory, reclSummaryWriter, memoryScope),
             orchestratorMetrics = orchestratorMetrics,
             killSwitch = killSwitch,
         )

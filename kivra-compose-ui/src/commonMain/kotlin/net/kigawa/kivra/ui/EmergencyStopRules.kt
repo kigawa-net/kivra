@@ -79,6 +79,10 @@ fun waitingReasonLabel(reason: String): String = when (reason) {
     else -> reason
 }
 
+/** 待っている理由が依存の失敗で、失敗した依存の id が分かるとき、その依存を再投入するボタンを出す。 */
+fun canRequeueDependency(reason: String, detail: String?): Boolean =
+    reason == "DEPENDENCY_FAILED" && !detail.isNullOrBlank()
+
 /** 待っているタスクの1行。id と理由、依存の失敗なら失敗した依存の id まで。 */
 fun waitingTaskLine(taskId: String, reason: String, detail: String? = null): String {
     val base = "$taskId — ${waitingReasonLabel(reason)}"

@@ -93,6 +93,15 @@ class EmergencyStopRulesTest {
     }
 
     @Test
+    fun theRequeueButtonOnlyAppearsForAKnownFailedDependency() {
+        assertTrue(canRequeueDependency("DEPENDENCY_FAILED", "task-9"))
+        assertFalse(canRequeueDependency("DEPENDENCY_FAILED", null))
+        assertFalse(canRequeueDependency("DEPENDENCY_FAILED", "  "))
+        assertFalse(canRequeueDependency("DEPENDENCY_PENDING", "task-9"))
+        assertFalse(canRequeueDependency("ORDER_HELD", "task-9"))
+    }
+
+    @Test
     fun toggleLabelSaysWhatItWillDo() {
         assertEquals("自律運転を一時停止", autopilotToggleLabel(paused = false))
         assertEquals("自律運転を再開", autopilotToggleLabel(paused = true))

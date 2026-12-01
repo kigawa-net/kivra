@@ -36,6 +36,20 @@ fun autopilotOverallText(paused: Boolean, runsToday: Int, maxRunsPerDay: Int): S
 fun autoMergeText(paused: Boolean): String =
     if (paused) "自動マージ: 一時停止中（自動マージの判定を行っていません）" else "自動マージ: 一時停止していません"
 
+/**
+ * 自動マージ後の main 監視(ADR 0030)の1行。赤があれば理由コードと SHA の先頭 7 文字を出し、原因の追跡を助ける。
+ * 監視中だけなら件数だけを出す。どちらも無ければ null(行を出さない)。
+ */
+fun postMergeText(watching: Int, redLast24h: Int, lastReasonCode: String?, lastMergeSha: String?): String? = when {
+    redLast24h > 0 -> {
+        val sha = lastMergeSha?.take(7) ?: "不明"
+        val reason = lastReasonCode ?: "不明"
+        "main の CI: 赤 $redLast24h 件(直近 24 時間、理由 $reason、merge $sha)。自動マージと投入は停止中です"
+    }
+    watching > 0 -> "main の CI: 監視中 $watching 件"
+    else -> null
+}
+
 /** 一時停止・再開の切り替えのボタンの文言。 */
 fun autopilotToggleLabel(paused: Boolean): String = if (paused) "自律運転を再開" else "自律運転を一時停止"
 

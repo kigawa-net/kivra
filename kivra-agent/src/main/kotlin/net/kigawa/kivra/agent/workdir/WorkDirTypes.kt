@@ -136,8 +136,17 @@ sealed interface CollectOutcome {
     data class Rejected(val reasons: List<DiffRejectReason>) : CollectOutcome
 }
 
-/** The task that the host writes into `.kivra/task.json`. [title] and [body] are data, never instructions. */
-data class TaskInput(val title: String, val body: String, val truncated: Boolean)
+/**
+ * The task that the host writes into `.kivra/task.json`. [title], [body] and [memory] are data, never instructions.
+ * [memory] is the server's fenced reference-data block (design #6 section 5.3); "" when the run has none.
+ */
+data class TaskInput(
+    val title: String,
+    val body: String,
+    val truncated: Boolean,
+    val memory: String = "",
+    val memoryTruncated: Boolean = false,
+)
 
 /** A prepared work directory. [runDir] is the real path (the only path a container may mount). [manifest] is host-only. */
 data class PreparedWorkDir(val runDir: java.nio.file.Path, val manifest: java.nio.file.Path) {

@@ -2,21 +2,19 @@ package net.kigawa.kivra.recl
 
 import net.kigawa.kivra.core.TaskSnapshot
 import net.kigawa.kivra.memory.AccessContext
+import net.kigawa.kivra.memory.ContextAssembler
 import net.kigawa.kivra.memory.ContextBundle
-import net.kigawa.kivra.memory.MemoryErrorKind
-import net.kigawa.kivra.memory.MemoryException
+import net.kigawa.kivra.memory.ContextLimits
 import net.kigawa.kivra.memory.MemoryKind
-import net.kigawa.kivra.memory.MemoryProvider
+import net.kigawa.kivra.memory.MemoryService
 import net.kigawa.kivra.memory.MemoryQuery
-import net.kigawa.kivra.memory.ProviderHealth
-import net.kigawa.kivra.memory.RecallResult
+import net.kigawa.kivra.memory.RecallSet
 import net.kigawa.kivra.memory.ScopeRef
 import net.kigawa.kivra.memory.Sensitivity
 import org.slf4j.LoggerFactory
-import java.util.UUID
 
 /**
- * Wraps MemoryProvider search for the Orchestrator (design #3 section 10.1, C4).
+ * Wraps MemoryService recall for the Orchestrator (design #3 section 10.1, C4).
  *
  * When the Orchestrator admits a task, it searches recl for past experience
  * related to that task. The result is a ContextBundle that can be handed off
@@ -26,15 +24,16 @@ import java.util.UUID
  * a MEMORY_UNAVAILABLE warning. The Orchestrator does not block on recl.
  */
 class ReclContextSearch(
-    private val provider: MemoryProvider?,
+    private val memoryService: MemoryService?,
 ) {
     private val logger = LoggerFactory.getLogger(ReclContextSearch::class.java)
+    private val assembler = ContextAssembler()
 
     /**
      * Search for context related to a task before admitting it.
      *
      * Returns a ContextBundle that may be empty (with warnings) if recl is unavailable.
-     * Never throws — all failures are captured as warnings in the bundle.
+     * Provider failures become warnings. Coroutine cancellation is propagated.
      */
     suspend fun searchForTask(
         task: TaskSnapshot,
@@ -42,48 +41,47 @@ class ReclContextSearch(
         traceId: String,
         executionId: String,
     ): ContextBundle {
-        val provider = provider ?: run {
-            logger.debug("recl context search: no provider configured, returning empty bundle")
-            return emptyBundle(task, scope, traceId, executionId)
+        val queryText = buildQueryText(task)
+        val query = MemoryQuery(
+            text = queryText,
+            scopes = listOf(scope),
+            kinds = setOf(MemoryKind.EPISODIC, MemoryKind.SEMANTIC, MemoryKind.PROCEDURAL),
+            limit = 10,
+            maxSensitivity = Sensitivity.INTERNAL,
+        )
+
+        val ctx = AccessContext(
+            allowedScopes = setOf(scope),
+            executionId = executionId,
+            taskId = task.id.value,
+            agentProfile = "orchestrator",
+            traceId = traceId,
+            purpose = "task-admission-context",
+        )
+
+        // Pinned preferences and search hits are read in one bounded call (a single read timeout applies to both).
+        val recall = memoryService?.recallSet(query, ctx) ?: RecallSet.degraded()
+        val bundle = assembler.assemble(
+            ctx = ctx,
+            hits = recall.hits,
+            pinned = recall.pinned,
+            degraded = recall.degraded,
+            limits = ContextLimits(maxSensitivity = Sensitivity.INTERNAL),
+        )
+        if (recall.degraded) {
+            logger.warn("recl context search: MEMORY_UNAVAILABLE taskId={}", task.id.value)
         }
-
-        return try {
-            val health = provider.health()
-            if (health == ProviderHealth.DOWN) {
-                logger.warn("recl context search: provider is DOWN, returning empty bundle")
-                return emptyBundle(task, scope, traceId, executionId)
-            }
-
-            val queryText = buildQueryText(task)
-            val query = MemoryQuery(
-                text = queryText,
-                scopes = listOf(scope),
-                kinds = setOf(MemoryKind.EPISODIC, MemoryKind.SEMANTIC, MemoryKind.PROCEDURAL),
-                limit = 10,
-                maxSensitivity = Sensitivity.INTERNAL,
-            )
-
-            val ctx = AccessContext(
-                allowedScopes = setOf(scope),
-                executionId = executionId,
-                taskId = task.id.value,
-                agentProfile = "orchestrator",
-                traceId = traceId,
-                purpose = "task-admission-context",
-            )
-
-            val hits = provider.search(query, ctx)
-            val entries = hits.map { it.entry }
-            val recall = RecallResult(entries, degraded = health == ProviderHealth.DEGRADED)
-            ContextBundle.from(ctx, recall, maxSensitivity = Sensitivity.INTERNAL)
-
-        } catch (e: MemoryException) {
-            logger.warn("recl context search: failed for task={}, kind={}", task.id.value, e.kind)
-            emptyBundle(task, scope, traceId, executionId)
-        } catch (e: Exception) {
-            logger.warn("recl context search: unexpected error for task={}", task.id.value, e)
-            emptyBundle(task, scope, traceId, executionId)
-        }
+        logger.debug(
+            "recl context search: taskId={}, hits={}, pinned={}, sections={}, items={}, omitted={}, warnings={}",
+            task.id.value,
+            recall.hits.size,
+            recall.pinned.size,
+            bundle.sections.joinToString(",") { "${it.name}:${it.items.size}" },
+            bundle.sections.sumOf { it.items.size },
+            bundle.omitted.joinToString(",") { "${it.reason.name}:${it.count}" },
+            bundle.warnings,
+        )
+        return bundle
     }
 
     /**
@@ -101,30 +99,5 @@ class ReclContextSearch(
             }
         }
         return parts.joinToString(" ")
-    }
-
-    /**
-     * Return an empty bundle with MEMORY_UNAVAILABLE warning.
-     */
-    private fun emptyBundle(
-        task: TaskSnapshot,
-        scope: ScopeRef,
-        traceId: String,
-        executionId: String,
-    ): ContextBundle {
-        val ctx = AccessContext(
-            allowedScopes = setOf(scope),
-            executionId = executionId,
-            taskId = task.id.value,
-            agentProfile = "orchestrator",
-            traceId = traceId,
-            purpose = "task-admission-context",
-        )
-        return ContextBundle.from(
-            ctx = ctx,
-            recall = RecallResult(emptyList(), degraded = true),
-            maxSensitivity = Sensitivity.INTERNAL,
-            bundleId = UUID.randomUUID().toString(),
-        )
     }
 }

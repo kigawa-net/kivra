@@ -25,6 +25,13 @@ class MemoryServiceTest {
     private val q = MemoryQuery("jdk", listOf(T.project))
 
     @Test
+    fun `null provider reads degrade with MEMORY_UNAVAILABLE`() = runTest {
+        val service = MemoryService(null)
+        assertEquals(setOf(ContextWarning.MEMORY_UNAVAILABLE), service.recall(q, ctx).warnings)
+        assertTrue(service.pinned(listOf(T.project), ctx).degraded)
+    }
+
+    @Test
     fun `healthy provider passes through`() = runTest {
         val s = service()
         val saved = assertIs<RememberOutcome.Saved>(s.remember(T.entry(), ctx))
@@ -43,6 +50,56 @@ class MemoryServiceTest {
         assertEquals(setOf(ContextWarning.MEMORY_UNAVAILABLE), r.warnings)
         assertTrue(service().pinned(listOf(T.project), ctx).degraded)
         assertEquals(MemoryAuditType.READ_DEGRADED, events.first().type)
+    }
+
+    @Test
+    fun `recallHits keeps the provider relevance scores for the assembler`() = runTest {
+        val s = service()
+        assertIs<RememberOutcome.Saved>(s.remember(T.entry(summary = "jdk wrapper"), ctx))
+        val hits = s.recallHits(q, ctx)
+        assertFalse(hits.degraded)
+        assertEquals(1, hits.hits.size)
+        assertTrue(hits.hits.single().score > 0.0)
+        assertEquals(MemoryStatus.ACTIVE, hits.hits.single().entry.status)
+    }
+
+    @Test
+    fun `recallHits degrades like recall when recl is down`() = runTest {
+        fake.failure = down
+        val hits = service().recallHits(q, ctx)
+        assertTrue(hits.degraded)
+        assertTrue(hits.hits.isEmpty())
+        assertEquals(MemoryAuditType.READ_DEGRADED, events.first().type)
+    }
+
+    @Test
+    fun `recallSet returns the pinned preferences together with the search hits`() = runTest {
+        val s = service()
+        val preference = NewMemoryEntry(
+            kind = MemoryKind.PREFERENCE, scope = listOf(T.project), title = "prefer JDK 21", summary = "prefer JDK 21 for builds",
+            sources = listOf(T.source()), provenance = MemoryProvenance.USER_STATED, confidence = 1.0, importance = 0.9,
+            sensitivity = Sensitivity.INTERNAL, retention = "default", pinned = true,
+            writtenBy = WriteProvenance("task-1", "exec-1", "user:kigawa"),
+        )
+        assertIs<RememberOutcome.Saved>(s.remember(preference, ctx))
+        assertIs<RememberOutcome.Saved>(s.remember(T.entry(summary = "jdk wrapper note"), ctx))
+        val set = s.recallSet(q, ctx)
+        assertFalse(set.degraded)
+        assertTrue(set.hits.any { it.entry.kind == MemoryKind.SEMANTIC })
+        assertEquals(1, set.pinned.size)
+        assertEquals(MemoryKind.PREFERENCE, set.pinned.single().kind)
+        assertEquals(1, fake.calls["pinned"])
+    }
+
+    @Test
+    fun `a failing pinned read degrades the whole set instead of answering half`() = runTest {
+        val provider = object : MemoryProvider by fake {
+            override suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): List<MemoryEntry> =
+                throw MemoryException(MemoryErrorKind.UNAVAILABLE, "down")
+        }
+        val set = service(provider).recallSet(q, ctx)
+        assertTrue(set.degraded)
+        assertTrue(set.hits.isEmpty() && set.pinned.isEmpty())
     }
 
     @Test

@@ -73,6 +73,11 @@ class CodingRuntimeService(
     private val policyConfig: PatchPolicyConfig = PatchPolicyConfig(),
     private val config: CodingRuntimeConfig = CodingRuntimeConfig(),
     private val projectClaudeAccount: (projectId: String) -> String? = { null },
+    /**
+     * The reference-data block of the run (from Working Memory), or null. Read at the claim, so the agent gets the memory that was
+     * assembled for this run. The default sends nothing, as a kivra without memory did.
+     */
+    private val memoryOf: (runId: String) -> String? = { null },
 ) {
     private val policy = PatchPolicy(policyConfig)
 
@@ -129,7 +134,9 @@ class CodingRuntimeService(
             val claudeAccount = run.projectId?.let(projectClaudeAccount)
             val claimed = attempts.claim(attemptId, agentId, config.leaseTtl)
             if (claimed is CodingAttemptResult.Ok) {
-                return CodingClaimOutcome.Claimed(inputFor(claimed.attempt, title, run.taskBody, claudeAccount))
+                return CodingClaimOutcome.Claimed(
+                    inputFor(claimed.attempt, title, run.taskBody, claudeAccount, memoryOf(claimed.attempt.runId)),
+                )
             }
         }
         return CodingClaimOutcome.NothingToClaim
@@ -320,7 +327,13 @@ class CodingRuntimeService(
         }
     }
 
-    private fun inputFor(attempt: CodingAttempt, title: String, body: String?, claudeAccount: String?): CodingInput = CodingInput(
+    private fun inputFor(
+        attempt: CodingAttempt,
+        title: String,
+        body: String?,
+        claudeAccount: String?,
+        memory: String?,
+    ): CodingInput = CodingInput(
         runId = attempt.runId,
         attemptId = attempt.attemptId,
         leaseGeneration = attempt.leaseGeneration,
@@ -338,6 +351,12 @@ class CodingRuntimeService(
             trust = Trust.UNTRUSTED,
             truncated = body != null && TaskBodyText.isTruncated(body),
         ),
+        memory = UntrustedText(
+            origin = "memory_reference",
+            value = memory.orEmpty().take(MAX_MEMORY_CHARS),
+            trust = Trust.UNTRUSTED,
+            truncated = (memory?.length ?: 0) > MAX_MEMORY_CHARS,
+        ),
         limits = limits,
         allowedPathPatterns = policyConfig.allowedPathPatterns,
         deniedPathPatterns = policyConfig.deniedPathPatterns,
@@ -348,6 +367,9 @@ class CodingRuntimeService(
         private val logger = LoggerFactory.getLogger(CodingRuntimeService::class.java)
         private val BASE_SHA = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")
         const val MAX_TASK_CHARS = 2_000
+
+        /** The most memory text sent to one agent (the same order as the task body). */
+        const val MAX_MEMORY_CHARS = 8_000
         const val REASON_ORPHANED = "CODING_ORPHANED"
         const val REASON_QUEUE_EXPIRED = "CODING_QUEUE_EXPIRED"
         private const val MAX_LOGGED_CHARS = 200

@@ -292,6 +292,8 @@ class RealAttemptExecutor(
                 title = attempt.task.value,
                 body = attempt.task.body,
                 truncated = attempt.task.truncated || attempt.task.bodyTruncated,
+                memory = attempt.task.memory,
+                memoryTruncated = attempt.task.memoryTruncated,
             ),
         )
     }
@@ -408,6 +410,8 @@ class AttemptPodInputs : PodInputSource {
             title = attempt.task.value,
             body = attempt.task.body,
             truncated = attempt.task.truncated || attempt.task.bodyTruncated,
+            memory = attempt.task.memory,
+            memoryTruncated = attempt.task.memoryTruncated,
         )
     }
 

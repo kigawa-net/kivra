@@ -136,7 +136,7 @@ class WorkDirPreparer(workRoot: Path, private val limits: ExtractLimits = Extrac
             val real = WorkDirPolicy.validate(runDir, workRoot)
             ensureDirectory(real, TaskFile.DIRECTORY)
             try {
-                TaskFile.write(real, runId, attemptId, task.title, task.body, task.truncated)
+                TaskFile.write(real, runId, attemptId, task.title, task.body, task.truncated, task.memory, task.memoryTruncated)
             } catch (e: DockerSpecException) {
                 throw WorkDirException(WorkDirReason.TASK_INVALID)
             }

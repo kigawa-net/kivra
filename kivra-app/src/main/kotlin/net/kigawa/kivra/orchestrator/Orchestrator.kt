@@ -24,8 +24,11 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.LeaderLease
 import net.kigawa.kivra.db.LeaderLeaseRepository
 import net.kigawa.kivra.fusha.outbox.FushaTaskOutboxPublisher
+import net.kigawa.kivra.memory.ScopeRef
+import net.kigawa.kivra.memory.WorkingMemoryStore
 import net.kigawa.kivra.planner.PlannerPipeline
 import net.kigawa.kivra.recl.ReclContextSearch
+import net.kigawa.kivra.recl.RunCompletionRecorder
 import net.kigawa.kivra.recl.ReclSummaryWriter
 import net.kigawa.kivra.reviewer.ReviewerPipeline
 import net.kigawa.kivra.scheduler.ScheduleTrigger
@@ -49,6 +52,15 @@ import java.time.Clock
  * Triggered by polling (primary) and ai-scheduler (secondary, optional).
  * The orchestrator keeps working while ai-scheduler is down (design #3 section 11).
  */
+/** Key of the run goal in Working Memory (design #6 section 5.5). */
+private const val GOAL_KEY = "goal"
+
+/** Key of the rendered memory reference block (data, not instructions) that the agent may read for this run. */
+private const val CONTEXT_KEY = "context"
+
+/** The most memory text a run keeps for its agent: the same order as the task body (design #6 section 5.3). */
+private const val MAX_CONTEXT_CHARS = 8_000
+
 class Orchestrator(
     private val poller: TaskPoller,
     private val admission: RunAdmission,
@@ -62,9 +74,15 @@ class Orchestrator(
     private val reviewerPipeline: ReviewerPipeline?,
     private val plannerPipeline: PlannerPipeline?,
     private val reclContextSearch: ReclContextSearch?,
+    /** Null unless recl is wired (KIVRA_RECL_ENABLED=true); OFF does no search and no memory logging. */
+    private val memoryScope: ScopeRef?,
     private val reclSummaryWriter: ReclSummaryWriter?,
     private val orchestratorMetrics: OrchestratorMetrics?,
     private val killSwitch: KillSwitch?,
+    /** Working Memory (design #6 section 5.5). Best-effort: a failure never blocks the admission. */
+    private val workingMemory: WorkingMemoryStore? = null,
+    /** Closes the run's Working Memory and writes the episodic summary when a run reaches a terminal outcome. */
+    private val runCompletion: RunCompletionRecorder? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : TaskEventSink, ScheduleTriggerSink {
 
@@ -151,6 +169,8 @@ class Orchestrator(
                         logger.info("orchestrator: task possibly gone, taskId={}", event.taskId.value)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn("orchestrator: event processing failed, taskId={} exception={}",
                     event.taskId.value, e.javaClass.simpleName)
@@ -193,12 +213,47 @@ class Orchestrator(
         val requestId = "orchestrator:${task.id.value}:${task.updatedAt}"
         logger.info("orchestrator admission: admitting taskId={}, requestId={}",
             task.id.value, requestId)
+        // M5 reads are advisory only. The rendered block is reference DATA (fenced by ContextBundle.render) that the agent may
+        // read from its task file; it grants no permission and is never a source of truth.
+        var memoryBlock: String? = null
+        // Both are null unless recl is wired: OFF does no search, no scope construction and no memory logging.
+        val search = reclContextSearch
+        val scope = memoryScope
+        if (search != null && scope != null) {
+            try {
+                val bundle = search.searchForTask(task, scope, traceId = requestId, executionId = requestId)
+                logger.info("orchestrator memory: ContextBundle bundleId={}, taskId={}, items={}, warnings={}",
+                    bundle.bundleId, task.id.value, bundle.sections.sumOf { it.items.size }, bundle.warnings)
+                if (bundle.sections.isNotEmpty() || bundle.warnings.isNotEmpty()) {
+                    memoryBlock = bundle.render().take(MAX_CONTEXT_CHARS)
+                }
+
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn("orchestrator memory: MEMORY_UNAVAILABLE taskId={}, exception={}",
+                    task.id.value, e.javaClass.simpleName)
+            }
+        }
         val result = admission.admit(task, requestId)
         when (result) {
             is AdmissionResult.Accepted -> {
                 logger.info("orchestrator admission: accepted, runId={}, taskId={}",
                     result.runId.value, task.id.value)
                 orchestratorMetrics?.admissionAccepted()
+                // Working Memory is a rebuildable scratch space: the run goal and the memory block are kept there (the agent
+                // claim reads the block by run id) and purged after their TTL. Best-effort: a failure only loses the context.
+                workingMemory?.let { wm ->
+                    try {
+                        wm.put(result.runId.value, GOAL_KEY, task.title)
+                        memoryBlock?.let { wm.put(result.runId.value, CONTEXT_KEY, it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.warn("orchestrator working memory: write failed runId={}, exception={}",
+                            result.runId.value, e.javaClass.simpleName)
+                    }
+                }
                 orchestratorMetrics?.runStateChanged(result.runId.value, "running")
                 // Dispatch the newly admitted run to the Agent Manager (design #3 section 5.1)
                 agentManager?.let {
@@ -206,6 +261,7 @@ class Orchestrator(
                         val outcome = it.run(result.runId, profile)
                         logger.info("orchestrator: agentManager.run outcome={}, runId={}",
                             outcome::class.simpleName, result.runId.value)
+                        runCompletion?.record(result.runId.value, task, outcome, requestId)
                     } catch (e: Exception) {
                         logger.warn("orchestrator: agentManager.run failed, runId={} exception={}",
                             result.runId.value, e.javaClass.simpleName)

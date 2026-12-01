@@ -30,6 +30,9 @@ import net.kigawa.kivra.ui.OperatorAction
 import net.kigawa.kivra.ui.api.ApiAutopilot
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.autoMergeText
+import net.kigawa.kivra.ui.postMergeText
+import net.kigawa.kivra.ui.waitingText
+import net.kigawa.kivra.ui.waitingTaskLine
 import net.kigawa.kivra.ui.autopilotOverallText
 import net.kigawa.kivra.ui.autopilotToggleLabel
 import net.kigawa.kivra.ui.breakerOpenText
@@ -62,6 +65,31 @@ fun AutopilotScreen() {
                     SelectableText(autopilotOverallText(status.paused, status.runsToday, status.maxRunsPerDay))
                     Spacer(Modifier.height(4.dp))
                     SelectableText(autoMergeText(status.autoMergePaused))
+                    status.waiting?.let { w ->
+                        w.tasks.take(5).forEach { task ->
+                            Spacer(Modifier.height(2.dp))
+                            SelectableText(
+                                waitingTaskLine(task.taskId, task.reason),
+                                color = if (task.reason == "DEPENDENCY_FAILED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        waitingText(w.dependencyPending, w.dependencyFailed, w.orderHeld, w.siblingInFlight, w.refused)?.let { text ->
+                            Spacer(Modifier.height(4.dp))
+                            SelectableText(
+                                text,
+                                color = if (w.dependencyFailed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    status.postMerge?.let { pm ->
+                        postMergeText(pm.watching, pm.redLast24h, pm.lastReasonCode, pm.lastMergeSha)?.let { text ->
+                            Spacer(Modifier.height(4.dp))
+                            SelectableText(
+                                text,
+                                color = if (pm.redLast24h > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     SelectableText("連続失敗: ${status.consecutiveFailures} 件")
                     Spacer(Modifier.height(4.dp))

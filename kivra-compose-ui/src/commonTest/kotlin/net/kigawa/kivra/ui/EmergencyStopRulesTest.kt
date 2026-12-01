@@ -5,6 +5,7 @@ import net.kigawa.kivra.ui.api.ApiStopRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EmergencyStopRulesTest {
@@ -60,6 +61,31 @@ class EmergencyStopRulesTest {
         assertTrue(autopilotOverallText(paused = true, runsToday = 2, maxRunsPerDay = 5).contains("一時停止中"))
         assertEquals("自動マージ: 一時停止していません", autoMergeText(false))
         assertTrue(autoMergeText(true).contains("一時停止中"))
+    }
+
+    @Test
+    fun postMergeTextNamesTheReasonAndTheShortShaOnlyWhenMainIsRed() {
+        assertNull(postMergeText(watching = 0, redLast24h = 0, lastReasonCode = null, lastMergeSha = null))
+        assertEquals("main の CI: 監視中 2 件", postMergeText(2, 0, null, null))
+        val red = postMergeText(1, 1, "MAIN_CI_RED", "abcdef1234567890")
+        assertTrue(red != null && red.contains("MAIN_CI_RED") && red.contains("abcdef1") && red.contains("停止中"))
+    }
+
+    @Test
+    fun waitingTextNamesTheFirstReasonThatNeedsAPerson() {
+        assertNull(waitingText(0, 0, 0, 0, 0))
+        assertTrue(waitingText(3, 0, 0, 0, 0)!!.contains("依存タスクの完了待ち 3"))
+        assertTrue(waitingText(3, 1, 2, 0, 0)!!.contains("依存タスクが失敗 1"))
+        assertTrue(waitingText(0, 0, 2, 0, 0)!!.contains("注文が有効でない"))
+        assertTrue(waitingText(0, 0, 0, 1, 0)!!.contains("実行中タスク"))
+        assertTrue(waitingText(0, 0, 0, 0, 4)!!.contains("拒否されたタスク 4"))
+    }
+
+    @Test
+    fun waitingTaskLineNamesTheReasonInJapanese() {
+        assertEquals("task-1 — 依存タスクが失敗(再投入か見送り)", waitingTaskLine("task-1", "DEPENDENCY_FAILED"))
+        assertEquals("task-2 — 注文が有効でない", waitingTaskLine("task-2", "ORDER_HELD"))
+        assertEquals("task-3 — UNKNOWN_CODE", waitingTaskLine("task-3", "UNKNOWN_CODE"))
     }
 
     @Test

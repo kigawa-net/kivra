@@ -162,13 +162,9 @@ jobs:
       contents: read
     steps:
       # 静的 PAT ではなく、組織の GitHub Actions OIDC ブローカーから短命トークンを取得する。
-      - name: Mint kigawa-net-k8s repo token
+      - name: Use the CI token
         id: k8s-token
-        uses: kigawa-net/kinfra/.github/actions/kigawa-net-app-token@dev
-        with:
-          owner: kigawa-net
-          repositories: kigawa-net-k8s
-          permissions: '{"contents":"write","pull_requests":"write"}'
+        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -215,7 +211,7 @@ jobs:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
           PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
-          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash
+          curl -sf -X POST             -H "Authorization: token ${GH_TOKEN}"             -H "Content-Type: application/json"             -d '{"Do":"squash","delete_branch_after_merge":true}'             "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls/${PR_NUMBER}/merge"
 
   # kivra-agent 本体と egress プロキシのイメージタグを、manifest repo の kivra/dev-agent に反映する(dev 限定)。
   # deploy-dev と同じ方式(manifest repo に PR を作って自動マージ)。別ジョブなので、agent 側の失敗が kivra 本体のデプロイを止めない。
@@ -235,13 +231,9 @@ jobs:
     env:
       tag: ${{ github.ref_name }}-${{ github.sha }}
     steps:
-      - name: Mint kigawa-net-k8s repo token
+      - name: Use the CI token
         id: k8s-token
-        uses: kigawa-net/kinfra/.github/actions/kigawa-net-app-token@dev
-        with:
-          owner: kigawa-net
-          repositories: kigawa-net-k8s
-          permissions: '{"contents":"write","pull_requests":"write"}'
+        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -290,4 +282,4 @@ jobs:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
           PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
-          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash
+          curl -sf -X POST             -H "Authorization: token ${GH_TOKEN}"             -H "Content-Type: application/json"             -d '{"Do":"squash","delete_branch_after_merge":true}'             "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls/${PR_NUMBER}/merge"

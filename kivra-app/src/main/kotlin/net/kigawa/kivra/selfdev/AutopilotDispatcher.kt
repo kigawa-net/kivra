@@ -79,8 +79,11 @@ class AutopilotDispatcher(
     /** Why one QUEUED task was left alone in the last pass. Fixed words; no title, no body. */
     enum class WaitingReason { DEPENDENCY_PENDING, DEPENDENCY_FAILED, ORDER_HELD, SIBLING_IN_FLIGHT, REFUSED }
 
-    /** One QUEUED task in the last pass, by id. Ids only: never a title or a body. */
-    data class WaitingTask(val taskId: String, val reason: WaitingReason)
+    /**
+     * One QUEUED task in the last pass, by id. Ids only: never a title or a body. [detail] names the failed dependency when the reason is
+     * DEPENDENCY_FAILED, so an operator can act on that task.
+     */
+    data class WaitingTask(val taskId: String, val reason: WaitingReason, val detail: String? = null)
 
     @Volatile
     private var lastTasks: List<WaitingTask> = emptyList()
@@ -214,7 +217,8 @@ class AutopilotDispatcher(
         for (taskId in operations.queuedTaskIds(BATCH)) {
             val task = operations.task(taskId) ?: continue
             if (task.state != TaskState.QUEUED) continue
-            when (dependencyState(task)) {
+            val dependency = dependencyState(task)
+            when (dependency.state) {
                 DependencyState.COMPLETED -> Unit
                 DependencyState.PENDING -> {
                     count { it.copy(dependencyPending = it.dependencyPending + 1) }
@@ -223,7 +227,7 @@ class AutopilotDispatcher(
                 }
                 DependencyState.FAILED -> {
                     count { it.copy(dependencyFailed = it.dependencyFailed + 1) }
-                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_FAILED)
+                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_FAILED, dependency.failedDependencyId)
                     continue
                 }
             }
@@ -308,15 +312,19 @@ class AutopilotDispatcher(
 
     private enum class DependencyState { COMPLETED, PENDING, FAILED }
 
+    /** The verdict of [dependencyState], with the dependency that ended without COMPLETED when it FAILED. */
+    private data class DependencyVerdict(val state: DependencyState, val failedDependencyId: String? = null)
+
     /**
      * COMPLETED when every dependency is COMPLETED (ADR 0011 section 5.1; a task with no dependency is ready). FAILED when one ended without
      * COMPLETED (it is not resubmitted on its own), else PENDING. A missing dependency is PENDING, as before (it is never submitted).
      */
-    private fun dependencyState(task: SelfDevTask): DependencyState {
-        if (task.dependencies.isEmpty()) return DependencyState.COMPLETED
+    private fun dependencyState(task: SelfDevTask): DependencyVerdict {
+        if (task.dependencies.isEmpty()) return DependencyVerdict(DependencyState.COMPLETED)
         val states = operations.statesOf(task.dependencies)
-        if (task.dependencies.all { states[it] == TaskState.COMPLETED }) return DependencyState.COMPLETED
-        return if (task.dependencies.any { states[it] in ENDED_NOT_COMPLETED }) DependencyState.FAILED else DependencyState.PENDING
+        if (task.dependencies.all { states[it] == TaskState.COMPLETED }) return DependencyVerdict(DependencyState.COMPLETED)
+        val failed = task.dependencies.firstOrNull { states[it] in ENDED_NOT_COMPLETED }
+        return if (failed != null) DependencyVerdict(DependencyState.FAILED, failed) else DependencyVerdict(DependencyState.PENDING)
     }
 
     /**

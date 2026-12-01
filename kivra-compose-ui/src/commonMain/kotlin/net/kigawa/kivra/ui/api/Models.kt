@@ -66,7 +66,7 @@ data class ApiWaiting(
 )
 
 @Serializable
-data class ApiWaitingTask(val taskId: String, val reason: String)
+data class ApiWaitingTask(val taskId: String, val reason: String, val detail: String? = null)
 
 /** The post-merge watch readout: counts, the last reason code and the merge SHA. Nothing about runs or logs. */
 @Serializable

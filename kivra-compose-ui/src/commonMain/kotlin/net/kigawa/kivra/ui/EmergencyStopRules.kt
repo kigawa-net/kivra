@@ -79,8 +79,11 @@ fun waitingReasonLabel(reason: String): String = when (reason) {
     else -> reason
 }
 
-/** 待っているタスクの1行。id と理由だけ。 */
-fun waitingTaskLine(taskId: String, reason: String): String = "$taskId — ${waitingReasonLabel(reason)}"
+/** 待っているタスクの1行。id と理由、依存の失敗なら失敗した依存の id まで。 */
+fun waitingTaskLine(taskId: String, reason: String, detail: String? = null): String {
+    val base = "$taskId — ${waitingReasonLabel(reason)}"
+    return if (reason == "DEPENDENCY_FAILED" && !detail.isNullOrBlank()) "$base: $detail" else base
+}
 
 /** 一時停止・再開の切り替えのボタンの文言。 */
 fun autopilotToggleLabel(paused: Boolean): String = if (paused) "自律運転を再開" else "自律運転を一時停止"

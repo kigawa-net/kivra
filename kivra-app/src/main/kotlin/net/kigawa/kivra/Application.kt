@@ -195,6 +195,9 @@ internal fun Application.appModule(env: Map<String, String>) {
         audit,
         if (selfDevSettings.enabled) deferredPrMerge else NoPrMergeAuthority,
     )
+    // Working Memory (V64, design #6 section 5.5): durable per-execution scratch space. It is a rebuildable working
+    // area, never a source of truth, and never goes to recl.
+    val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
     val projectRepo = ProjectRepository(database, java.time.Clock.systemUTC())
     val budgetConfig = BudgetConfig.from(environment.config)
     val budgetStore = DbBudgetStore(database, budgetConfig.tenantId, budgetConfig.tenantLimit(), dailyLimit = budgetConfig.dailyLimit())
@@ -386,6 +389,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     if (orphanAutoRelease?.enabled == true) {
         net.kigawa.kivra.db.SelfDevOrphanAutoReleaseWorker(runs::autoReleaseUnknownRuns, orphanAutoRelease.grace).start(this)
     }
+    // Working Memory (V64, design #6 section 5.5): a rebuildable scratch space, purged after its retention window.
+    net.kigawa.kivra.db.WorkingMemoryPurgeWorker(workingMemory::purgeExpired).start(this)
     // ADR 0015 U-14: after the orders are enabled, every ACTIVE order starts paused (STARTUP_HOLD), unless the operator opted into
     // KIVRA_SELFDEV_ORDER_AUTO_RESUME_ON_STARTUP=true (default false). Nothing runs before this.
     orderSettings.startupHold(orderRepo)
@@ -591,6 +596,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             // characters that ScopeRef rejects) and must not search.
             memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) },
             reclSummaryWriter = ReclSummaryWriter(provider = null),
+            workingMemory = workingMemory,
             orchestratorMetrics = orchestratorMetrics,
             killSwitch = killSwitch,
         )

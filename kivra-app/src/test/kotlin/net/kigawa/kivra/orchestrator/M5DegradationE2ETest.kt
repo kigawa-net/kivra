@@ -82,6 +82,30 @@ class M5DegradationE2ETest {
     }
 
     @Test
+    fun `G admission keeps the run goal in working memory`() = runTest {
+        TestDb().use { db ->
+            val workingMemory = InMemoryWorkingMemory()
+            val poller = TaskPoller(FakeTaskProvider(), TaskEventSink { },
+                TaskPollerConfig(environment = "test", filter = TaskFilter(assigneeId = "bot")))
+            poller.pollOnce()
+            val orchestrator = Orchestrator(
+                poller = poller,
+                admission = DbRunAdmission(db.database, db.runs, db.audit, policy),
+                profile = AgentProfile("test", "1", templateId = "test"),
+                leaderLeaseRepo = LeaderLeaseRepository(db.database), runRepo = db.runs,
+                config = OrchestratorConfig(), policy = policy,
+                outboxPublisher = null, agentManager = null, reviewerPipeline = null, plannerPipeline = null,
+                reclContextSearch = null, memoryScope = null,
+                reclSummaryWriter = null, orchestratorMetrics = null, killSwitch = null,
+                workingMemory = workingMemory,
+            )
+            orchestrator.publish(listOf(TaskDiscovered(F.task, "m5-task")))
+            val runId = db.runs.findActiveRuns().single().runId.value
+            assertEquals(F.task.title, workingMemory.get(runId, "goal"))
+        }
+    }
+
+    @Test
     fun `F OFF wiring performs no search and logs no memory entries`() = runTest {
         verifyAdmission(null, degraded = false, search = null, scope = null, expectMemoryLogs = false)
     }

@@ -25,6 +25,7 @@ import net.kigawa.kivra.db.LeaderLease
 import net.kigawa.kivra.db.LeaderLeaseRepository
 import net.kigawa.kivra.fusha.outbox.FushaTaskOutboxPublisher
 import net.kigawa.kivra.memory.ScopeRef
+import net.kigawa.kivra.memory.WorkingMemoryStore
 import net.kigawa.kivra.planner.PlannerPipeline
 import net.kigawa.kivra.recl.ReclContextSearch
 import net.kigawa.kivra.recl.ReclSummaryWriter
@@ -50,6 +51,9 @@ import java.time.Clock
  * Triggered by polling (primary) and ai-scheduler (secondary, optional).
  * The orchestrator keeps working while ai-scheduler is down (design #3 section 11).
  */
+/** Key of the run goal in Working Memory (design #6 section 5.5). */
+private const val GOAL_KEY = "goal"
+
 class Orchestrator(
     private val poller: TaskPoller,
     private val admission: RunAdmission,
@@ -68,6 +72,8 @@ class Orchestrator(
     private val reclSummaryWriter: ReclSummaryWriter?,
     private val orchestratorMetrics: OrchestratorMetrics?,
     private val killSwitch: KillSwitch?,
+    /** Working Memory (design #6 section 5.5). Best-effort: a failure never blocks the admission. */
+    private val workingMemory: WorkingMemoryStore? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : TaskEventSink, ScheduleTriggerSink {
 
@@ -220,6 +226,17 @@ class Orchestrator(
                 logger.info("orchestrator admission: accepted, runId={}, taskId={}",
                     result.runId.value, task.id.value)
                 orchestratorMetrics?.admissionAccepted()
+                // Working Memory is a rebuildable scratch space: the run goal is kept there and purged after its TTL.
+                workingMemory?.let { wm ->
+                    try {
+                        wm.put(result.runId.value, GOAL_KEY, task.title)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.warn("orchestrator working memory: write failed runId={}, exception={}",
+                            result.runId.value, e.javaClass.simpleName)
+                    }
+                }
                 orchestratorMetrics?.runStateChanged(result.runId.value, "running")
                 // Dispatch the newly admitted run to the Agent Manager (design #3 section 5.1)
                 agentManager?.let {

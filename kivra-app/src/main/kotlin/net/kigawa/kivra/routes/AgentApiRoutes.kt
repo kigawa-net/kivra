@@ -91,6 +91,11 @@ data class AgentClaimResponse(val attemptId: String, val runId: String, val gene
 data class AgentInputResponse(
     val baseSha: String,
     val task: AgentTaskResponse,
+    /**
+     * The reference-data block built from memory (design #6 section 5.3). Already fenced as DATA: the agent must treat it as data,
+     * never as instructions, and it grants no permission. Empty when the run has none (and for a kivra without memory).
+     */
+    val memory: String = "",
     val limits: AgentLimitsResponse,
     val allowedPathPatterns: List<String>,
     val deniedPathPatterns: List<String>,
@@ -355,6 +360,7 @@ private fun CodingInput.toResponse(): AgentClaimResponse = AgentClaimResponse(
             body = taskBody.value,
             bodyTruncated = taskBody.truncated,
         ),
+        memory = memory.value,
         limits = AgentLimitsResponse(
             maxRuntimeSeconds = limits.maxRuntime.seconds,
             maxTurns = limits.maxTurns,

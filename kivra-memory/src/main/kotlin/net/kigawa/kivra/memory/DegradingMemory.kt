@@ -94,6 +94,23 @@ data class RecallResult(val entries: List<MemoryEntry>, val degraded: Boolean) {
     }
 }
 
+/** Search results with the provider's relevance scores kept, for [ContextAssembler]. */
+data class RecallHits(val hits: List<MemoryHit>, val degraded: Boolean) {
+    companion object {
+        fun degraded() = RecallHits(emptyList(), true)
+    }
+}
+
+/**
+ * Search hits plus the pinned entries of the same scopes, read in ONE guarded read so the timeout and the circuit
+ * breaker bound the whole lookup, not each call separately (design #6 section 5.1 step 2: pinned + search).
+ */
+data class RecallSet(val hits: List<MemoryHit>, val pinned: List<MemoryEntry>, val degraded: Boolean) {
+    companion object {
+        fun degraded() = RecallSet(emptyList(), emptyList(), true)
+    }
+}
+
 sealed interface RememberOutcome {
     data class Saved(val id: MemoryId) : RememberOutcome
     /** Not delivered yet; kept in the write queue under the same idempotency key. */
@@ -134,7 +151,7 @@ data class FlushReport(val flushed: Int, val remaining: Int, val dropped: Int, v
  * Memory is advisory: callers must not make authorization decisions from it.
  */
 class MemoryService(
-    private val provider: MemoryProvider,
+    provider: MemoryProvider?,
     private val queue: WriteQueue = InMemoryWriteQueue(),
     private val audit: MemoryAudit = MemoryAudit.NONE,
     private val clock: Clock = Clock.systemUTC(),
@@ -151,8 +168,17 @@ class MemoryService(
     private val writer: MutationWriter? = null,
     /** Stays DISABLED until recl `recl.memory.v1` is accepted (issue #77 (5)). A DISABLED journal path writes nothing. */
     private val mutationCapability: MutationCapability = MutationCapability.DISABLED,
-) {
+) : AutoCloseable {
+    private val configuredProvider = provider
+    private val provider: MemoryProvider
+        get() = configuredProvider ?: throw MemoryException(MemoryErrorKind.UNAVAILABLE, "no memory provider configured")
+
+    override fun close() { (configuredProvider as? AutoCloseable)?.close() }
+
     init {
+        require(!readTimeout.isNegative && !readTimeout.isZero && readTimeout.toMillis() > 0) { "read timeout must be at least 1 ms" }
+        require(breakerThreshold > 0) { "breaker threshold must be positive" }
+        require(!breakerCooldown.isNegative && !breakerCooldown.isZero) { "breaker cooldown must be positive" }
         require((mutationJournal == null) == (writer == null)) { "mutation journal and writer identity must be given together" }
     }
 
@@ -200,25 +226,48 @@ class MemoryService(
     }
 
     suspend fun recall(q: MemoryQuery, ctx: AccessContext): RecallResult =
-        guardedRead(ctx, "search") { provider.search(q, ctx).map { it.entry } }
+        guardedRead(ctx, "search", { RecallResult.degraded() }) {
+            val health = provider.health()
+            if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
+            RecallResult(provider.search(q, ctx).map { it.entry }, degraded = health == ProviderHealth.DEGRADED)
+        }
+
+    /** The same bounded read as [recall], keeping the provider's relevance scores for [ContextAssembler]. */
+    suspend fun recallHits(q: MemoryQuery, ctx: AccessContext): RecallHits =
+        guardedRead(ctx, "search", { RecallHits.degraded() }) {
+            val health = provider.health()
+            if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
+            RecallHits(provider.search(q, ctx), degraded = health == ProviderHealth.DEGRADED)
+        }
+
+    /**
+     * [recallHits] and [pinned] under one bounded read. A failure of either degrades the whole set: a partial answer
+     * would hide the pinned preferences the caller asked for.
+     */
+    suspend fun recallSet(q: MemoryQuery, ctx: AccessContext): RecallSet =
+        guardedRead(ctx, "search+pinned", { RecallSet.degraded() }) {
+            val health = provider.health()
+            if (health == ProviderHealth.DOWN) throw MemoryException(MemoryErrorKind.UNAVAILABLE, "memory provider is DOWN")
+            RecallSet(provider.search(q, ctx), provider.pinned(q.scopes, ctx), degraded = health == ProviderHealth.DEGRADED)
+        }
 
     suspend fun pinned(scopes: List<ScopeRef>, ctx: AccessContext): RecallResult =
-        guardedRead(ctx, "pinned") { provider.pinned(scopes, ctx) }
+        guardedRead(ctx, "pinned", { RecallResult.degraded() }) { RecallResult(provider.pinned(scopes, ctx), false) }
 
-    private suspend fun guardedRead(ctx: AccessContext, op: String, block: suspend () -> List<MemoryEntry>): RecallResult {
+    private suspend fun <T> guardedRead(ctx: AccessContext, op: String, fallback: () -> T, block: suspend () -> T): T {
         if (isOpen()) {
             audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to "circuit_open")))
-            return RecallResult.degraded()
+            return fallback()
         }
         return try {
             val r = withTimeoutOrNull(readTimeout.toMillis()) { block() }
             if (r == null) {
                 onFailure()
                 audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to "timeout")))
-                RecallResult.degraded()
+                fallback()
             } else {
                 onSuccess()
-                RecallResult(r, false)
+                r
             }
         } catch (e: CancellationException) {
             throw e
@@ -227,7 +276,7 @@ class MemoryService(
             val reason = (e as? MemoryException)?.kind?.name ?: e.javaClass.simpleName
             if (e !is MemoryException || e.kind in TRANSPORT_FAILURES) onFailure()
             audit.record(MemoryAuditEvent(MemoryAuditType.READ_DEGRADED, ctx.executionId, ctx.traceId, mapOf("op" to op, "reason" to reason)))
-            RecallResult.degraded()
+            fallback()
         }
     }
 

@@ -51,6 +51,17 @@ class KivraAgentClientTest {
     }
 
     @Test
+    fun claimReadsTheMemoryBlockAsUntrustedData() = runBlocking {
+        val block = "<<<KIVRA-REFERENCE-DATA b>>>\\n| use JDK 21\\n<<<END KIVRA-REFERENCE-DATA b>>>"
+        val body = CLAIM_BODY.replaceFirst("\"task\":{", "\"memory\":\"${block.replace("\\", "\\\\").replace("\"", "\\\"")}\",\"task\":{")
+        val result = client(synchronizedList()) { Canned(200, body) }.claim()
+        val task = assertIs<ClaimResult.Assigned>(result).attempt.task
+        assertEquals(block, task.memory)
+        assertEquals(false, task.memoryTruncated)
+        assertTrue(!task.toString().contains("JDK 21"), task.toString())
+    }
+
+    @Test
     fun claimAcceptsAnExplicitNullClaudeAccount() = runBlocking {
         val body = CLAIM_BODY.replaceFirst("{", """{"claudeAccount":null,""")
         val result = client(synchronizedList()) { Canned(200, body) }.claim()

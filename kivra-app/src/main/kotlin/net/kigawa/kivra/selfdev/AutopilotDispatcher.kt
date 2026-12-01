@@ -76,8 +76,33 @@ class AutopilotDispatcher(
         val isEmpty: Boolean get() = this == WaitingSummary()
     }
 
+    /** Why one QUEUED task was left alone in the last pass. Fixed words; no title, no body. */
+    enum class WaitingReason { DEPENDENCY_PENDING, DEPENDENCY_FAILED, ORDER_HELD, SIBLING_IN_FLIGHT, REFUSED }
+
+    /**
+     * One QUEUED task in the last pass, by id. Ids only: never a title or a body. [detail] names the failed dependency when the reason is
+     * DEPENDENCY_FAILED, so an operator can act on that task.
+     */
+    data class WaitingTask(val taskId: String, val reason: WaitingReason, val detail: String? = null)
+
+    @Volatile
+    private var lastTasks: List<WaitingTask> = emptyList()
+
+    /** The ids (at most [MAX_WAITING_TASKS]) of the tasks the last pass left QUEUED, with the fixed reason. */
+    val waitingTasks: List<WaitingTask> get() = lastTasks
+
     private var lastSummary = WaitingSummary()
+
+    @Volatile
     private var lastSummaryAt: java.time.Instant? = null
+
+    /**
+     * The summary of the last pass (why QUEUED tasks were left alone). Read-only for the operator surfaces; counts and fixed words only.
+     */
+    val waiting: WaitingSummary get() = lastSummary
+
+    /** When [waiting] was last refreshed, or null before the first pass. */
+    val waitingAt: java.time.Instant? get() = lastSummaryAt
 
     private val operations = SelfDevOperatorRepository(database)
     private val control = SelfDevAutopilotControlRepository(database)
@@ -175,28 +200,45 @@ class AutopilotDispatcher(
     private fun dispatchQueued() {
         val ctl = control.read()
         var waiting = WaitingSummary()
+        val tasks = ArrayList<WaitingTask>()
         try {
-            dispatchQueuedCounting(ctl) { waiting = it(waiting) }
+            dispatchQueuedCounting(ctl, tasks) { waiting = it(waiting) }
         } finally {
+            lastTasks = tasks.take(MAX_WAITING_TASKS)
             reportWaiting(waiting)
         }
     }
 
-    private fun dispatchQueuedCounting(ctl: AutopilotControl, count: ((WaitingSummary) -> WaitingSummary) -> Unit) {
+    private fun dispatchQueuedCounting(
+        ctl: AutopilotControl,
+        waitingTasks: MutableList<WaitingTask>,
+        count: ((WaitingSummary) -> WaitingSummary) -> Unit,
+    ) {
         for (taskId in operations.queuedTaskIds(BATCH)) {
             val task = operations.task(taskId) ?: continue
             if (task.state != TaskState.QUEUED) continue
-            when (dependencyState(task)) {
+            val dependency = dependencyState(task)
+            when (dependency.state) {
                 DependencyState.COMPLETED -> Unit
-                DependencyState.PENDING -> { count { it.copy(dependencyPending = it.dependencyPending + 1) }; continue }
-                DependencyState.FAILED -> { count { it.copy(dependencyFailed = it.dependencyFailed + 1) }; continue }
+                DependencyState.PENDING -> {
+                    count { it.copy(dependencyPending = it.dependencyPending + 1) }
+                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_PENDING)
+                    continue
+                }
+                DependencyState.FAILED -> {
+                    count { it.copy(dependencyFailed = it.dependencyFailed + 1) }
+                    waitingTasks += WaitingTask(taskId, WaitingReason.DEPENDENCY_FAILED, dependency.failedDependencyId)
+                    continue
+                }
             }
             if (!orderGate(taskId)) {
                 count { it.copy(orderHeld = it.orderHeld + 1) }
+                waitingTasks += WaitingTask(taskId, WaitingReason.ORDER_HELD)
                 continue
             }
             if (operations.siblingInFlight(task)) {
                 count { it.copy(siblingInFlight = it.siblingInFlight + 1) }
+                waitingTasks += WaitingTask(taskId, WaitingReason.SIBLING_IN_FLIGHT)
                 continue
             }
             val guard = when {
@@ -217,7 +259,7 @@ class AutopilotDispatcher(
             if (begun !is TaskTransition.Moved) {
                 // Refused by the dependency or sibling rule, or moved by someone else: the slot is not used.
                 control.releaseRunSlot()
-                count { it.copy(refused = it.refused + 1) }
+                count { it.copy(refused = it.refused + 1) }; waitingTasks += WaitingTask(taskId, WaitingReason.REFUSED)
                 continue
             }
             submit(begun.row)
@@ -270,15 +312,19 @@ class AutopilotDispatcher(
 
     private enum class DependencyState { COMPLETED, PENDING, FAILED }
 
+    /** The verdict of [dependencyState], with the dependency that ended without COMPLETED when it FAILED. */
+    private data class DependencyVerdict(val state: DependencyState, val failedDependencyId: String? = null)
+
     /**
      * COMPLETED when every dependency is COMPLETED (ADR 0011 section 5.1; a task with no dependency is ready). FAILED when one ended without
      * COMPLETED (it is not resubmitted on its own), else PENDING. A missing dependency is PENDING, as before (it is never submitted).
      */
-    private fun dependencyState(task: SelfDevTask): DependencyState {
-        if (task.dependencies.isEmpty()) return DependencyState.COMPLETED
+    private fun dependencyState(task: SelfDevTask): DependencyVerdict {
+        if (task.dependencies.isEmpty()) return DependencyVerdict(DependencyState.COMPLETED)
         val states = operations.statesOf(task.dependencies)
-        if (task.dependencies.all { states[it] == TaskState.COMPLETED }) return DependencyState.COMPLETED
-        return if (task.dependencies.any { states[it] in ENDED_NOT_COMPLETED }) DependencyState.FAILED else DependencyState.PENDING
+        if (task.dependencies.all { states[it] == TaskState.COMPLETED }) return DependencyVerdict(DependencyState.COMPLETED)
+        val failed = task.dependencies.firstOrNull { states[it] in ENDED_NOT_COMPLETED }
+        return if (failed != null) DependencyVerdict(DependencyState.FAILED, failed) else DependencyVerdict(DependencyState.PENDING)
     }
 
     /**
@@ -306,6 +352,8 @@ class AutopilotDispatcher(
         if (ctl.dayUtc == LocalDate.now(ZoneOffset.UTC)) ctl.runsToday else 0
 
     private companion object {
+        const val MAX_WAITING_TASKS = 20
+
         val logger = LoggerFactory.getLogger(AutopilotDispatcher::class.java)
         const val BATCH = 20
         val DISPATCH_INTERVAL: Duration = Duration.ofSeconds(10)

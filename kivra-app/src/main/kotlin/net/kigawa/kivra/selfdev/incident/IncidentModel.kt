@@ -17,6 +17,12 @@ enum class IncidentCode {
     RUN_UNKNOWN,
     /** The autopilot's circuit breaker is open. */
     BREAKER_OPEN,
+
+    /**
+     * `main` turned red after an automatic merge (ADR 0014 section 4 / ADR 0030). The post-merge watch has already paused the
+     * automatic merge and the intake; this incident only asks for the repair.
+     */
+    MAIN_CI_RED,
 }
 
 /** A reason code is an upper-case identifier. Anything else (free text, a value that looks like a secret) becomes [REASON_OTHER]. */
@@ -32,8 +38,11 @@ fun fixedReasonCode(raw: String?): String = when {
     else -> REASON_OTHER
 }
 
-/** One detected incident: its code, its reason code and the number of Runs behind it in the window (1 for the breaker). */
-data class Incident(val code: IncidentCode, val reason: String, val count: Long) {
+/**
+ * One detected incident: its code, its reason code, the number of Runs behind it in the window (1 for the breaker) and, when the code has
+ * one, a fixed-shape detail (a 40-hex merge commit for MAIN_CI_RED). [detail] is never free text.
+ */
+data class Incident(val code: IncidentCode, val reason: String, val count: Long, val detail: String? = null) {
     fun fingerprint(repo: RepoRef): String = incidentFingerprint(repo, code, reason)
 }
 

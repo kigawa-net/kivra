@@ -85,11 +85,15 @@ internal val MIGRATION_FILES = mapOf(
     61 to "V61__selfdev_order_assignments.sql",
     62 to "V62__task_requests.sql",
     63 to "V63__project_claude_accounts.sql",
+    64 to "V64__working_memory.sql",
+    65 to "V65__selfdev_post_merge_watch.sql",
+    66 to "V66__selfdev_incident_main_ci_red.sql",
+    67 to "V67__selfdev_incident_detail.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used on this branch (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..63)).map { it.toString() }
+    ((1..21) + (23..29) + (31..67)).map { it.toString() }
 
 /**
  * Versions left unused on purpose: a migration with one of these numbers is not written on this branch (V22 is reserved; V30 is left

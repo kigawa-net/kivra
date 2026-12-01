@@ -27,7 +27,14 @@ data class FixRow(
 )
 
 /** An incident the detector opened on GitHub that no fix row names yet. */
-data class FixCandidate(val fingerprint: String, val incidentCode: String, val reasonCode: String, val issueNumber: Long)
+data class FixCandidate(
+    val fingerprint: String,
+    val incidentCode: String,
+    val reasonCode: String,
+    val issueNumber: Long,
+    /** A fixed-shape detail of the incident (the merge commit of a red main), or null. Never free text. */
+    val detail: String? = null,
+)
 
 /** The rows the fix watch writes. Each write is one statement; the primary key and the unique active slot guard them. */
 interface IncidentFixStore {
@@ -54,6 +61,9 @@ interface IncidentFixStore {
 
     /** Ends the claim: the state becomes [to] (CLAIMED to retry, ENDED or FAILED) and the active slot is released. */
     fun release(fingerprint: String, to: FixState)
+
+    /** The fixed-shape detail of the incident [fingerprint] (the merge commit of a red main), or null. */
+    fun incidentDetail(fingerprint: String): String?
 }
 
 /** The database side of the fix, over V47. */
@@ -64,12 +74,16 @@ class DbIncidentFixStore(
 
     override fun nextCandidate(since: Instant): FixCandidate? = transaction(database) {
         execQuery(
-            "SELECT i.fingerprint, i.incident_code, i.reason_code, i.issue_number " +
+            "SELECT i.fingerprint, i.incident_code, i.reason_code, i.issue_number, i.detail " +
                 "FROM selfdev_incident_issues i LEFT JOIN selfdev_incident_fixes f ON f.fingerprint = i.fingerprint " +
                 "WHERE i.state = 'OPENED' AND i.issue_number IS NOT NULL AND i.created_at >= ? AND f.fingerprint IS NULL " +
                 "ORDER BY i.created_at, i.fingerprint LIMIT 1",
             LocalDateTime.ofInstant(since, ZoneOffset.UTC),
-        ) { FixCandidate(it.getString(1), it.getString(2), it.getString(3), it.getLong(4)) }.firstOrNull()
+        ) { FixCandidate(it.getString(1), it.getString(2), it.getString(3), it.getLong(4), it.getString(5)) }.firstOrNull()
+    }
+
+    override fun incidentDetail(fingerprint: String): String? = transaction(database) {
+        execQuery("SELECT detail FROM selfdev_incident_issues WHERE fingerprint = ?", fingerprint) { it.getString(1) }.firstOrNull()
     }
 
     override fun claim(candidate: FixCandidate): Boolean {

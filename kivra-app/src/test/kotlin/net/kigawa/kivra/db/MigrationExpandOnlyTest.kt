@@ -102,6 +102,9 @@ class MigrationExpandOnlyTest {
          * Adding an entry here is a decision: the old Writer must be drained first, or the change reworked to be additive.
          */
         val KNOWN_CONTRACT_REQUIRED: Map<String, String> = mapOf(
+            "V66:DROP (ALTER TABLE SELFDEV_INCIDENT_ISSUES DROP CONSTRAINT CK_SELFDEV_INCIDENT_ISSUES_CODE)" to
+                "V66 replaces the incident code CHECK with one that accepts every value the old one did and adds MAIN_CI_RED (ADR 0030). " +
+                "An old Writer never writes MAIN_CI_RED, so its rows pass the new CHECK as they passed the old one. No Contract step is needed.",
             "V2:ADD NOT NULL development_runs.completion_mode" to
                 "NOT NULL without DEFAULT. A pre-V2 Writer INSERT into development_runs does not name this column, so on MariaDB " +
                 "(strict mode) it fails with ERROR 1364 once V2 is applied. The old Writer must be drained before V2, or the column " +

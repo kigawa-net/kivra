@@ -48,6 +48,10 @@ import net.kigawa.kivra.selfdev.automerge.AutoMergeShadowWatch
 import net.kigawa.kivra.selfdev.automerge.DbAutoMergeActiveStore
 import net.kigawa.kivra.selfdev.automerge.GitHubAutoMergeActivePort
 import net.kigawa.kivra.selfdev.automerge.buildAutoMergeActiveWatch
+import net.kigawa.kivra.selfdev.postmerge.DbPostMergeHalt
+import net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore
+import net.kigawa.kivra.selfdev.postmerge.GitHubPostMergeChecks
+import net.kigawa.kivra.selfdev.postmerge.PostMergeWatch
 import net.kigawa.kivra.selfdev.automerge.DbAutoMergeShadowStore
 import net.kigawa.kivra.selfdev.automerge.GitHubAutoMergeShadowPort
 import net.kigawa.kivra.selfdev.automerge.buildAutoMergeShadowWatch
@@ -78,6 +82,8 @@ internal class SelfDevParts(
     val autoMergeShadow: AutoMergeShadowWatch? = null,
     /** The automatic merge (ADR 0014 active). Non-null only when KIVRA_SELFDEV_AUTOMERGE_ACTIVE_ENABLED is true. */
     val autoMergeActive: AutoMergeActiveWatch? = null,
+    /** The post-merge watch of main (ADR 0014 section 4). Non-null only with the automatic merge. */
+    val postMergeWatch: PostMergeWatch? = null,
     /** The AI review of self-development pull requests (comment only). Non-null only when KIVRA_SELFDEV_PR_REVIEW_ENABLED is true. */
     val prReview: PrReviewWatch? = null,
     /** The incident issue detector (issue #225). Non-null only when KIVRA_SELFDEV_AUTO_ISSUE_ENABLED is true. */
@@ -314,6 +320,18 @@ internal fun buildSelfDev(
         shadowOn = autoMergeShadow != null,
         reviewOn = prReviewSettings.enabled,
     )
+    // ADR 0014 section 4: after an automatic merge, main is watched until its CI settles. A red main pauses the automatic
+    // merge AND the intake, and only a person resumes it. Built (and read from the environment) only with the automatic merge.
+    val postMergeWatch: PostMergeWatch? = if (autoMergeActiveSettings.enabled) {
+        val control = SelfDevAutopilotControlRepository(database)
+        PostMergeWatch(
+            store = DbPostMergeWatchStore(database),
+            checks = GitHubPostMergeChecks(github),
+            halt = DbPostMergeHalt(database, control, AuditRepository()),
+        )
+    } else {
+        null
+    }
     val autoMergeActive: AutoMergeActiveWatch? = buildAutoMergeActiveWatch(
         active = autoMergeActiveSettings,
         autopilot = autopilot,
@@ -326,6 +344,7 @@ internal fun buildSelfDev(
         repo = config.repo,
         baseBranch = config.baseBranch,
         botAuthorId = botUserId.reveal().toLong(),
+        postMerge = postMergeWatch,
     )
     // Issue #225: the incident issue of a self-development failure. Off unless its switch is exactly true; it reads the Runs and the
     // breaker and creates at most one issue per cause and window. It never starts a Run and never changes a Run.

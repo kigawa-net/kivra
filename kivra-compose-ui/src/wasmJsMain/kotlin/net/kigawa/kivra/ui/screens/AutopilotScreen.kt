@@ -30,6 +30,7 @@ import net.kigawa.kivra.ui.OperatorAction
 import net.kigawa.kivra.ui.api.ApiAutopilot
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.autoMergeText
+import net.kigawa.kivra.ui.postMergeText
 import net.kigawa.kivra.ui.autopilotOverallText
 import net.kigawa.kivra.ui.autopilotToggleLabel
 import net.kigawa.kivra.ui.breakerOpenText
@@ -62,6 +63,15 @@ fun AutopilotScreen() {
                     SelectableText(autopilotOverallText(status.paused, status.runsToday, status.maxRunsPerDay))
                     Spacer(Modifier.height(4.dp))
                     SelectableText(autoMergeText(status.autoMergePaused))
+                    status.postMerge?.let { pm ->
+                        postMergeText(pm.watching, pm.redLast24h, pm.lastReasonCode, pm.lastMergeSha)?.let { text ->
+                            Spacer(Modifier.height(4.dp))
+                            SelectableText(
+                                text,
+                                color = if (pm.redLast24h > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     SelectableText("連続失敗: ${status.consecutiveFailures} 件")
                     Spacer(Modifier.height(4.dp))

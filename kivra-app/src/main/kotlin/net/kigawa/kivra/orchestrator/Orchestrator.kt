@@ -55,6 +55,12 @@ import java.time.Clock
 /** Key of the run goal in Working Memory (design #6 section 5.5). */
 private const val GOAL_KEY = "goal"
 
+/** Key of the rendered memory reference block (data, not instructions) that the agent may read for this run. */
+private const val CONTEXT_KEY = "context"
+
+/** The most memory text a run keeps for its agent: the same order as the task body (design #6 section 5.3). */
+private const val MAX_CONTEXT_CHARS = 8_000
+
 class Orchestrator(
     private val poller: TaskPoller,
     private val admission: RunAdmission,
@@ -207,7 +213,9 @@ class Orchestrator(
         val requestId = "orchestrator:${task.id.value}:${task.updatedAt}"
         logger.info("orchestrator admission: admitting taskId={}, requestId={}",
             task.id.value, requestId)
-        // M5 reads are advisory only; the bundle is not forwarded to agents or planners.
+        // M5 reads are advisory only. The rendered block is reference DATA (fenced by ContextBundle.render) that the agent may
+        // read from its task file; it grants no permission and is never a source of truth.
+        var memoryBlock: String? = null
         // Both are null unless recl is wired: OFF does no search, no scope construction and no memory logging.
         val search = reclContextSearch
         val scope = memoryScope
@@ -216,6 +224,10 @@ class Orchestrator(
                 val bundle = search.searchForTask(task, scope, traceId = requestId, executionId = requestId)
                 logger.info("orchestrator memory: ContextBundle bundleId={}, taskId={}, items={}, warnings={}",
                     bundle.bundleId, task.id.value, bundle.sections.sumOf { it.items.size }, bundle.warnings)
+                if (bundle.sections.isNotEmpty() || bundle.warnings.isNotEmpty()) {
+                    memoryBlock = bundle.render().take(MAX_CONTEXT_CHARS)
+                }
+
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -229,10 +241,12 @@ class Orchestrator(
                 logger.info("orchestrator admission: accepted, runId={}, taskId={}",
                     result.runId.value, task.id.value)
                 orchestratorMetrics?.admissionAccepted()
-                // Working Memory is a rebuildable scratch space: the run goal is kept there and purged after its TTL.
+                // Working Memory is a rebuildable scratch space: the run goal and the memory block are kept there (the agent
+                // claim reads the block by run id) and purged after their TTL. Best-effort: a failure only loses the context.
                 workingMemory?.let { wm ->
                     try {
                         wm.put(result.runId.value, GOAL_KEY, task.title)
+                        memoryBlock?.let { wm.put(result.runId.value, CONTEXT_KEY, it) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

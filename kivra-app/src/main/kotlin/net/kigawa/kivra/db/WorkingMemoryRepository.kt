@@ -156,6 +156,20 @@ class DbWorkingMemoryStore(
         values + handoffs
     }
 
+    /**
+     * A synchronous read for the agent claim path, which runs on a repository-style call. Same expiry rule as [get]; null when the
+     * key is absent or expired.
+     */
+    fun getNow(executionId: String, key: String): String? = transaction(database) {
+        WorkingMemoryTable.selectAll()
+            .where {
+                (WorkingMemoryTable.executionId eq executionId) and
+                    (WorkingMemoryTable.entryKey eq key) and
+                    (WorkingMemoryTable.expiresAtMs greater System.currentTimeMillis())
+            }
+            .firstOrNull()?.get(WorkingMemoryTable.valueText)
+    }
+
     /** Live keys of [executionId]. Ids only: used by the tests and by the diagnostics of the purge worker. */
     fun liveKeys(executionId: String): List<String> = transaction(database) {
         WorkingMemoryTable.selectAll()

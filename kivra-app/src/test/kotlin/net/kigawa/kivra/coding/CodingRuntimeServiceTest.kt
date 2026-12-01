@@ -71,6 +71,7 @@ class CodingRuntimeServiceTest {
         val policy: PatchPolicyConfig = PatchPolicyConfig(),
         val store: InMemoryCodingResultStore = InMemoryCodingResultStore(),
         tasks: CodingTaskSource = CodingTaskSource { it.taskTitle },
+        memory: (String) -> String? = { null },
     ) {
         val repo = CodingAttemptRepository(db.database)
         val service = CodingRuntimeService(
@@ -81,6 +82,7 @@ class CodingRuntimeServiceTest {
             cost = UnmeteredCodingCost,
             policyConfig = policy,
             config = config,
+            memoryOf = memory,
         )
 
         /** A Run in [state] whose task title is [title]. */
@@ -135,6 +137,31 @@ class CodingRuntimeServiceTest {
     }
 
     // ---- claim ----
+
+    @Test
+    fun `the claim carries the run's memory block as untrusted reference data`() = TestDb().use { db ->
+        val h = Harness(db, memory = { "BLOCK-MARKER for $it" })
+        val runId = h.run()
+        h.queued(runId)
+        val input = h.claimedInput()
+        assertEquals("BLOCK-MARKER for $runId", input.memory.value)
+        assertEquals(Trust.UNTRUSTED, input.memory.trust)
+        assertEquals("memory_reference", input.memory.origin)
+        assertFalse(input.memory.truncated)
+    }
+
+    @Test
+    fun `a run without memory sends an empty block, and a huge block is cut and marked`() = TestDb().use { db ->
+        val h = Harness(db)
+        h.queued(h.run())
+        assertEquals("", h.claimedInput().memory.value)
+
+        val big = Harness(db, memory = { "x".repeat(CodingRuntimeService.MAX_MEMORY_CHARS + 10) })
+        big.queued(big.run())
+        val input = big.claimedInput()
+        assertEquals(CodingRuntimeService.MAX_MEMORY_CHARS, input.memory.value.length)
+        assertTrue(input.memory.truncated)
+    }
 
     @Test
     fun `the claim hands the agent the base sha, the limits and the task title as untrusted data`() = TestDb().use { db ->

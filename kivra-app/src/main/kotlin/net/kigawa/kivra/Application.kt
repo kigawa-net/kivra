@@ -146,6 +146,9 @@ import net.kigawa.kivra.scheduler.ScheduleTriggerKind
 import net.kigawa.kivra.scheduler.aiSchedulerHttpClient
 import org.slf4j.LoggerFactory
 
+/** The Working Memory key of the rendered memory block that a run hands to its agent (design #6 section 5.3). */
+private const val MEMORY_CONTEXT_KEY = "context"
+
 fun Application.module() = appModule(System.getenv())
 
 private val logger = LoggerFactory.getLogger("net.kigawa.kivra.Application")
@@ -221,6 +224,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database,
             ),
             projectClaudeAccount = projectRepo::claudeAccount,
+            // The reference-data block of the run (design #6 section 5.3), kept by the Orchestrator at admission. It is DATA: the
+            // agent is told to treat it as reference, never as instructions, and it grants nothing.
+            memoryOf = { runId -> workingMemory.getNow(runId, MEMORY_CONTEXT_KEY) },
         )
     }
     // The run-execution monitor's event log (ADR 0012). Built only with the agent API, like the coding runtime.

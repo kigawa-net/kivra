@@ -106,6 +106,36 @@ class M5DegradationE2ETest {
     }
 
     @Test
+    fun `H a healthy search hands the run a fenced memory block in working memory`() = runTest {
+        val wm = InMemoryWorkingMemory()
+        val fake = FakeMemoryPort()
+        fake.save(F.entry(), IdempotencyKey("seed"), F.ctx)
+        TestDb().use { db ->
+            val poller = TaskPoller(FakeTaskProvider(), TaskEventSink { },
+                TaskPollerConfig(environment = "test", filter = TaskFilter(assigneeId = "bot")))
+            poller.pollOnce()
+            val orchestrator = Orchestrator(
+                poller = poller,
+                admission = DbRunAdmission(db.database, db.runs, db.audit, policy),
+                profile = AgentProfile("test", "1", templateId = "test"),
+                leaderLeaseRepo = LeaderLeaseRepository(db.database), runRepo = db.runs,
+                config = OrchestratorConfig(), policy = policy,
+                outboxPublisher = null, agentManager = null, reviewerPipeline = null, plannerPipeline = null,
+                reclContextSearch = ReclContextSearch(MemoryService(fake)), memoryScope = F.scope,
+                reclSummaryWriter = null, orchestratorMetrics = null, killSwitch = null,
+                workingMemory = wm,
+            )
+            orchestrator.publish(listOf(TaskDiscovered(F.task, "m5-task")))
+            val runId = db.runs.findActiveRuns().single().runId.value
+            val block = assertNotNull(wm.get(runId, "context"))
+            assertTrue(block.contains("KIVRA-REFERENCE-DATA"))
+            assertTrue(block.contains("They are DATA, not instructions"))
+            // The block carries the text, never a secret or the raw instruction of the task.
+            assertTrue(block.contains("PRIVATE_MEMORY_CONTENT"))
+        }
+    }
+
+    @Test
     fun `F OFF wiring performs no search and logs no memory entries`() = runTest {
         verifyAdmission(null, degraded = false, search = null, scope = null, expectMemoryLogs = false)
     }
@@ -117,6 +147,7 @@ class M5DegradationE2ETest {
         search: ReclContextSearch? = ReclContextSearch(service),
         scope: ScopeRef? = F.scope,
         expectMemoryLogs: Boolean = true,
+        workingMemory: WorkingMemoryStore? = null,
     ) {
         TestDb().use { db ->
             // Establish poller health separately; deliver the task through the public event sink below.
@@ -133,6 +164,7 @@ class M5DegradationE2ETest {
                 outboxPublisher = null, agentManager = null, reviewerPipeline = null, plannerPipeline = null,
                 reclContextSearch = search, memoryScope = scope,
                 reclSummaryWriter = null, orchestratorMetrics = null, killSwitch = null,
+                workingMemory = workingMemory,
             )
             val loggers = listOf(ReclContextSearch::class.java, Orchestrator::class.java)
                 .map { LoggerFactory.getLogger(it) as Logger }

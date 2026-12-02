@@ -39,6 +39,13 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          # Docker Hub のレート制限対策。クラスタ内の pull-through キャッシュを BuildKit にも使わせる。
+          config: |
+            [registry."docker.io"]
+              mirrors = ["registry-mirror.platform-forgejo-runner.svc.cluster.local:5000"]
+            [registry."registry-mirror.platform-forgejo-runner.svc.cluster.local:5000"]
+              http = true
 
       # push しない PR ビルドでは Harbor にログインしない (ビルドの検証だけを行う)。
       # Harbor の robot アカウントは BWS (Bitwarden Secrets Manager) から取る。repo の HARBOR_USER / HARBOR_PASSWORD は
@@ -138,6 +145,13 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          # Docker Hub のレート制限対策。クラスタ内の pull-through キャッシュを BuildKit にも使わせる。
+          config: |
+            [registry."docker.io"]
+              mirrors = ["registry-mirror.platform-forgejo-runner.svc.cluster.local:5000"]
+            [registry."registry-mirror.platform-forgejo-runner.svc.cluster.local:5000"]
+              http = true
 
       # push しない PR ビルドでは Harbor にログインしない (ビルドの検証だけを行う)。
       # Harbor の robot アカウントは BWS (Bitwarden Secrets Manager) から取る。repo の HARBOR_USER / HARBOR_PASSWORD は

@@ -164,11 +164,14 @@ jobs:
       # 静的 PAT ではなく、組織の GitHub Actions OIDC ブローカーから短命トークンを取得する。
       # マニフェストリポジトリのトークンは Renovate App から発行する。GIT_TOKEN は GitHub の k8s リポジトリの
       # 権限を持たず（checkout が "could not read Username" で失敗）、OIDC ブローカーはトークンを返さないため。
-      # The manifest repository lives on Forgejo (git.kigawa.net), which is the source of truth; GitHub is its mirror and
-      # ArgoCD reads the mirror. GIT_TOKEN is the Forgejo token.
-      - name: Use the CI token
+      - name: Mint the manifest token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_SECRET }}
+          owner: kigawa-net
+          repositories: kigawa-net-k8s
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -176,8 +179,6 @@ jobs:
           repository: ${{ env.manifestRepository }}
           ref: main
           token: ${{ steps.k8s-token.outputs.token }}
-          # The manifest repository is on Forgejo; GitHub holds only the mirror that ArgoCD reads.
-          github-server-url: https://git.kigawa.net
           path: manifests
 
       - name: Update YAML File
@@ -192,28 +193,19 @@ jobs:
 
       - name: Create or update manifest pull request
         id: manifest-pr
-        env:
-          TOKEN: ${{ secrets.GIT_TOKEN }}
-          BRANCH: deploy/${{ env.name }}/dev
-          TITLE: "deploy(${{ env.name }}): dev ${{ needs.build.outputs.tag }}"
-        run: |
-          set -euo pipefail
-          cd manifests
-          git config user.name kivra-ci
-          git config user.email ci@kigawa.net
-          git checkout -B "$BRANCH"
-          git add ${{ env.name }}/dev/${{ env.name }}.yaml
-          if git diff --cached --quiet; then
-            echo "no change"
-            echo "pr=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git commit -m "deploy to dev (${{ needs.build.outputs.tag }})"
-          git -c http.extraheader="Authorization: token ${TOKEN}" push --force origin "$BRANCH"
-          pr=$(curl -sf -X POST -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
-            -d "{\"head\":\"$BRANCH\",\"base\":\"main\",\"title\":\"$TITLE\",\"body\":\"Automated manifest update (dev).\"}" \
-            "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls" | jq -r .number)
-          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ steps.k8s-token.outputs.token }}
+          path: manifests
+          base: main
+          branch: deploy/${{ env.name }}/dev
+          add-paths: ${{ env.name }}/dev/${{ env.name }}.yaml
+          commit-message: "deploy ${{ env.name }} ${{ needs.build.outputs.tag }} to dev"
+          title: "deploy(${{ env.name }}): dev ${{ needs.build.outputs.tag }}"
+          body: |
+            Automated manifest update for ${{ env.name }} dev.
+            Source commit: ${{ github.sha }}
+            Image: ${{ env.dockerRepository }}/${{ env.name }}:${{ needs.build.outputs.tag }}
 
             dev 向けのため、cd ワークフローが自動で squash マージする (ArgoCD が反映する)。
           delete-branch: true
@@ -221,10 +213,10 @@ jobs:
       # dev のイメージタグ更新だけを自動マージする。人間の承認を待たない (dev 限定)。
       # 差分が無く PR が作られなかった場合 (pull-request-number が空) は何もしない。
       - name: Merge manifest pull request (dev)
-        if: steps.manifest-pr.outputs.pr != ''
+        if: steps.manifest-pr.outputs.pull-request-number != ''
         env:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
-          PR_NUMBER: ${{ steps.manifest-pr.outputs.pr }}
+          PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
           # The manifest pull request is opened on GitHub (the checkout above is GitHub, and ArgoCD reads it), so it is
           # merged there too. The Forgejo endpoint this used to call answered 401/22 for a GitHub token.
@@ -250,11 +242,14 @@ jobs:
     steps:
       # マニフェストリポジトリのトークンは Renovate App から発行する。GIT_TOKEN は GitHub の k8s リポジトリの
       # 権限を持たず（checkout が "could not read Username" で失敗）、OIDC ブローカーはトークンを返さないため。
-      # The manifest repository lives on Forgejo (git.kigawa.net), which is the source of truth; GitHub is its mirror and
-      # ArgoCD reads the mirror. GIT_TOKEN is the Forgejo token.
-      - name: Use the CI token
+      - name: Mint the manifest token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_SECRET }}
+          owner: kigawa-net
+          repositories: kigawa-net-k8s
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -262,8 +257,6 @@ jobs:
           repository: ${{ env.manifestRepository }}
           ref: main
           token: ${{ steps.k8s-token.outputs.token }}
-          # The manifest repository is on Forgejo; GitHub holds only the mirror that ArgoCD reads.
-          github-server-url: https://git.kigawa.net
           path: manifests
 
       - name: Update YAML Files
@@ -280,37 +273,30 @@ jobs:
 
       - name: Create or update manifest pull request
         id: manifest-pr
-        env:
-          TOKEN: ${{ secrets.GIT_TOKEN }}
-          BRANCH: deploy/kivra-agent/dev
-          TITLE: "deploy(kivra-agent): dev ${{ needs.build.outputs.tag }}"
-        run: |
-          set -euo pipefail
-          cd manifests
-          git config user.name kivra-ci
-          git config user.email ci@kigawa.net
-          git checkout -B "$BRANCH"
-          git add kivra/dev-agent
-          if git diff --cached --quiet; then
-            echo "no change"
-            echo "pr=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git commit -m "deploy to dev (${{ needs.build.outputs.tag }})"
-          git -c http.extraheader="Authorization: token ${TOKEN}" push --force origin "$BRANCH"
-          pr=$(curl -sf -X POST -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
-            -d "{\"head\":\"$BRANCH\",\"base\":\"main\",\"title\":\"$TITLE\",\"body\":\"Automated manifest update (dev).\"}" \
-            "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls" | jq -r .number)
-          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ steps.k8s-token.outputs.token }}
+          path: manifests
+          base: main
+          branch: deploy/kivra-agent/dev
+          add-paths: |
+            kivra/dev-agent/kivra-agent.yaml
+            kivra/dev-agent/kivra-agent-proxy.yaml
+          commit-message: "deploy kivra-agent ${{ env.tag }} to dev"
+          title: "deploy(kivra-agent): dev ${{ env.tag }}"
+          body: |
+            Automated manifest update for kivra-agent / kivra-agent-proxy dev.
+            Source commit: ${{ github.sha }}
+            Images: ${{ env.dockerRepository }}/kivra-agent:${{ env.tag }}, ${{ env.dockerRepository }}/kivra-agent-proxy:${{ env.tag }}
 
             dev 向けのため、cd ワークフローが自動で squash マージする。kivra/dev-agent は ArgoCD の Application ができるまで cluster に反映されない。
           delete-branch: true
 
       - name: Merge manifest pull request (dev)
-        if: steps.manifest-pr.outputs.pr != ''
+        if: steps.manifest-pr.outputs.pull-request-number != ''
         env:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
-          PR_NUMBER: ${{ steps.manifest-pr.outputs.pr }}
+          PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
         run: |
           # The manifest pull request is opened on GitHub (the checkout above is GitHub, and ArgoCD reads it), so it is
           # merged there too. The Forgejo endpoint this used to call answered 401/22 for a GitHub token.

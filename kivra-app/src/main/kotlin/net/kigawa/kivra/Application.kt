@@ -77,6 +77,7 @@ import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
 import net.kigawa.kivra.routes.configureProjectRoutes
+import net.kigawa.kivra.routes.configureClaudeAccountRoutes
 import net.kigawa.kivra.routes.configureRunViewRoutes
 import net.kigawa.kivra.routes.PermissionGuard
 import net.kigawa.kivra.routes.SelfDevGoalRouteDeps
@@ -202,6 +203,10 @@ internal fun Application.appModule(env: Map<String, String>) {
     // area, never a source of truth, and never goes to recl.
     val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
     val projectRepo = ProjectRepository(database, java.time.Clock.systemUTC())
+    // The named Claude accounts an operator registers from the settings screen (V68, ADR 0010 追補 9). The proxy fetches them
+    // through the agent API; the environment seed (KIVRA_CLAUDE_ACCOUNTS) stays a read-only choice.
+    val claudeAccountRepo = net.kigawa.kivra.db.ClaudeAccountRepository(database, java.time.Clock.systemUTC())
+    val claudeAccountCatalog = net.kigawa.kivra.db.ClaudeAccountCatalog(claudeAccountRepo, claudeAccounts.available)
     val budgetConfig = BudgetConfig.from(environment.config)
     val budgetStore = DbBudgetStore(database, budgetConfig.tenantId, budgetConfig.tenantLimit(), dailyLimit = budgetConfig.dailyLimit())
     // The automatic release of unpriced reservations (ADR 0003 追補 2026-11-15). Off unless KIVRA_BUDGET_UNPRICED_AUTO_RELEASE_ENABLED=true;
@@ -716,6 +721,11 @@ internal fun Application.appModule(env: Map<String, String>) {
             checkNotNull(codingService),
             AgentIdentity(auth, RefreshingJwkProvider(auth.jwksUrl)),
             checkNotNull(codingMonitor),
+            claudeAccounts = { claudeAccountRepo.list().map { acct ->
+                net.kigawa.kivra.routes.AgentClaudeAccountEntry(
+                    acct.accountId, acct.federationRuleId, acct.organizationId, acct.serviceAccountId, acct.workspaceId,
+                )
+            } },
         )
     }
 
@@ -753,8 +763,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 chatActions = projectChatActions,
                 chatReply = projectChatReply,
                 chatTools = projectChatTools,
-                claudeAccounts = claudeAccounts,
+                claudeAccounts = claudeAccountCatalog,
             )
+            configureClaudeAccountRoutes(claudeAccountRepo, claudeAccountCatalog, taskApiIdentityWithSession, permissionGuard)
             // The UI calls the Task API, so it is served only when the Task API is enabled.
             configureUiRoutes()
             configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, operatorView = budgetStore, guard = permissionGuard)

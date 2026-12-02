@@ -1266,6 +1266,19 @@ curl -H "Authorization: Bearer <JWT>" "https://<kivra-host>/api/selfdev/runs"
 
 - **ID の包含関係**: プロキシの登録ファイル ⊇ エージェントの許可集合 ⊇ kivra-app の選択肢。設定がずれると実行時に失敗する。プロキシに未登録の ID は名前付き経路で HTTP 403 になる。エージェントの許可集合に無い ID は `fail` になり、既定のアカウントにはフォールバックしない。
 
+**画面からアカウントを追加する(推奨、V68)**:
+
+上の 1 と 4 は、kivra の設定画面からでも行える。プロキシに `KIVRA_PROXY_KIVRA_URL`(例: `https://kivra-dev.kigawa.net`)を設定すると、プロキシが 60 秒ごとに kivra の `GET /api/agent/v1/claude-accounts` を読み、登録済みのアカウントを名前付き経路に加える。
+
+1. プロキシに `KIVRA_PROXY_KIVRA_URL` を設定して再起動する(1 回だけ)。
+2. kivra の「設定」ページの「アカウントの登録(運用者)」で、ID・表示名・WIF の 4 ID を入れて「登録する」。
+3. 同じ画面の一覧に出ることを確認する(削除もここから)。反映は最大 60 秒。
+4. プロジェクトの設定で、その ID を選ぶ。
+5. エージェントの `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS` に ID を足して再起動する(ここは画面からは変わらない)。
+
+- 環境変数 `KIVRA_CLAUDE_ACCOUNTS` のアカウントは、画面では「環境変数」と表示され、削除できない(デプロイ側で外す)。
+- 画面で消したアカウントを選んでいるプロジェクトは、次の実行から失敗する(既定へは落ちない)。
+
 ### 6.7 CLI の起動、task ファイル、stream-json の解析と分類(PR 7)
 
 コード: `kivra-agent/src/main/kotlin/net/kigawa/kivra/agent/docker/`(`CliCommand.kt`、`TaskFile.kt`、`DockerArgsGuard.kt`)、`kivra-agent/src/main/kotlin/net/kigawa/kivra/agent/claude/`(`StreamJsonParser.kt`、`CliOutcome.kt`)。試験は fake の docker と固定の出力で行い、実際の docker と `claude` は使わない。AgentLoop への接続は PR 9。

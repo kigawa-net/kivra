@@ -276,6 +276,17 @@ object ApiClient {
     suspend fun deleteProjectClaudeAccount(projectId: String) =
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}/claude-account", EmptyJsonBody())
 
+    /** 運用者: 登録済みの Claude アカウントの一覧（V68）。 */
+    suspend fun getClaudeAccounts(): ApiClaudeAccountList = getJson("/api/claude-accounts")
+
+    /** 運用者: アカウントを登録する（同じ id は上書き）。 */
+    suspend fun putClaudeAccount(accountId: String, body: ClaudeAccountBody) =
+        writeWith(HttpMethod.Put, "/api/claude-accounts/${percentEncode(accountId)}", body)
+
+    /** 運用者: 登録したアカウントを削除する（環境変数の seed は消せない）。 */
+    suspend fun deleteClaudeAccount(accountId: String) =
+        writeWith(HttpMethod.Delete, "/api/claude-accounts/${percentEncode(accountId)}", EmptyJsonBody())
+
     /**
      * 運用者: プロジェクトのメンバーの一覧。`GET /api/projects/{id}/members`(ORDER_MANAGE。403 は運用者でない、404 は無いプロジェクト)。
      */

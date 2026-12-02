@@ -75,6 +75,21 @@ class SqlLeaseStore(
         ) == 1
     }
 
+    /**
+     * Releases every run lease held by [owner]: a graceful shutdown hands the runs to the next Pod at once instead of making it wait for
+     * the lease to expire (a rollout otherwise leaves the running Runs skipped until then). Terminal runs and other owners are untouched.
+     */
+    fun releaseAll(owner: String): Int = transaction(database) {
+        execUpdate(
+            """
+            UPDATE development_runs
+               SET lease_owner = NULL, lease_expires_at = NULL, version = version + 1
+             WHERE lease_owner = ? AND state NOT IN ($TERMINAL_SQL)
+            """.trimIndent(),
+            owner,
+        )
+    }
+
     override fun release(lease: Lease): Boolean = transaction(database) {
         execUpdate(
             """

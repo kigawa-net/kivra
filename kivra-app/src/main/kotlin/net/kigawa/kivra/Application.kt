@@ -603,6 +603,13 @@ internal fun Application.appModule(env: Map<String, String>) {
         }, pollerConfig)
         val reclMemory = ReclWiring.fromEnvironment(reclSettings)
         monitor.subscribe(ApplicationStopped) { reclMemory?.close() }
+    // A graceful stop hands this Pod's Run leases to the next Pod at once: without it a rollout leaves the running Runs skipped
+    // (LEASE_NOT_ACQUIRED) until the lease expires. Only this owner's non-terminal Runs are touched.
+    monitor.subscribe(ApplicationStopped) {
+        val store = net.kigawa.kivra.db.SqlLeaseStore(database)
+        runCatching { store.releaseAll("orchestrator:1") }
+        runCatching { selfDevSettings.config?.workerId?.let { owner -> store.releaseAll(owner) } }
+    }
         // The recall scope exists only when recl is wired: OFF must not validate the tenant id and must not search.
         val memoryScope = reclMemory?.let { ScopeRef.tenant(budgetConfig.tenantId) }
         val reclSummaryWriter = ReclSummaryWriter(memoryService = reclMemory)

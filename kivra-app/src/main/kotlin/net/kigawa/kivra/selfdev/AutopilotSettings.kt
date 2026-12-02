@@ -37,6 +37,11 @@ data class AutopilotConfig(
     val autoMergeShadow: Boolean = false,
     /** The check names the shadow judgement requires on the PR head and on the base branch (ADR 0014 U-3). */
     val autoMergeRequiredChecks: Set<String> = AutopilotSettings.DEFAULT_AUTOMERGE_REQUIRED_CHECKS,
+    /**
+     * Requeue a FAILED dependency once, at most one attempt after the failure, instead of waiting for an operator
+     * (`KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY=true`). Off by default: the design leaves that to a person.
+     */
+    val autoRequeueFailedDependency: Boolean = false,
 ) {
     /** True when the task waits for the operator. A denylisted task waits under every [approval], including AUTO. */
     fun requiresApproval(denylisted: Boolean): Boolean = denylisted || approval == AutopilotApproval.REQUIRED
@@ -78,6 +83,9 @@ class AutopilotSettings private constructor(
 
         /** The Planner's repository file list (Issue #293). Read only when the autopilot is on. Unset means on; other values are refused. */
         const val ENV_PLANNER_REPO_TREE = "KIVRA_SELFDEV_PLANNER_REPO_TREE"
+
+        /** One automatic requeue of a FAILED dependency (ADR 0011 addendum 2026-11-18). Off by default. */
+        const val ENV_AUTO_REQUEUE_DEPENDENCY = "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY"
 
         /** The shadow judgement of the automatic merge (ADR 0014 S1). Read only when the autopilot is on. Unset or false means off. */
         const val ENV_AUTOMERGE_SHADOW = "KIVRA_SELFDEV_AUTOMERGE_SHADOW_ENABLED"
@@ -154,6 +162,7 @@ class AutopilotSettings private constructor(
                     MIN_PLAN_INTERVAL_SECONDS, MAX_PLAN_INTERVAL_SECONDS,
                 ),
                 plannerRepoTree = plannerRepoTree(env),
+                autoRequeueFailedDependency = autoRequeueDependency(env),
                 autoMergeShadow = shadow,
                 autoMergeRequiredChecks = if (shadow) requiredChecks(env) else DEFAULT_AUTOMERGE_REQUIRED_CHECKS,
             )
@@ -186,6 +195,13 @@ class AutopilotSettings private constructor(
                     config.maxPendingPrs, maxActiveRuns,
                 )
             }
+        }
+
+        /** `true` or `false`; unset means off. Any other value is a startup failure naming the variable only. */
+        private fun autoRequeueDependency(env: Map<String, String>): Boolean = when (env[ENV_AUTO_REQUEUE_DEPENDENCY]?.trim()) {
+            null, "", "false" -> false
+            "true" -> true
+            else -> throw IllegalStateException("$ENV_AUTO_REQUEUE_DEPENDENCY must be true or false")
         }
 
         /** `true` (or unset) or `false`. Any other value is a startup failure; the message names the variable only. */

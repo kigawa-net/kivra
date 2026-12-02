@@ -407,7 +407,9 @@ kivra は PR を閉じない(下の §4.3a を有効にしたときの期限切�
 - **`停止中/待ち` の行**: `dependencyFailed`(依存タスクが失敗)、`orderHeld`(注文が有効でない)、`dependencyPending`、
   `siblingInFlight`、`refused` の順で、最初に当てはまる理由を 1 行で出す。
 - **待っているタスク(最大 5 件)**: `<taskId> — <理由>`。依存の失敗は `<taskId> — 依存タスクが失敗(再投入か見送り): <依存の id>`。
-- **「この依存を再投入」**: 依存の失敗の行にだけ出る(`APPROVE_GOAL` を持つ運用者のみ)。依存の状態と version を読み直してから
+- - **自動の再投入（任意）**: `KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY=true` にすると、依存が FAILED になったとき
+  **1 回だけ**自動で再投入する（`attempts < 2` の範囲）。2 回目の失敗からは人の判断（再投入か見送り）に戻る。既定は無効。
+**「この依存を再投入」**: 依存の失敗の行にだけ出る(`APPROVE_GOAL` を持つ運用者のみ)。依存の状態と version を読み直してから
   `POST /api/selfdev/tasks/{id}/requeue` を送る。状態が変わっていれば送らずに理由を出す。新しい Run が 1 つ作られる(費用が発生する)。
 - 同じ内容は `GET /api/selfdev/autopilot` の `waiting`(`.tasks[].reason` / `.detail`)と `postMerge` で読める。
 

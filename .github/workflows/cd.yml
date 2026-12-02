@@ -41,14 +41,25 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # push しない PR ビルドでは Harbor にログインしない (ビルドの検証だけを行う)。
+      # Harbor の robot アカウントは BWS (Bitwarden Secrets Manager) から取る。repo の HARBOR_USER / HARBOR_PASSWORD は
+      # 空で失敗するため使わない。BWS のシークレット ID は k8s 側の harbor-bws.yaml と同じもの (ID 自体は秘密ではない)。
+      - name: Fetch Harbor credentials from BWS
+        id: harbor-creds
+        if: github.event_name != 'pull_request'
+        uses: bitwarden/sm-action@v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            929d361e-e599-4b58-b173-b3e201004d0a > HARBOR_USER
+            13c66d3b-7eb6-4c37-b466-b3e2010057b1 > HARBOR_PASSWORD
       - name: Check Harbor credentials
         if: github.event_name != 'pull_request'
         env:
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          HARBOR_USER: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
         run: |
           if [ -z "$HARBOR_USER" ] || [ -z "$HARBOR_PASSWORD" ]; then
-            echo "::error::GitHub Secrets の HARBOR_USER / HARBOR_PASSWORD が空です。Harbor の robot アカウントの値をこのリポジトリの Actions secrets に設定してください。"
+            echo "::error::BWS から Harbor の robot アカウントが読めませんでした。BWS_ACCESS_TOKEN の権限を確認してください (値と ID は出しません)。"
             exit 1
           fi
 
@@ -57,8 +68,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: harbor.kigawa.net
-          username: ${{ secrets.HARBOR_USER }}
-          password: ${{ secrets.HARBOR_PASSWORD }}
+          username: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          password: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
 
       - uses: docker/build-push-action@v5
         with:
@@ -117,14 +128,25 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # push しない PR ビルドでは Harbor にログインしない (ビルドの検証だけを行う)。
+      # Harbor の robot アカウントは BWS (Bitwarden Secrets Manager) から取る。repo の HARBOR_USER / HARBOR_PASSWORD は
+      # 空で失敗するため使わない。BWS のシークレット ID は k8s 側の harbor-bws.yaml と同じもの (ID 自体は秘密ではない)。
+      - name: Fetch Harbor credentials from BWS
+        id: harbor-creds
+        if: github.event_name != 'pull_request'
+        uses: bitwarden/sm-action@v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            929d361e-e599-4b58-b173-b3e201004d0a > HARBOR_USER
+            13c66d3b-7eb6-4c37-b466-b3e2010057b1 > HARBOR_PASSWORD
       - name: Check Harbor credentials
         if: github.event_name != 'pull_request'
         env:
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          HARBOR_USER: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
         run: |
           if [ -z "$HARBOR_USER" ] || [ -z "$HARBOR_PASSWORD" ]; then
-            echo "::error::GitHub Secrets の HARBOR_USER / HARBOR_PASSWORD が空です。Harbor の robot アカウントの値をこのリポジトリの Actions secrets に設定してください。"
+            echo "::error::BWS から Harbor の robot アカウントが読めませんでした。BWS_ACCESS_TOKEN の権限を確認してください (値と ID は出しません)。"
             exit 1
           fi
 
@@ -133,8 +155,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: harbor.kigawa.net
-          username: ${{ secrets.HARBOR_USER }}
-          password: ${{ secrets.HARBOR_PASSWORD }}
+          username: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          password: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
 
       - uses: docker/build-push-action@v5
         with:

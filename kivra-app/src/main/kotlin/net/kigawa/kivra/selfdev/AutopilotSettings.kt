@@ -42,6 +42,11 @@ data class AutopilotConfig(
      * (`KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY=true`). Off by default: the design leaves that to a person.
      */
     val autoRequeueFailedDependency: Boolean = false,
+    /**
+     * The most attempts a FAILED dependency may have and still be requeued automatically. 2 means "one retry"; the setting is read only
+     * when [autoRequeueFailedDependency] is on.
+     */
+    val autoRequeueMaxAttempts: Int = AutopilotSettings.DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS,
 ) {
     /** True when the task waits for the operator. A denylisted task waits under every [approval], including AUTO. */
     fun requiresApproval(denylisted: Boolean): Boolean = denylisted || approval == AutopilotApproval.REQUIRED
@@ -86,6 +91,14 @@ class AutopilotSettings private constructor(
 
         /** One automatic requeue of a FAILED dependency (ADR 0011 addendum 2026-11-18). Off by default. */
         const val ENV_AUTO_REQUEUE_DEPENDENCY = "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY"
+
+        /** The bound of the automatic requeue (2 = one retry). Only read with [ENV_AUTO_REQUEUE_DEPENDENCY]=true. */
+        const val ENV_AUTO_REQUEUE_MAX_ATTEMPTS = "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_MAX_ATTEMPTS"
+
+        /** One retry. */
+        const val DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS = 2
+        const val MIN_AUTO_REQUEUE_MAX_ATTEMPTS = 2
+        const val MAX_AUTO_REQUEUE_MAX_ATTEMPTS = 10
 
         /** The shadow judgement of the automatic merge (ADR 0014 S1). Read only when the autopilot is on. Unset or false means off. */
         const val ENV_AUTOMERGE_SHADOW = "KIVRA_SELFDEV_AUTOMERGE_SHADOW_ENABLED"
@@ -163,6 +176,7 @@ class AutopilotSettings private constructor(
                 ),
                 plannerRepoTree = plannerRepoTree(env),
                 autoRequeueFailedDependency = autoRequeueDependency(env),
+                autoRequeueMaxAttempts = autoRequeueMaxAttempts(env),
                 autoMergeShadow = shadow,
                 autoMergeRequiredChecks = if (shadow) requiredChecks(env) else DEFAULT_AUTOMERGE_REQUIRED_CHECKS,
             )
@@ -203,6 +217,10 @@ class AutopilotSettings private constructor(
             "true" -> true
             else -> throw IllegalStateException("$ENV_AUTO_REQUEUE_DEPENDENCY must be true or false")
         }
+
+        private fun autoRequeueMaxAttempts(env: Map<String, String>): Int =
+            if (!autoRequeueDependency(env)) DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS
+            else bounded(env, ENV_AUTO_REQUEUE_MAX_ATTEMPTS, DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS, MIN_AUTO_REQUEUE_MAX_ATTEMPTS, MAX_AUTO_REQUEUE_MAX_ATTEMPTS)
 
         /** `true` (or unset) or `false`. Any other value is a startup failure; the message names the variable only. */
         private fun plannerRepoTree(env: Map<String, String>): Boolean = when (env[ENV_PLANNER_REPO_TREE]?.trim()) {

@@ -180,7 +180,7 @@ class AutopilotDispatcher(
         if (!config.autoRequeueFailedDependency || dependencyId == null) return
         try {
             val failed = operations.task(dependencyId) ?: return
-            if (failed.state != TaskState.FAILED || failed.attempts >= AUTO_REQUEUE_MAX_ATTEMPTS) return
+            if (failed.state != TaskState.FAILED || failed.attempts >= config.autoRequeueMaxAttempts) return
             when (val moved = operations.requeueTask(dependencyId, failed.version)) {
                 is TaskTransition.Moved ->
                     logger.info("autopilot auto-requeue: taskId={} attempts={}", dependencyId, failed.attempts)
@@ -375,8 +375,6 @@ class AutopilotDispatcher(
     private companion object {
         const val MAX_WAITING_TASKS = 20
 
-        /** One automatic requeue: it is allowed only while the failed task has fewer attempts than this. */
-        const val AUTO_REQUEUE_MAX_ATTEMPTS = 2
 
         val logger = LoggerFactory.getLogger(AutopilotDispatcher::class.java)
         const val BATCH = 20

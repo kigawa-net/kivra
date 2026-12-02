@@ -256,4 +256,25 @@ class AutopilotSettingsTest {
         }
         return appender.list
     }
+
+    @Test
+    fun theAutoRequeueBoundIsReadOnlyWithTheSettingOnAndStaysInRange() {
+        fun settings(vararg pairs: Pair<String, String>) = AutopilotSettings.fromEnv(autopilotEnv(*pairs), cliSelfDev).config!!
+        assertEquals(2, settings().autoRequeueMaxAttempts)
+        assertEquals(false, settings().autoRequeueFailedDependency)
+        assertEquals(
+            3,
+            settings(
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY" to "true",
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_MAX_ATTEMPTS" to "3",
+            ).autoRequeueMaxAttempts,
+        )
+        assertFailsWith<IllegalStateException> {
+            settings(
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY" to "true",
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_MAX_ATTEMPTS" to "1",
+            )
+        }
+    }
+
 }

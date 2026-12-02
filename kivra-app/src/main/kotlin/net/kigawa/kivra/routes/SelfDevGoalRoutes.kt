@@ -71,6 +71,8 @@ class SelfDevGoalRouteDeps(
     val waitingAt: (() -> java.time.Instant?)? = null,
     /** The queued tasks left alone in the last pass, ids and fixed reasons only. */
     val waitingTasks: (() -> List<net.kigawa.kivra.selfdev.AutopilotDispatcher.WaitingTask>)? = null,
+    /** The citation totals of the last 7 days, or null when memory is off. */
+    val citations: (() -> net.kigawa.kivra.db.CitationTotals)? = null,
 )
 
 @Serializable
@@ -127,6 +129,17 @@ data class AutopilotStatusResponse(
     val postMerge: PostMergeStatusResponse? = null,
     /** Why the QUEUED tasks were left alone in the last dispatch pass (ADR 0011 addendum 2026-11-18). Null before the first pass. */
     val waiting: WaitingStatusResponse? = null,
+    /** How much of the served memory the agents cited in the last 7 days (design #6 section 8.1). Null when memory is off. */
+    val citations: CitationStatusResponse? = null,
+)
+
+@Serializable
+data class CitationStatusResponse(
+    /** Runs that reported at least one citation tag. */
+    val runs: Int,
+    val total: Int,
+    val served: Int,
+    val unknown: Int,
 )
 
 @Serializable
@@ -264,6 +277,7 @@ internal fun Route.configureSelfDevGoalRoutes(deps: SelfDevGoalRouteDeps) {
                 postMerge = deps.postMergeSummary?.invoke()?.let {
                     PostMergeStatusResponse(it.watching, it.redLast24h, it.lastReasonCode, it.lastMergeSha)
                 },
+                citations = deps.citations?.invoke()?.let { CitationStatusResponse(it.runs, it.total, it.served, it.unknown) },
                 waiting = deps.waitingSummary?.invoke()?.let {
                     WaitingStatusResponse(
                         it.dependencyPending, it.dependencyFailed, it.orderHeld, it.siblingInFlight, it.refused,

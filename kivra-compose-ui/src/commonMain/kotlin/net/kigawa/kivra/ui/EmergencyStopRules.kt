@@ -89,6 +89,10 @@ fun waitingTaskLine(taskId: String, reason: String, detail: String? = null): Str
     return if (reason == "DEPENDENCY_FAILED" && !detail.isNullOrBlank()) "$base: $detail" else base
 }
 
+/** 記憶の引用(直近7日)の1行。引用が1件も無ければ null(行を出さない)。 */
+fun citationsText(runs: Int, total: Int, served: Int, unknown: Int): String? =
+    if (total <= 0) null else "記憶の引用(7日): $runs Run / 引用 $total 件(提供 $served・不明 $unknown)"
+
 /** 一時停止・再開の切り替えのボタンの文言。 */
 fun autopilotToggleLabel(paused: Boolean): String = if (paused) "自律運転を再開" else "自律運転を一時停止"
 

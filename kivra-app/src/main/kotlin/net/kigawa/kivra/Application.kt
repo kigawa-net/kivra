@@ -318,6 +318,13 @@ internal fun Application.appModule(env: Map<String, String>) {
             waitingSummary = { autopilotDispatcherHolder[0]?.waiting },
             waitingAt = { autopilotDispatcherHolder[0]?.waitingAt },
             waitingTasks = { autopilotDispatcherHolder[0]?.waitingTasks.orEmpty() },
+            // The memory adoption of the last 7 days (design #6 section 8.1). Read only when the memory is on.
+            citations = if (memorySettings.enabled) {
+                val stats = net.kigawa.kivra.db.DbMemoryCitationStats(database)
+                ({ stats.totals(java.time.Instant.now().minus(java.time.Duration.ofDays(7))) })
+            } else {
+                null
+            },
             postMergeSummary = if (selfDevSettings.enabled) {
                 val store = net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore(database)
                 ({ store.summary(java.time.Instant.now()) })

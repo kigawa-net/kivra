@@ -50,6 +50,17 @@ data class ApiAutopilot(
     val postMerge: ApiPostMerge? = null,
     /** Why queued tasks were left alone in the last dispatch pass. Null before the first pass. */
     val waiting: ApiWaiting? = null,
+    /** The memory citation totals of the last 7 days. Null when memory is off. */
+    val citations: ApiCitations? = null,
+)
+
+/** The citation totals: how many tags the agents reported and how many were served to them. Counts only. */
+@Serializable
+data class ApiCitations(
+    val runs: Int = 0,
+    val total: Int = 0,
+    val served: Int = 0,
+    val unknown: Int = 0,
 )
 
 /** The dispatcher's waiting summary: counts and the time only. */

@@ -37,6 +37,7 @@ import net.kigawa.kivra.ui.waitingTaskLine
 import net.kigawa.kivra.ui.autopilotOverallText
 import net.kigawa.kivra.ui.autopilotToggleLabel
 import net.kigawa.kivra.ui.breakerOpenText
+import net.kigawa.kivra.ui.citationsText
 import net.kigawa.kivra.ui.canRequeueDependency
 import net.kigawa.kivra.ui.canRequeueTask
 import kotlinx.coroutines.launch
@@ -73,6 +74,12 @@ fun AutopilotScreen() {
                     SelectableText(autopilotOverallText(status.paused, status.runsToday, status.maxRunsPerDay))
                     Spacer(Modifier.height(4.dp))
                     SelectableText(autoMergeText(status.autoMergePaused))
+                    status.citations?.let { c ->
+                        citationsText(c.runs, c.total, c.served, c.unknown)?.let { text ->
+                            Spacer(Modifier.height(4.dp))
+                            SelectableText(text)
+                        }
+                    }
                     status.waiting?.let { w ->
                         w.tasks.take(5).forEach { task ->
                             Spacer(Modifier.height(2.dp))

@@ -102,6 +102,15 @@ class EmergencyStopRulesTest {
     }
 
     @Test
+    fun citationsTextIsSilentUntilSomethingWasCited() {
+        assertNull(citationsText(0, 0, 0, 0))
+        assertEquals(
+            "記憶の引用(7日): 3 Run / 引用 7 件(提供 5・不明 2)",
+            citationsText(3, 7, 5, 2),
+        )
+    }
+
+    @Test
     fun toggleLabelSaysWhatItWillDo() {
         assertEquals("自律運転を一時停止", autopilotToggleLabel(paused = false))
         assertEquals("自律運転を再開", autopilotToggleLabel(paused = true))

@@ -68,8 +68,12 @@ jobs:
         image: mariadb:11
         env:
           MARIADB_ROOT_PASSWORD: test
-        # ホスト側のポートは公開しない。3 シャードが同じ dind を共有するため 3306 を取り合うし、
-        # act は services の ports を式展開しない。ジョブコンテナからはサービス名 `mariadb` で届く。
+        # GitHub-hosted では各ジョブが独立した docker を持つため ports 公開で
+        # 127.0.0.1 接続が確実に動く。ホスト名 `mariadb` は名前解決に失敗する
+        # (UnknownHostException) ため使わない。act 等の共有 dind で 3 シャードが
+        # 3306 を取り合う場合は、シャードを分けて実行すること。
+        ports:
+          - 3306:3306
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s
@@ -91,7 +95,7 @@ jobs:
       - name: Test (MariaDB 11, migrations and concurrency, shard ${{ matrix.shard }})
         env:
           KIVRA_TEST_DB: mariadb
-          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://mariadb:3306/
+          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:3306/
           KIVRA_TEST_MARIADB_USER: root
           KIVRA_TEST_MARIADB_PASSWORD: test
           KIVRA_TEST_SHARD: ${{ matrix.shard }}

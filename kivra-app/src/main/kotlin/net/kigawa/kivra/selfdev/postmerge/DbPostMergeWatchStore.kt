@@ -77,6 +77,37 @@ class DbPostMergeWatchStore(
         execQuery("SELECT state FROM selfdev_post_merge_watch WHERE run_id = ?", runId) { it.getString(1) }.firstOrNull()
     }
 
+    override fun greensForRecheck(checkedBefore: Instant, mergedAfter: Instant, limit: Int): List<PostMergeWatchRow> {
+        require(limit in 1..200) { "limit must be 1 to 200" }
+        return transaction(database) {
+            execQuery(
+                "SELECT run_id, repo, pr_number, merge_sha, merged_at_ms, deadline_ms, state FROM selfdev_post_merge_watch " +
+                    "WHERE state = 'GREEN' AND merged_at_ms >= ? AND (checked_ms IS NULL OR checked_ms <= ?) " +
+                    "ORDER BY checked_ms, run_id LIMIT $limit",
+                mergedAfter.toEpochMilli(), checkedBefore.toEpochMilli(),
+            ) { r ->
+                PostMergeWatchRow(
+                    runId = r.getString(1),
+                    repo = r.getString(2),
+                    prNumber = r.getInt(3),
+                    mergeSha = r.getString(4),
+                    mergedAt = Instant.ofEpochMilli(r.getLong(5)),
+                    deadline = Instant.ofEpochMilli(r.getLong(6)),
+                    state = r.getString(7),
+                )
+            }
+        }
+    }
+
+    override fun touchGreen(runId: String, checkedAt: Instant) {
+        transaction(database) {
+            execUpdate(
+                "UPDATE selfdev_post_merge_watch SET checked_ms = ? WHERE run_id = ? AND state = 'GREEN'",
+                checkedAt.toEpochMilli(), runId,
+            )
+        }
+    }
+
     /** The readout of the operator surfaces (ADR 0030): counts, the last reason and SHA only. */
     fun summary(now: Instant): PostMergeSummary = transaction(database) {
         val watching = execQuery(

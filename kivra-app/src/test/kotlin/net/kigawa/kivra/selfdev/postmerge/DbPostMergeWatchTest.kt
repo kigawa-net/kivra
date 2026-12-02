@@ -53,6 +53,25 @@ class DbPostMergeWatchTest {
     }
 
     @Test
+    fun `green rows are rechecked after the interval inside the window only`() = TestDb().use { db ->
+        val store = DbPostMergeWatchStore(db.database)
+        store.record("run-1", "kigawa-net/kivra", 1, sha, t0, t0.plusSeconds(3600))
+        store.settle("run-1", PostMergeWatch.STATE_GREEN, t0.plusSeconds(60))
+        // Within the 24 hour window and past the 30 minute interval: a candidate.
+        assertEquals(listOf("run-1"), store.greensForRecheck(t0.plusSeconds(10 * 60), t0.minusSeconds(24 * 3600), 10).map { it.runId })
+        // Checked less than 30 minutes ago: not a candidate yet.
+        assertEquals(emptyList(), store.greensForRecheck(t0.plusSeconds(30), t0.minusSeconds(24 * 3600), 10))
+        // Older than the window: never again.
+        assertEquals(emptyList(), store.greensForRecheck(t0.plusSeconds(60 * 60), t0.plusSeconds(3600), 10))
+
+        store.touchGreen("run-1", t0.plusSeconds(20 * 60))
+        // The touch moves the last check: at 45 minutes (25 after it) it is still inside the 30 minute interval.
+        assertEquals(emptyList(), store.greensForRecheck(t0.plusSeconds(15 * 60), t0.minusSeconds(24 * 3600), 10))
+        // At 55 minutes the check at 20 minutes is 35 minutes old: a candidate again.
+        assertEquals(listOf("run-1"), store.greensForRecheck(t0.plusSeconds(25 * 60), t0.minusSeconds(24 * 3600), 10).map { it.runId })
+    }
+
+    @Test
     fun `an unknown run has no state and settling it is a no-op`() = TestDb().use { db ->
         val store = DbPostMergeWatchStore(db.database)
         assertNull(store.state("missing"))

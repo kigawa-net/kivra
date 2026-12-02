@@ -398,6 +398,28 @@ kivra は PR を閉じない(下の §4.3a を有効にしたときの期限切�
 - **セッション切れ**: 401 や再ログインが要る応答は、従来どおり「セッションが切れました」のバナーになる。「再読み込みしてログインし直す」から、もう一度ログインする。
 
 
+### 4.7b 自律運転が「進まない理由」を読む(ADR 0011 追補、ADR 0030)
+
+自律運転の画面(`#/autopilot`)に、直近の投入パスの待ちが出る。
+
+- **`main の CI`**: 赤いマージがあれば、件数・理由コード・短い SHA と「自動マージと投入は停止中」を出す(ADR 0030)。
+  監視中だけなら件数だけ。赤のあと**自動では再開しない**: `main` を直してから再開する。
+- **`停止中/待ち` の行**: `dependencyFailed`(依存タスクが失敗)、`orderHeld`(注文が有効でない)、`dependencyPending`、
+  `siblingInFlight`、`refused` の順で、最初に当てはまる理由を 1 行で出す。
+- **待っているタスク(最大 5 件)**: `<taskId> — <理由>`。依存の失敗は `<taskId> — 依存タスクが失敗(再投入か見送り): <依存の id>`。
+- **「この依存を再投入」**: 依存の失敗の行にだけ出る(`APPROVE_GOAL` を持つ運用者のみ)。依存の状態と version を読み直してから
+  `POST /api/selfdev/tasks/{id}/requeue` を送る。状態が変わっていれば送らずに理由を出す。新しい Run が 1 つ作られる(費用が発生する)。
+- 同じ内容は `GET /api/selfdev/autopilot` の `waiting`(`.tasks[].reason` / `.detail`)と `postMerge` で読める。
+
+**Harbor が落ちていると cd は失敗する**: `harbor-helm-registry` が `ContainerCreating` のままなら、RWO のボリュームを
+2 つの Pod が同時に掴んでいる(RollingUpdate の surge)。次で直る。
+
+```
+kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=0
+kubectl --context prod -n harbor get pods    # registry の Pod が消えてボリュームが detach されるのを待つ
+kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
+```
+
 ### 4.8 為替(`KIVRA_FX_USD_JPY` / `KIVRA_FX_AS_OF`)の自動更新
 
 `KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まるため、週 2 回の更新が要る。

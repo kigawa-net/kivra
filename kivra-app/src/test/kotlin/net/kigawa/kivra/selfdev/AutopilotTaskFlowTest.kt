@@ -135,10 +135,11 @@ class AutopilotTaskFlowTest {
             budget: Boolean = true,
             maxPendingPrs: Int = 3,
             clock: java.time.Clock = java.time.Clock.systemUTC(),
+            autoRequeue: Boolean = false,
         ) = AutopilotDispatcher(
             database = db.database,
             runs = db.runs,
-            config = autopilot(AutopilotApproval.REQUIRED, maxPendingPrs = maxPendingPrs),
+            config = autopilot(AutopilotApproval.REQUIRED, maxPendingPrs = maxPendingPrs).copy(autoRequeueFailedDependency = autoRequeue),
             maxActiveSelfDev = maxActive,
             budgetAllows = { budget },
             clock = clock,
@@ -640,6 +641,28 @@ class AutopilotTaskFlowTest {
         setRunState(first.runId!!, "FAILED")
         d.tick()
         return ops.task(first.taskId)!! to ops.task(byTitle.getValue("Second").taskId)!!
+    }
+
+    @Test
+    fun aFailedDependencyIsRequeuedOnceWhenTheSettingIsOnAndWaitsOtherwise() = TestDb().use { db ->
+        val h = Harness(db, listOf(plan(task("First"), task("Second", deps = "[1]"))))
+        val root = h.submitRoot()
+        runBlocking { h.planner(AutopilotApproval.AUTO).planTask(root.taskId) }
+        val off = h.dispatcher()
+        off.tick() // submits "First", which has no dependency
+        val first = h.planned(root.taskId).single { it.title == "First" }
+        h.setRunState(first.runId!!, "FAILED")
+
+        // Off (the default): the failed dependency stays FAILED and the dependent waits.
+        off.tick()
+        assertEquals(TaskState.FAILED, h.ops.task(first.taskId)!!.state)
+
+        // On: the dependency goes back to QUEUED once (the first failure is retried automatically).
+        val on = h.dispatcher(autoRequeue = true)
+        on.tick()
+        val requeued = h.ops.task(first.taskId)!!
+        assertEquals(TaskState.QUEUED, requeued.state)
+        assertTrue(requeued.attempts < 2)
     }
 
     @Test

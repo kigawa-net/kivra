@@ -55,6 +55,8 @@ jobs:
         image: mariadb:11
         env:
           MARIADB_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s
@@ -76,7 +78,7 @@ jobs:
       - name: Test (MariaDB 11, migrations and concurrency, shard ${{ matrix.shard }})
         env:
           KIVRA_TEST_DB: mariadb
-          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://mariadb:3306/
+          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:3306/
           KIVRA_TEST_MARIADB_USER: root
           KIVRA_TEST_MARIADB_PASSWORD: test
           KIVRA_TEST_SHARD: ${{ matrix.shard }}

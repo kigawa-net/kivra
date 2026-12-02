@@ -33,6 +33,11 @@ class PostMergeWatchTest {
         }
         var lastReason: String? = null
         override fun state(runId: String) = rows[runId]?.state
+        val touched = mutableListOf<String>()
+        override fun greensForRecheck(checkedBefore: Instant, mergedAfter: Instant, limit: Int) = emptyList<PostMergeWatchRow>()
+        override fun touchGreen(runId: String, checkedAt: Instant) {
+            touched += runId
+        }
     }
 
     private class FakeHalt : PostMergeHalt {
@@ -101,6 +106,41 @@ class PostMergeWatchTest {
         assertEquals(1, w.tick())
         assertEquals(PostMergeWatch.STATE_EXPIRED, store.state("run-1"))
         assertEquals(PostMergeWatch.REASON_UNREADABLE, store.lastReason)
+    }
+
+    @Test
+    fun `a main that turns red late is still stopped, with its own reason`() = runTest {
+        val store = FakeStore()
+        val halt = FakeHalt()
+        val clock = FixedClock(start)
+        store.rows["run-1"] = PostMergeWatchRow("run-1", "kigawa-net/kivra", 42, sha, start, start.plus(Duration.ofMinutes(60)), PostMergeWatch.STATE_GREEN)
+        // The recheck pass reads the store's GREEN rows; the plain fake returns none, so expose the row here.
+        val greenStore = object : PostMergeWatchStore by store {
+            override fun greensForRecheck(checkedBefore: Instant, mergedAfter: Instant, limit: Int) =
+                listOf(store.rows.getValue("run-1"))
+        }
+        val watch = PostMergeWatch(greenStore, { _, _ -> CheckResult.Failed(listOf("test-h2")) }, halt, clock)
+        clock.now = start.plus(Duration.ofHours(2))
+        assertEquals(1, watch.tickRecheck())
+        assertEquals(listOf("run-1" to PostMergeWatch.REASON_MAIN_CI_RED_LATE), halt.halted)
+        assertEquals(PostMergeWatch.REASON_MAIN_CI_RED_LATE, store.lastReason)
+        assertTrue(halt.halted.isNotEmpty())
+    }
+
+    @Test
+    fun `a green recheck touches the row and halts nothing`() = runTest {
+        val store = FakeStore()
+        val halt = FakeHalt()
+        val clock = FixedClock(start)
+        val row = PostMergeWatchRow("run-1", "kigawa-net/kivra", 42, sha, start, start.plus(Duration.ofMinutes(60)), PostMergeWatch.STATE_GREEN)
+        val greenStore = object : PostMergeWatchStore by store {
+            override fun greensForRecheck(checkedBefore: Instant, mergedAfter: Instant, limit: Int) = listOf(row)
+        }
+        val watch = PostMergeWatch(greenStore, { _, _ -> CheckResult.Passed }, halt, clock)
+        clock.now = start.plus(Duration.ofHours(2))
+        assertEquals(1, watch.tickRecheck())
+        assertEquals(listOf("run-1"), store.touched)
+        assertTrue(halt.halted.isEmpty())
     }
 
     @Test

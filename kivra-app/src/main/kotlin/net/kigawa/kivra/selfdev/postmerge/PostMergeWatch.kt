@@ -49,6 +49,15 @@ interface PostMergeWatchStore {
 
     /** The current state of [runId], or null when it was never recorded. */
     fun state(runId: String): String?
+
+    /**
+     * GREEN rows whose last check is older than [checkedBefore] and whose merge is younger than [mergedAfter], oldest check first, at most
+     * [limit]. They are re-checked for a while after going green: a red main that appears late is still stopped.
+     */
+    fun greensForRecheck(checkedBefore: Instant, mergedAfter: Instant, limit: Int): List<PostMergeWatchRow>
+
+    /** Marks a GREEN row as checked at [checkedAt] without changing its state. */
+    fun touchGreen(runId: String, checkedAt: Instant)
 }
 
 /** What the breaker does when `main` turns red: stop the automatic merge AND the intake (ADR 0014 section 4). */
@@ -77,6 +86,8 @@ class PostMergeWatch(
     private val batch: Int = DEFAULT_BATCH,
     /** How often the tick runs. */
     private val interval: Duration = INTERVAL,
+    /** How long after a merge a green row keeps being re-checked. */
+    val recheckWindow: Duration = RE_CHECK_WINDOW,
 ) {
     init {
         require(!window.isNegative && !window.isZero) { "window must be positive" }
@@ -89,6 +100,7 @@ class PostMergeWatch(
         while (isActive) {
             try {
                 tick()
+                tickRecheck()
             } catch (e: CancellationException) {
                 throw e
             }
@@ -141,6 +153,36 @@ class PostMergeWatch(
         0
     }
 
+    /**
+     * Re-checks the rows that went GREEN recently: a main that turns red a while after the merge is still stopped (ADR 0030 addendum).
+     * One row costs one read every RECHECK_INTERVAL while it is younger than [recheckWindow]; the pass never throws.
+     */
+    suspend fun tickRecheck(): Int = try {
+        val now = clock.instant()
+        var checked = 0
+        for (row in store.greensForRecheck(now.minus(RECHECK_INTERVAL), now.minus(recheckWindow), batch)) {
+            when (checks.check(row.repo, row.mergeSha)) {
+                is CheckResult.Failed -> {
+                    halt.halt(row.runId, REASON_MAIN_CI_RED_LATE)
+                    store.settle(row.runId, STATE_RED, now, REASON_MAIN_CI_RED_LATE)
+                    logger.warn("post-merge watch: main turned red late, halted code={}", REASON_MAIN_CI_RED_LATE)
+                    checked++
+                }
+                else -> {
+                    // Passed, running or unreadable: it keeps its state and gets another look after the interval.
+                    store.touchGreen(row.runId, now)
+                    checked++
+                }
+            }
+        }
+        checked
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logger.warn("post-merge watch recheck failed: exception={}", e.javaClass.simpleName)
+        0
+    }
+
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger(PostMergeWatch::class.java)
 
@@ -159,6 +201,14 @@ class PostMergeWatch(
 
         /** One minute, as the automatic merge's tick. */
         val INTERVAL: Duration = Duration.ofMinutes(1)
+
+        /** How often a GREEN row is re-checked after its merge. */
+        val RECHECK_INTERVAL: Duration = Duration.ofMinutes(30)
+
+        /** How long after the merge a GREEN row is re-checked. */
+        val RE_CHECK_WINDOW: Duration = Duration.ofHours(24)
+
+        const val REASON_MAIN_CI_RED_LATE = "MAIN_CI_RED_LATE"
     }
 }
 

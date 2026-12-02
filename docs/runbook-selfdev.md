@@ -420,6 +420,21 @@ kubectl --context prod -n harbor get pods    # registry の Pod が消えてボ�
 kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 ```
 
+### 4.7c デプロイの経路(2026-12-02 時点の事実)
+
+- **正本は Forgejo(`git.kigawa.net`)**。GitHub の `kigawa-net/kivra` と `kigawa-net/kigawa-net-k8s` はミラーで、Forgejo の
+  main に追従する。したがって **GitHub 側だけでマージした変更は、次のミラー同期で消える**(実際に何度か起きた)。
+- 作業は **Forgejo に PR を出してマージ**する。CI と cd は GitHub 側の Actions が動く(ミラーへの push で起動する)。
+- **cd の manifest 更新は GitHub 側**で行われる(`actions/create-github-app-token` で Renovate App の短命トークン、PR は
+  `gh pr merge` で自動マージ)。ArgoCD は GitHub の k8s を読むため、この時点で dev には反映される。
+- ただし **k8s の正本は Forgejo** なので、そのままだと次の Forgejo の push で dev のタグが巻き戻る。cd が通ったら、
+  Forgejo の `kigawa-net/kigawa-net-k8s` でも `kivra/dev/kivra.yaml`、`kivra/dev-agent/kivra-agent.yaml`、
+  `kivra/dev-agent/kivra-agent-proxy.yaml` の image タグを同じ値に更新してマージする(2026-12-02 は #11 で実施)。
+- **恒久策**: CI に Forgejo のトークン(`FORGEJO_TOKEN`)を登録し、checkout と PR を Forgejo に向ける
+  (`github-server-url: https://git.kigawa.net`)。実装は済んでいるが、シークレットの登録にはリポジトリの
+  シークレット権限が要るため、運用者の作業として残っている。`secrets.GIT_TOKEN` は workflow からは使えない
+  (Forgejo の checkout が `could not read Username` で失敗する)。
+
 ### 4.8 為替(`KIVRA_FX_USD_JPY` / `KIVRA_FX_AS_OF`)の自動更新
 
 `KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まるため、週 2 回の更新が要る。

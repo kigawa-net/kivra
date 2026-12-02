@@ -46,6 +46,8 @@ jobs:
       - name: Fetch Harbor credentials from BWS
         id: harbor-creds
         if: github.event_name != 'pull_request'
+        # BWS が使えない (トークン失効など) ときは repo シークレットにフォールバックするため、ここでは落とさない。
+        continue-on-error: true
         uses: bitwarden/sm-action@v2
         with:
           access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
@@ -55,11 +57,21 @@ jobs:
       - name: Check Harbor credentials
         if: github.event_name != 'pull_request'
         env:
-          HARBOR_USER: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
-          HARBOR_PASSWORD: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          HARBOR_USER_BWS: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          HARBOR_PASSWORD_BWS: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          HARBOR_USER_REPO: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD_REPO: ${{ secrets.HARBOR_PASSWORD }}
         run: |
-          if [ -z "$HARBOR_USER" ] || [ -z "$HARBOR_PASSWORD" ]; then
-            echo "::error::BWS から Harbor の robot アカウントが読めませんでした。BWS_ACCESS_TOKEN の権限を確認してください (値と ID は出しません)。"
+          if [ -n "$HARBOR_USER_BWS" ] && [ -n "$HARBOR_PASSWORD_BWS" ]; then
+            echo "HARBOR_USER=$HARBOR_USER_BWS" >> "$GITHUB_ENV"
+            echo "HARBOR_PASSWORD=$HARBOR_PASSWORD_BWS" >> "$GITHUB_ENV"
+            echo "Harbor credentials source: BWS"
+          elif [ -n "$HARBOR_USER_REPO" ] && [ -n "$HARBOR_PASSWORD_REPO" ]; then
+            echo "HARBOR_USER=$HARBOR_USER_REPO" >> "$GITHUB_ENV"
+            echo "HARBOR_PASSWORD=$HARBOR_PASSWORD_REPO" >> "$GITHUB_ENV"
+            echo "Harbor credentials source: repo secrets"
+          else
+            echo "::error::Harbor の資格情報がありません。BWS_ACCESS_TOKEN か、repo の HARBOR_USER / HARBOR_PASSWORD を確認してください (値と ID は出しません)。"
             exit 1
           fi
 
@@ -68,8 +80,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: harbor.kigawa.net
-          username: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
-          password: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          username: ${{ env.HARBOR_USER }}
+          password: ${{ env.HARBOR_PASSWORD }}
 
       - uses: docker/build-push-action@v5
         with:
@@ -133,6 +145,8 @@ jobs:
       - name: Fetch Harbor credentials from BWS
         id: harbor-creds
         if: github.event_name != 'pull_request'
+        # BWS が使えない (トークン失効など) ときは repo シークレットにフォールバックするため、ここでは落とさない。
+        continue-on-error: true
         uses: bitwarden/sm-action@v2
         with:
           access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
@@ -142,11 +156,21 @@ jobs:
       - name: Check Harbor credentials
         if: github.event_name != 'pull_request'
         env:
-          HARBOR_USER: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
-          HARBOR_PASSWORD: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          HARBOR_USER_BWS: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          HARBOR_PASSWORD_BWS: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          HARBOR_USER_REPO: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD_REPO: ${{ secrets.HARBOR_PASSWORD }}
         run: |
-          if [ -z "$HARBOR_USER" ] || [ -z "$HARBOR_PASSWORD" ]; then
-            echo "::error::BWS から Harbor の robot アカウントが読めませんでした。BWS_ACCESS_TOKEN の権限を確認してください (値と ID は出しません)。"
+          if [ -n "$HARBOR_USER_BWS" ] && [ -n "$HARBOR_PASSWORD_BWS" ]; then
+            echo "HARBOR_USER=$HARBOR_USER_BWS" >> "$GITHUB_ENV"
+            echo "HARBOR_PASSWORD=$HARBOR_PASSWORD_BWS" >> "$GITHUB_ENV"
+            echo "Harbor credentials source: BWS"
+          elif [ -n "$HARBOR_USER_REPO" ] && [ -n "$HARBOR_PASSWORD_REPO" ]; then
+            echo "HARBOR_USER=$HARBOR_USER_REPO" >> "$GITHUB_ENV"
+            echo "HARBOR_PASSWORD=$HARBOR_PASSWORD_REPO" >> "$GITHUB_ENV"
+            echo "Harbor credentials source: repo secrets"
+          else
+            echo "::error::Harbor の資格情報がありません。BWS_ACCESS_TOKEN か、repo の HARBOR_USER / HARBOR_PASSWORD を確認してください (値と ID は出しません)。"
             exit 1
           fi
 
@@ -155,8 +179,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: harbor.kigawa.net
-          username: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
-          password: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+          username: ${{ env.HARBOR_USER }}
+          password: ${{ env.HARBOR_PASSWORD }}
 
       - uses: docker/build-push-action@v5
         with:

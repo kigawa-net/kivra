@@ -68,8 +68,11 @@ jobs:
         image: mariadb:11
         env:
           MARIADB_ROOT_PASSWORD: test
-        # ホスト側のポートは公開しない。3 シャードが同じ dind を共有するため 3306 を取り合うし、
-        # act は services の ports を式展開しない。ジョブコンテナからはサービス名 `mariadb` で届く。
+        # GitHub-hosted runner ではジョブが VM 上で動くので、サービスは公開ポート経由(localhost)でしか届かない。
+        # サービス名 `mariadb` で届くのはジョブ自体がコンテナのとき(Forgejo/act の dind)だけ。
+        # Forgejo の runner は 3 シャードが同じ dind を共有して 3306 を取り合うので、そちらは .forgejo/workflows に分ける。
+        ports:
+          - 3306:3306
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s
@@ -91,7 +94,7 @@ jobs:
       - name: Test (MariaDB 11, migrations and concurrency, shard ${{ matrix.shard }})
         env:
           KIVRA_TEST_DB: mariadb
-          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://mariadb:3306/
+          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:3306/
           KIVRA_TEST_MARIADB_USER: root
           KIVRA_TEST_MARIADB_PASSWORD: test
           KIVRA_TEST_SHARD: ${{ matrix.shard }}

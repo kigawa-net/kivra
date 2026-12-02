@@ -64,18 +64,20 @@ class DbIncidentStore(
 
     override fun claim(fingerprint: String, incident: Incident, cutoff: Instant): Boolean {
         val now = utcNow(clock)
-        val inserted = try {
-            transaction(database) {
+        // The duplicate is caught inside the transaction: letting it escape would make Exposed retry the insert (and log a stack trace)
+        // on every tick, which is the normal path while a cause is inside its window.
+        val inserted = transaction(database) {
+            try {
                 execUpdate(
                     "INSERT INTO selfdev_incident_issues (fingerprint, incident_code, reason_code, state, issue_number, detail, created_at, updated_at) " +
                         "VALUES (?, ?, ?, 'CLAIMED', NULL, ?, ?, ?)",
                     fingerprint, incident.code.name, incident.reason, incident.detail, now, now,
                 )
+                true
+            } catch (e: Exception) {
+                if (!e.isDuplicateKey()) throw e
+                false
             }
-            true
-        } catch (e: Exception) {
-            if (!e.isDuplicateKey()) throw e
-            false
         }
         if (inserted) return true
         // A row exists: it is claimed again only when its window has passed. The compare-and-set makes two Pods agree on one claim.

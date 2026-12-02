@@ -27,6 +27,17 @@ jobs:
       - name: Test fx-refresh.py
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+      # wasmJsBrowserTest は ChromeHeadless を使う。GitHub-hosted runner には入っているが、
+      # Forgejo のジョブコンテナ (catthehacker/ubuntu) には無い。root 実行なので --no-sandbox を付ける。
+      - name: Install Chrome (wasmJsBrowserTest)
+        run: |
+          sudo apt-get update
+          wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y /tmp/chrome.deb
+          printf '#!/bin/sh\nexec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' | sudo tee /usr/local/bin/chrome-no-sandbox >/dev/null
+          sudo chmod +x /usr/local/bin/chrome-no-sandbox
+          echo "CHROME_BIN=/usr/local/bin/chrome-no-sandbox" >> "$GITHUB_ENV"
+
       # H2 (MODE=MySQL): fast tests without external services.
       - name: Test (H2)
         run: ./gradlew test
@@ -37,6 +48,8 @@ jobs:
 
       - name: Upload test reports
         if: always()
+        # @actions/artifact v2 は GHES 判定で失敗する (Forgejo では未対応)。補助的なので無視する。
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-h2
@@ -55,8 +68,8 @@ jobs:
         image: mariadb:11
         env:
           MARIADB_ROOT_PASSWORD: test
-        ports:
-          - 3306:3306
+        # ホスト側のポートは公開しない。3 シャードが同じ dind を共有するため 3306 を取り合うし、
+        # act は services の ports を式展開しない。ジョブコンテナからはサービス名 `mariadb` で届く。
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s
@@ -78,7 +91,7 @@ jobs:
       - name: Test (MariaDB 11, migrations and concurrency, shard ${{ matrix.shard }})
         env:
           KIVRA_TEST_DB: mariadb
-          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:3306/
+          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://mariadb:3306/
           KIVRA_TEST_MARIADB_USER: root
           KIVRA_TEST_MARIADB_PASSWORD: test
           KIVRA_TEST_SHARD: ${{ matrix.shard }}
@@ -86,6 +99,8 @@ jobs:
 
       - name: Upload test reports
         if: always()
+        # @actions/artifact v2 は GHES 判定で失敗する (Forgejo では未対応)。補助的なので無視する。
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-mariadb-shard-${{ matrix.shard }}

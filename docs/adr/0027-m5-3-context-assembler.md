@@ -58,3 +58,11 @@ M5-1 / M5-2（ADR 0026）で recl の結線と縮退経路は動くようにな�
   ログは hits / pinned / セクション件数 / omitted / warnings のみ。
 - テスト: `recallSet` が pinned を含むこと、pinned 失敗で全体が劣化すること、preferences セクションに
   pinned が載ること、`:pinned` が 1 回だけ呼ばれること。
+
+## 追補 2026-12-03: pinned の予算優先
+
+- 読み取り失敗時は全体劣化で pinned の黙欠けを防いでいたが、予算切詰めでも同じことが起きうる:
+  pinned は relevance 1.0 で入るが freshness / provenance で負けると `BUDGET` で落ちる。
+- `assemble` はセクション内で pinned を先に取る（スコア順）。pinned も予算を消費する。
+  pinned だけで枠を超えた分は通常どおり `BUDGET` に数える。
+- テスト: 低スコアの pinned が高スコアの hit より残ること、pinned 同士はスコア順なこと。

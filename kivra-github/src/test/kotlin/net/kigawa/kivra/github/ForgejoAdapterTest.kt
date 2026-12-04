@@ -143,6 +143,26 @@ class ForgejoAdapterTest {
     }
 
     @Test
+    fun `getCheckRuns keeps only the newest status per context`() = runTest {
+        val f = ForgejoFake {
+            respond(
+                """[
+                    {"id":11,"context":"CI / test (pull_request)","status":"failure"},
+                    {"id":10,"context":"CI / test (pull_request)","status":"pending"},
+                    {"id":9,"context":"cd / build (pull_request)","status":"failure"},
+                    {"id":8,"context":"cd / build (pull_request)","status":"pending"}
+                ]""",
+                HttpStatusCode.OK,
+                F_JSON,
+            )
+        }
+        val summary = assertIs<GitHubResult.Success<CheckRunsSummary>>(f.adapter.getCheckRuns(F_REPO, F_SHA)).value
+        assertEquals(2, summary.runs.size)
+        assertEquals(CheckConclusion.FAILURE, summary.runs.single { it.name == "test" }.conclusion)
+        assertEquals(CheckConclusion.FAILURE, summary.runs.single { it.name == "build" }.conclusion)
+    }
+
+    @Test
     fun `getCombinedStatus reads Gitea's status field`() = runTest {
         val f = ForgejoFake {
             respond(

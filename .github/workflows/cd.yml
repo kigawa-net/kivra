@@ -94,8 +94,12 @@ jobs:
           file: Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ env.dockerRepository }}/${{ env.name }}:${{ steps.tag.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Forgejo の共有 dind は 5 分ごとに `docker builder prune` でローカル cache を消すため、
+          # GitHub 専用の type=gha では cache が効かず毎回 Gradle を取り直して不安定になる。
+          # Harbor(公開 project)の registry cache を使い、dind をまたいで cache を持ち運ぶ。
+          # PR では push しないので cache-to は空にする(読み取りだけ)。
+          cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ env.name }}:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.kigawa.net/library/kivra:buildcache,mode=max' || '' }}
 
   # kivra-agent 関連の 3 イメージ(エージェント本体、実行用、egress プロキシ)。build と同じ方式・同じ認証・同じ条件で
   # ビルドし、push する。deploy-dev には依存しない(dev のマニフェストへの反映は別の作業で行う)。
@@ -194,9 +198,10 @@ jobs:
           build-contexts: ${{ matrix.build_contexts }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ env.dockerRepository }}/${{ matrix.name }}:${{ steps.tag.outputs.tag }}
-          # イメージごとに cache の scope を分け、3 つのビルドが互いの cache を上書きしないようにする。
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # イメージごとに cache の ref を分け、3 つのビルドが互いの cache を上書きしないようにする。
+          # dind の prune で消えないよう、Harbor の registry cache を使う(PR は読み取りのみ)。
+          cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ matrix.name }}:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=harbor.kigawa.net/library/{0}:buildcache,mode=max', matrix.name) || '' }}
 
   # main への push(または main での手動実行)で dev 環境へデプロイ。
   # 直接 push ではなく、manifest repo に更新 PR を作成・更新する(main は保護されているため。ai-scheduler の PR #12 と同じ形)。
@@ -205,6 +210,12 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    # 追い越された main のデプロイが後から走ってイメージを巻き戻さないよう、publish 時に
+    # この SHA がまだ main の先頭か（= 最新か）を manifest-pr.sh が確認する。
+    env:
+      SOURCE_REPOSITORY: ${{ github.repository }}
+      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_API: https://git.kigawa.net/api/v1
     permissions:
       id-token: write
       contents: read
@@ -260,6 +271,9 @@ jobs:
           GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
           MANIFEST_REPOSITORY: ${{ env.manifestRepository }}
           MANIFEST_API: ${{ env.manifestApi }}
+          SOURCE_REPOSITORY: ${{ env.SOURCE_REPOSITORY }}
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
+          SOURCE_API: ${{ env.SOURCE_API }}
           COMMIT_MESSAGE: "deploy ${{ env.name }} ${{ needs.build.outputs.tag }} to dev"
         run: |
           cat > "$RUNNER_TEMP/pr-body.md" <<'BODY'
@@ -294,6 +308,11 @@ jobs:
       contents: read
     env:
       tag: ${{ github.ref_name }}-${{ github.sha }}
+      # 追い越された main のデプロイが後から走ってイメージを巻き戻さないよう、publish 時に
+      # この SHA がまだ main の先頭か（= 最新か）を manifest-pr.sh が確認する。
+      SOURCE_REPOSITORY: ${{ github.repository }}
+      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_API: https://git.kigawa.net/api/v1
     steps:
       # マニフェスト更新のスクリプトはこのリポジトリにある。deploy の job はマニフェストしか
       # checkout しないため、スクリプト用にここを src に取る。
@@ -347,6 +366,9 @@ jobs:
           GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
           MANIFEST_REPOSITORY: ${{ env.manifestRepository }}
           MANIFEST_API: ${{ env.manifestApi }}
+          SOURCE_REPOSITORY: ${{ env.SOURCE_REPOSITORY }}
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
+          SOURCE_API: ${{ env.SOURCE_API }}
           COMMIT_MESSAGE: "deploy kivra-agent ${{ env.tag }} to dev"
         run: |
           cat > "$RUNNER_TEMP/pr-body.md" <<'BODY'

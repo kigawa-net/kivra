@@ -62,19 +62,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - shard: 1
+            db_port: 3306
+          - shard: 2
+            db_port: 3307
+          - shard: 3
+            db_port: 3308
     services:
       mariadb:
         image: mariadb:11
         env:
           MARIADB_ROOT_PASSWORD: test
-        # GitHub-hosted では各ジョブが独立した docker を持つため ports 公開で
-        # 127.0.0.1 接続が確実に動く。ホスト名 `mariadb` は名前解決に失敗する
-        # (UnknownHostException) ため使わない。act 等の共有 dind で 3 シャードが
-        # 3306 を取り合う場合は、シャードを分けて実行すること。
+        # GitHub-hosted の非コンテナジョブは、公開ポートの 127.0.0.1 でしかサービスに届かない。
+        # 一方 act/Forgejo のジョブはコンテナ内で動き、サービスのホスト名 `mariadb` で届く
+        # (127.0.0.1 は自分自身なので届かない)。そこで Forgejo ではホスト側のポートを
+        # 割り当てない (コンテナ側だけ公開) ことで、共有 dind でシャードが 3306 を取り合う
+        # のを避ける。GitHub ではシャードごとに別ポートを割り当てる。
         ports:
-          - 3306:3306
+          - ${{ github.server_url == 'https://github.com' && format('{0}:3306', matrix.db_port) || '3306' }}
+        # 共有 dind のディスクは fsync が遅く、テストごとの CREATE DATABASE / DDL / DROP が
+        # 数百件並ぶと 1 シャードが 1 時間を超える。データディレクトリを tmpfs に載せて I/O を減らす。
         options: >-
+          --tmpfs /var/lib/mysql
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s
           --health-timeout=5s
@@ -92,10 +102,18 @@ jobs:
       # MariaDB 11: the same suite, including Flyway migration, unique / lease / transaction / Outbox concurrency.
       # Each test creates and drops its own schema (see TestDb).
       # --rerun: test タスクだけを必ず再実行する(UP-TO-DATE で飛ばさない)。
+      - name: Resolve the MariaDB URL
+        # GitHub の非コンテナジョブは公開ポート、Forgejo/act のコンテナジョブはサービス名で届く。
+        run: |
+          if [ "${{ github.server_url }}" = "https://github.com" ]; then
+            echo "KIVRA_TEST_MARIADB_URL=jdbc:mariadb://127.0.0.1:${{ matrix.db_port }}/" >> "$GITHUB_ENV"
+          else
+            echo "KIVRA_TEST_MARIADB_URL=jdbc:mariadb://mariadb:3306/" >> "$GITHUB_ENV"
+          fi
+
       - name: Test (MariaDB 11, migrations and concurrency, shard ${{ matrix.shard }})
         env:
           KIVRA_TEST_DB: mariadb
-          KIVRA_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:3306/
           KIVRA_TEST_MARIADB_USER: root
           KIVRA_TEST_MARIADB_PASSWORD: test
           KIVRA_TEST_SHARD: ${{ matrix.shard }}

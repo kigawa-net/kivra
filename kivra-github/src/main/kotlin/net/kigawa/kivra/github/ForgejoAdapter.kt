@@ -448,7 +448,16 @@ class ForgejoAdapter(
                 break
             }
         }
-        return GitHubResult.Success(CheckRunsSummary(sha, runs, runs.size, complete = complete))
+        // Gitea の `/statuses` は GitHub の check runs と違い「context ごとの更新履歴」を返す。
+        // 同じ context が pending → failure と複数行並ぶため、最新 (id が最大) の 1 件だけを使う。
+        // これを畳まないと、古い pending が残って CI が永久に待ち状態になる。
+        val latest = LinkedHashMap<String, CheckRun>()
+        for (run in runs) {
+            val current = latest[run.name]
+            if (current == null || run.id > current.id) latest[run.name] = run
+        }
+        val currentRuns = latest.values.toList()
+        return GitHubResult.Success(CheckRunsSummary(sha, currentRuns, currentRuns.size, complete = complete))
     }
 
     /**

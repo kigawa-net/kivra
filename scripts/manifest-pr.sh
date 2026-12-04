@@ -14,6 +14,10 @@
 #   GIT_TOKEN            マニフェストリポジトリへ書き込めるトークン（値はログに出さない）
 #   MANIFEST_REPOSITORY  owner/repo
 #   MANIFEST_API         例: https://git.kigawa.net/api/v1
+#   SOURCE_REPOSITORY    (任意) owner/repo。指定すると、デプロイ元が最新の main か確認する
+#   SOURCE_SHA           (任意) このワークフローがビルドしたコミット
+#   SOURCE_API           (任意) 既定 https://git.kigawa.net/api/v1
+#   SOURCE_BRANCH        (任意) 既定 main
 #
 # 注意: `git push` は actions/checkout が設定した資格情報（<token>@ を含む remote）を使う。
 set -euo pipefail
@@ -62,6 +66,25 @@ title=${5:-}
 body_file=${6:-}
 if [ -z "$base" ] || [ -z "$title" ] || [ -z "$body_file" ] || [ ! -f "$body_file" ]; then
     usage
+fi
+
+# 古い main のデプロイが後から走ってイメージを巻き戻すのを防ぐ。キューが詰まったときに、
+# 既に追い越されたコミットのデプロイが復旧後に実行されることがある。
+# SOURCE_SHA が今の main の先頭でなければ、より新しい main があるので何もしない（成功扱い）。
+if [ -n "${SOURCE_REPOSITORY:-}" ] && [ -n "${SOURCE_SHA:-}" ]; then
+    source_url="${SOURCE_API:-https://git.kigawa.net/api/v1}/repos/${SOURCE_REPOSITORY}/branches/${SOURCE_BRANCH:-main}"
+    latest=$(curl -fsS -H "Authorization: token ${GIT_TOKEN}" "$source_url" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"]["id"])' 2>/dev/null \
+        || true)
+    if [ -z "$latest" ]; then
+        # トークンでは読めない（別リポジトリ向けなど）ことがあるので、公開読み取りで再試行する。
+        latest=$(curl -fsS "$source_url" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"]["id"])')
+    fi
+    if [ "$latest" != "$SOURCE_SHA" ]; then
+        echo "source ${SOURCE_SHA} is not the head of ${SOURCE_BRANCH:-main} (now ${latest}); skip this deploy"
+        exit 3
+    fi
 fi
 
 if git diff --quiet && git diff --cached --quiet; then

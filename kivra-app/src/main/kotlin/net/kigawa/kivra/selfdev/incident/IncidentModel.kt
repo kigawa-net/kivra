@@ -23,6 +23,13 @@ enum class IncidentCode {
      * automatic merge and the intake; this incident only asks for the repair.
      */
     MAIN_CI_RED,
+
+    /**
+     * The USD/JPY rate is past its maximum age, so every USD model call is refused as UNKNOWN_COST and self-development
+     * stops (design 13 B2). The fx-refresh workflow keeps it fresh; this incident asks for the manual refresh when that
+     * workflow has failed (for example, the manifest token is missing). One is enough.
+     */
+    FX_EXPIRED,
 }
 
 /** A reason code is an upper-case identifier. Anything else (free text, a value that looks like a secret) becomes [REASON_OTHER]. */

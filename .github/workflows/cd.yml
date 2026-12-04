@@ -205,9 +205,6 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    concurrency:
-      group: deploy-dev
-      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -292,9 +289,6 @@ jobs:
     needs: build-agent
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    concurrency:
-      group: deploy-agent-dev
-      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read

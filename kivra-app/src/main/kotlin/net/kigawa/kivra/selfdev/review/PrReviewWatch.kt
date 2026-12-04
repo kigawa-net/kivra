@@ -134,7 +134,13 @@ class PrReviewWatch(
         } catch (e: CancellationException) {
             throw e
         } catch (e: GatewayException) {
-            return finish(runId, number, head, PrReviewState.FAILED, "CALL_${e.error.kind.name}", null, 0)
+            // The kind alone hides the cause (for example POLICY_DENIED covers cost, budget, route and secret). Carry the fixed code.
+            logger.info(
+                "pr review: call failed prNumber={} kind={} code={}",
+                number, e.error.kind.name, e.error.code ?: "NO_CODE",
+            )
+            val reason = "CALL_${e.error.kind.name}_${e.error.code ?: "NO_CODE"}"
+            return finish(runId, number, head, PrReviewState.FAILED, reason, null, 0)
         } catch (e: Exception) {
             return finish(runId, number, head, PrReviewState.UNKNOWN, "CALL_UNKNOWN", null, 0)
         }

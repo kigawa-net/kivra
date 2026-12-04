@@ -24,7 +24,13 @@ const val PR_REVIEW_MAX_OUTPUT_TOKENS = 2_000
 object PrReviewPrompt {
     private val random = SecureRandom()
 
+    /**
+     * A 32-character hex nonce in four dot-separated groups. The groups keep every run of alphanumerics at eight characters, so the marker
+     * never trips [net.kigawa.kivra.modelgateway.SecretScan]'s high-entropy token rule (a 32-character run of letters and digits looks like a
+     * secret). The nonce is only a marker; the model reads its shape, never its randomness.
+     */
     fun newNonce(): String = ByteArray(16).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        .chunked(8).joinToString(".")
 
     val SYSTEM: String = """
         あなたは自己開発で作られたプルリクエストの差分をレビューする補助役です。次のルールに従ってください。

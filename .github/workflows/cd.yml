@@ -209,7 +209,16 @@ jobs:
     steps:
       - name: Use the CI token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        env:
+          GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+        run: |
+          # 空のまま git checkout に進むと "could not read Username" という原因の分からないエラーになる。
+          # 何を設定すればよいかだけを先に出す（値は出さない）。
+          if [ -z "$GIT_TOKEN" ]; then
+            echo "::error::secrets.GIT_TOKEN が空です。kigawa-net/kigawa-net-k8s に書き込める PAT をこのリポジトリの Actions secrets に設定してください。空のままではマニフェストの PR を作れません（cd の deploy と fx-refresh が止まります）。"
+            exit 1
+          fi
+          echo "token=$GIT_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -280,7 +289,16 @@ jobs:
     steps:
       - name: Use the CI token
         id: k8s-token
-        run: echo "token=${{ secrets.GIT_TOKEN }}" >> "$GITHUB_OUTPUT"
+        env:
+          GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+        run: |
+          # 空のまま git checkout に進むと "could not read Username" という原因の分からないエラーになる。
+          # 何を設定すればよいかだけを先に出す（値は出さない）。
+          if [ -z "$GIT_TOKEN" ]; then
+            echo "::error::secrets.GIT_TOKEN が空です。kigawa-net/kigawa-net-k8s に書き込める PAT をこのリポジトリの Actions secrets に設定してください。空のままではマニフェストの PR を作れません（cd の deploy と fx-refresh が止まります）。"
+            exit 1
+          fi
+          echo "token=$GIT_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
         uses: actions/checkout@v4

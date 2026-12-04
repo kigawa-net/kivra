@@ -94,6 +94,20 @@ fi
 
 git add -A
 git commit -m "${COMMIT_MESSAGE:-$title}"
+
+# 前回の open な PR のブランチを使い回したとき、その間に base が進んでいると PR がコンフリクトして
+# merge できない（405 "Please try again later"）。base を取り込んでから push する。
+if git fetch --depth=1 origin "$base" >/dev/null 2>&1; then
+    if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+        if ! git merge --no-edit FETCH_HEAD >/dev/null 2>&1; then
+            # イメージ行の衝突は、今回デプロイする値（このブランチ側）を採る。
+            git checkout --ours -- . >/dev/null 2>&1 || true
+            git add -A
+            git commit -m "merge $base into $branch" >/dev/null
+        fi
+    fi
+fi
+
 git push --force origin "$branch"
 
 api="${MANIFEST_API}/repos/${MANIFEST_REPOSITORY}"

@@ -401,7 +401,9 @@ class ForgejoAdapter(
                 baseRef = baseRef,
                 body = o.str("body") ?: "",
                 htmlUrl = o.str("html_url") ?: "",
-                nodeId = null,
+                // Gitea に GitHub の node id は無い。Run の束縛と自動マージは node id で PR を照合するため、
+                // repository と PR 番号から安定した識別子を作る (同じ PR なら常に同じ値)。
+                nodeId = "forgejo:$repo#$number",
                 baseRepositoryId = o.nestedLong("base", "repo", "id"),
                 mergeCommitSha = o.str("merge_commit_sha")?.takeIf { SHA40.matches(it) },
                 authorId = o.nestedLong("user", "id"),

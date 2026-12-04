@@ -83,6 +83,8 @@ class ForgejoAdapterTest {
         assertEquals("kivra/run-r1", created.headRef)
         assertEquals(42, created.authorId)
         assertEquals(13, created.baseRepositoryId)
+        // Gitea に node id は無いので、束縛と自動マージの照合に使う安定した識別子を作る。
+        assertEquals("forgejo:kigawa-net/kivra#7", created.nodeId)
         val body = f.requests.single().body.toString()
         assertTrue(body.contains("\"title\":\"Draft: t\""), body)
     }

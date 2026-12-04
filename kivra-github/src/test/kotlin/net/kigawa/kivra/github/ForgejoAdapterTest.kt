@@ -126,6 +126,23 @@ class ForgejoAdapterTest {
     }
 
     @Test
+    fun `a Gitea status context becomes the GitHub job name`() = runTest {
+        val f = ForgejoFake {
+            respond(
+                """[
+                    {"id":1,"context":"CI / test (pull_request)","status":"success"},
+                    {"id":2,"context":"cd / build-agent (a, b, c) (pull_request)","status":"success"},
+                    {"id":3,"context":"boot","status":"success"}
+                ]""",
+                HttpStatusCode.OK,
+                F_JSON,
+            )
+        }
+        val names = assertIs<GitHubResult.Success<CheckRunsSummary>>(f.adapter.getCheckRuns(F_REPO, F_SHA)).value.runs.map { it.name }.toSet()
+        assertEquals(setOf("test", "build-agent (a, b, c)", "boot"), names)
+    }
+
+    @Test
     fun `getCombinedStatus reads Gitea's status field`() = runTest {
         val f = ForgejoFake {
             respond(

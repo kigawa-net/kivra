@@ -145,6 +145,8 @@ internal fun buildSelfDev(
     suppress: SuppressShadow = SuppressShadow.OFF,
     /** The orders' settings. The Planner reads the child depth and the cycle cap from it (ADR 0015 addendum 2026-11-22). */
     orderSettings: OrderSettings = OrderSettings.disabled(),
+    /** The rate in force, swapped by the automatic refresher. Null keeps the env value only (the previous behaviour). */
+    fxRates: net.kigawa.kivra.modelgateway.FxRates? = null,
 ): SelfDevParts {
     val config = checkNotNull(settings.config) { "self-development settings are not enabled" }
     val auth = checkNotNull(settings.githubAuth) { "self-development GitHub authentication is missing" }
@@ -196,6 +198,7 @@ internal fun buildSelfDev(
         database = database,
         fx = fx,
         env = env,
+        fxRates = fxRates,
     )
     // The self-development calls' difficulty routing (ADR 0023 追補 2). Off with KIVRA_MODEL_ROUTING_SELFDEV_ENABLED=false; with no
     // on-premises provider in the registry, every call stays as before.
@@ -360,6 +363,8 @@ internal fun buildSelfDev(
                 SelfDevAutopilotControlRepository(database),
                 // The same settings the start-up warning reads. Null when USD is not configured, then age never fires.
                 net.kigawa.kivra.fx.fxSettingsForWarning(env),
+                // Follow the automatic refresher: after a successful fetch the env's expired as-of is no longer the one in force.
+                fxProvider = { fxRates?.current() ?: net.kigawa.kivra.fx.fxSettingsForWarning(env) },
             ),
             github = github,
             repo = config.repo,

@@ -124,6 +124,8 @@ class DbIncidentSource(
     /** The FX settings for the expiry incident. Null when USD is not configured; then age never refuses a call. */
     private val fx: FxConfig? = null,
     private val clock: Clock = Clock.systemUTC(),
+    /** The settings in force, so the incident follows the automatic refresher. Null keeps [fx]. */
+    private val fxProvider: (() -> FxConfig?)? = null,
 ) : IncidentSource {
 
     override fun failedRunCounts(since: Instant): List<RunFailureCount> = transaction(database) {
@@ -149,5 +151,5 @@ class DbIncidentSource(
         MainCiRed(count, sha)
     }
 
-    override fun fxExpired(): Boolean = fx?.expiry(clock)?.expired == true
+    override fun fxExpired(): Boolean = (fxProvider?.invoke() ?: fx)?.expiry(clock)?.expired == true
 }

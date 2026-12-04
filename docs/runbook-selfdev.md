@@ -439,9 +439,11 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 
 ### 4.8 為替(`KIVRA_FX_USD_JPY` / `KIVRA_FX_AS_OF`)の自動更新
 
-`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まるため、週 2 回の更新が要る。
+`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まる。2026-12-04 からは**アプリ自身が自動で更新する**(ADR 0034)。
 
-**仕組み(実装済み。実機の実行は未確認)**: `.github/workflows/fx-refresh.yml` が月・木 01:00 UTC と手動で走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
+**仕組み(第一の経路。実機で確認済み)**: `KIVRA_FX_REFRESH_ENABLED=true` のとき、kivra が起動時と `KIVRA_FX_REFRESH_INTERVAL_HOURS`(既定 24)ごとに Frankfurter から取得し、`fx_rate`(V69)に保存する。保存値の as-of が env の `KIVRA_FX_AS_OF` より新しいときだけ、その値を使う。env は種と手動上書きとして残る。失敗(通信・範囲外・未来・5 日超)は何もせず、env の値をそのまま使う。起動ログは `fx rate: stored asOf=... (USD/JPY accepted)`。
+
+**仕組み(手動のフォールバック)**: `.github/workflows/fx-refresh.yml` は `workflow_dispatch` でだけ走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。定期実行はしない(アプリの自動更新と重複し、失敗しても為替は自動で更新されるため)。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
 
 - 取得元: Frankfurter(ECB の参照レート。キー不要)。現在値と、今日(UTC)から 364 日前までの日次レート。
 - 式: `rate = floor(max(現在値, 52 週最高値)) + 1`(整数、円)。費用を多めに見積もる方針は変えない。kivra がさらに余裕 10%(`KIVRA_FX_MARGIN_RATIO`)と税 10%(`KIVRA_TAX_MARGIN_RATIO`)を上乗せする。
@@ -451,7 +453,7 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 - 同じ値なら変更なし(PR は作らない)。`KIVRA_FX_AS_OF` は毎回更新されるので、レートが同じでも日付だけの PR が出ることがある。
 - 既存の PR: 接頭辞 `chore/kivra-dev-fx-` の open な PR があれば、新しく作らず、そのブランチを更新する。無ければ `chore/kivra-dev-fx-<日付>` を作る。
 
-**人がやること**: 大きな変動の警告が無い更新は、fx-refresh ワークフローが自動で squash マージする(人は何もしない)。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは自動マージされないので、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。マージされないまま 7 日を過ぎると、USD の呼び出しが止まる。
+**人がやること**: 通常は何もしない(アプリが 24 時間ごとに更新する)。§4.8b の WARN / ERROR が出たときだけ、`KIVRA_FX_REFRESH_ENABLED` が有効か、アプリから Frankfurter に到達できるかを確かめる。手動のフォールバックを実行した場合、大きな変動の警告が無い更新はワークフローが自動で squash マージする。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。
 
 **失効時の症状**: USD を使う呼び出しが UNKNOWN_COST で止まる。JPY の呼び出しは影響を受けない。止まった Run の扱いは §4.1 を参照する。
 

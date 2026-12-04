@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# マニフェストリポジトリ（Forgejo の kigawa-net/kigawa-net-k8s）へ、イメージタグ更新の PR を作って
+# 自動で squash マージする。GitHub 専用の peter-evans/create-pull-request と `gh pr merge` は使わず、
+# git push と Forgejo API だけで完結させる（Forgejo を正本とする運用。GitHub はミラー）。
+#
+# 使い方:
+#   manifest-pr.sh stage <dir> <branch>
+#       manifest リポジトリを <dir> で開き、前回の open な PR の head があれば再利用して <branch> を作る。
+#   manifest-pr.sh publish <dir> <branch> <base> <title> <body-file>
+#       未コミットの変更を commit して push し、PR を create/update して squash マージする。
+#       差分が無ければ何もせず終了コード 3 を返す（ワークフロー側で成功として扱う）。
+#
+# 環境変数:
+#   GIT_TOKEN            マニフェストリポジトリへ書き込めるトークン（値はログに出さない）
+#   MANIFEST_REPOSITORY  owner/repo
+#   MANIFEST_API         例: https://git.kigawa.net/api/v1
+#
+# 注意: `git push` は actions/checkout が設定した資格情報（<token>@ を含む remote）を使う。
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 stage <dir> <branch>" >&2
+    echo "       $0 publish <dir> <branch> <base> <title> <body-file>" >&2
+    exit 2
+}
+
+cmd=${1:-}
+dir=${2:-}
+branch=${3:-}
+if [ -z "$cmd" ] || [ -z "$dir" ] || [ -z "$branch" ]; then
+    usage
+fi
+
+: "${GIT_TOKEN:?GIT_TOKEN is required}"
+: "${MANIFEST_REPOSITORY:?MANIFEST_REPOSITORY is required}"
+: "${MANIFEST_API:?MANIFEST_API is required}"
+
+json_string() {
+    python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"
+}
+
+cd "$dir"
+git config user.name "kivra-cd"
+git config user.email "kivra-cd@kigawa.net"
+
+if [ "$cmd" = "stage" ]; then
+    if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+        # 前回マージに失敗して open な PR が残っている。その head を更新して使い回す。
+        git fetch --depth=1 origin "$branch"
+        git checkout -B "$branch" FETCH_HEAD
+    else
+        git checkout -B "$branch"
+    fi
+    exit 0
+fi
+
+if [ "$cmd" != "publish" ]; then
+    usage
+fi
+base=${4:-}
+title=${5:-}
+body_file=${6:-}
+if [ -z "$base" ] || [ -z "$title" ] || [ -z "$body_file" ] || [ ! -f "$body_file" ]; then
+    usage
+fi
+
+if git diff --quiet && git diff --cached --quiet; then
+    echo "no manifest change"
+    exit 3
+fi
+
+git add -A
+git commit -m "${COMMIT_MESSAGE:-$title}"
+git push --force origin "$branch"
+
+api="${MANIFEST_API}/repos/${MANIFEST_REPOSITORY}"
+body=$(python3 -c 'import json,sys; print(json.dumps(open(sys.argv[1], encoding="utf-8").read()))' "$body_file")
+
+# 同じ head の open な PR があれば番号を使い回す。
+number=$(curl -sf -H "Authorization: token ${GIT_TOKEN}" \
+    "${api}/pulls?state=open&limit=100" \
+    | python3 -c 'import json,sys; b=sys.argv[1]; print(next((str(p["number"]) for p in json.load(sys.stdin) if p["head"]["ref"] == b), ""))' "$branch")
+
+if [ -n "$number" ]; then
+    curl -sf -X PATCH -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" \
+        -d "{\"title\": $(json_string "$title"), \"body\": $body}" \
+        "${api}/pulls/${number}" >/dev/null
+    echo "updated pull request #${number}"
+else
+    number=$(curl -sf -X POST -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" \
+        -d "{\"head\": $(json_string "$branch"), \"base\": $(json_string "$base"), \"title\": $(json_string "$title"), \"body\": $body}" \
+        "${api}/pulls" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["number"])')
+    echo "opened pull request #${number}"
+fi
+
+# dev 限定なので人の承認を待たずに squash マージする（ArgoCD が反映する）。ブランチも消す。
+curl -sf -X POST -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" \
+    -d '{"Do":"squash","delete_branch_after_merge":true}' \
+    "${api}/pulls/${number}/merge" >/dev/null
+echo "merged pull request #${number}"

@@ -64,6 +64,18 @@ class DbIncidentStore(
 
     override fun claim(fingerprint: String, incident: Incident, cutoff: Instant): Boolean {
         val now = utcNow(clock)
+        // Fast path: a row that already exists and is still inside its window means this cause was reported
+        // already. Returning early keeps the 60s tick from attempting a duplicate INSERT each time (whose
+        // retries would log a WARN with a stack trace every minute). The comparison runs in the DB so no
+        // timezone conversion is involved. The race below still falls back to the INSERT + compare-and-set,
+        // so two Pods still agree on exactly one claim.
+        val claimedInWindow = transaction(database) {
+            execQuery(
+                "SELECT 1 FROM selfdev_incident_issues WHERE fingerprint = ? AND created_at >= ?",
+                fingerprint, LocalDateTime.ofInstant(cutoff, ZoneOffset.UTC),
+            ) { it.getInt(1) }.isNotEmpty()
+        }
+        if (claimedInWindow) return false
         val inserted = try {
             transaction(database) {
                 execUpdate(

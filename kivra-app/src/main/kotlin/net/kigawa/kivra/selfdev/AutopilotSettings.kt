@@ -47,6 +47,15 @@ data class AutopilotConfig(
      * when [autoRequeueFailedDependency] is on.
      */
     val autoRequeueMaxAttempts: Int = AutopilotSettings.DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS,
+    /**
+     * Resume the circuit breaker automatically after a cooldown (`KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME=true`). Off by default:
+     * the design used to leave the resume to an operator (ADR 0011 section 5.4). The daily cap bounds a persistent failure.
+     */
+    val breakerAutoResume: Boolean = false,
+    /** How long the breaker must stay open before the automatic resume; read only when [breakerAutoResume] is on. */
+    val breakerAutoResumeCooldownMinutes: Long = AutopilotSettings.DEFAULT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES,
+    /** The most automatic resumes per UTC day; read only when [breakerAutoResume] is on. */
+    val breakerAutoResumeMaxPerDay: Int = AutopilotSettings.DEFAULT_BREAKER_AUTO_RESUME_MAX_PER_DAY,
 ) {
     /** True when the task waits for the operator. A denylisted task waits under every [approval], including AUTO. */
     fun requiresApproval(denylisted: Boolean): Boolean = denylisted || approval == AutopilotApproval.REQUIRED
@@ -99,6 +108,19 @@ class AutopilotSettings private constructor(
         const val DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS = 2
         const val MIN_AUTO_REQUEUE_MAX_ATTEMPTS = 2
         const val MAX_AUTO_REQUEUE_MAX_ATTEMPTS = 10
+
+        /** The automatic resume of the circuit breaker (ADR 0011 addendum 2026-12-04). Off by default. */
+        const val ENV_BREAKER_AUTO_RESUME = "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME"
+
+        /** The cooldown and the daily cap of the automatic resume; read only with [ENV_BREAKER_AUTO_RESUME]=true. */
+        const val ENV_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES = "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES"
+        const val ENV_BREAKER_AUTO_RESUME_MAX_PER_DAY = "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY"
+        const val DEFAULT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES = 30L
+        const val DEFAULT_BREAKER_AUTO_RESUME_MAX_PER_DAY = 3
+        const val MIN_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES = 5L
+        const val MAX_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES = 1440L
+        const val MIN_BREAKER_AUTO_RESUME_MAX_PER_DAY = 1
+        const val MAX_BREAKER_AUTO_RESUME_MAX_PER_DAY = 10
 
         /** The shadow judgement of the automatic merge (ADR 0014 S1). Read only when the autopilot is on. Unset or false means off. */
         const val ENV_AUTOMERGE_SHADOW = "KIVRA_SELFDEV_AUTOMERGE_SHADOW_ENABLED"
@@ -177,6 +199,9 @@ class AutopilotSettings private constructor(
                 plannerRepoTree = plannerRepoTree(env),
                 autoRequeueFailedDependency = autoRequeueDependency(env),
                 autoRequeueMaxAttempts = autoRequeueMaxAttempts(env),
+                breakerAutoResume = breakerAutoResume(env),
+                breakerAutoResumeCooldownMinutes = breakerAutoResumeCooldownMinutes(env),
+                breakerAutoResumeMaxPerDay = breakerAutoResumeMaxPerDay(env),
                 autoMergeShadow = shadow,
                 autoMergeRequiredChecks = if (shadow) requiredChecks(env) else DEFAULT_AUTOMERGE_REQUIRED_CHECKS,
             )
@@ -199,8 +224,10 @@ class AutopilotSettings private constructor(
         /** The effective limits, once, as numbers. A WARN when the pending PR limit can never be reached (see the class comment). */
         private fun logLimits(config: AutopilotConfig, maxActiveRuns: Int) {
             logger.info(
-                "autopilot limits: maxActiveRuns={} maxPendingPrs={} maxConsecutiveFailures={} maxRunsPerDay={} budgetSharePercent={}",
+                "autopilot limits: maxActiveRuns={} maxPendingPrs={} maxConsecutiveFailures={} maxRunsPerDay={} budgetSharePercent={} " +
+                    "breakerAutoResume={} breakerAutoResumeCooldownMinutes={} breakerAutoResumeMaxPerDay={}",
                 maxActiveRuns, config.maxPendingPrs, config.maxConsecutiveFailures, config.maxRunsPerDay, config.budgetSharePercent,
+                config.breakerAutoResume, config.breakerAutoResumeCooldownMinutes, config.breakerAutoResumeMaxPerDay,
             )
             if (config.maxPendingPrs > maxActiveRuns) {
                 logger.warn(
@@ -221,6 +248,27 @@ class AutopilotSettings private constructor(
         private fun autoRequeueMaxAttempts(env: Map<String, String>): Int =
             if (!autoRequeueDependency(env)) DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS
             else bounded(env, ENV_AUTO_REQUEUE_MAX_ATTEMPTS, DEFAULT_AUTO_REQUEUE_MAX_ATTEMPTS, MIN_AUTO_REQUEUE_MAX_ATTEMPTS, MAX_AUTO_REQUEUE_MAX_ATTEMPTS)
+
+        /** `true` or `false`; unset means off. Any other value is a startup failure naming the variable only. */
+        private fun breakerAutoResume(env: Map<String, String>): Boolean = when (env[ENV_BREAKER_AUTO_RESUME]?.trim()) {
+            null, "", "false" -> false
+            "true" -> true
+            else -> throw IllegalStateException("$ENV_BREAKER_AUTO_RESUME must be true or false")
+        }
+
+        private fun breakerAutoResumeCooldownMinutes(env: Map<String, String>): Long =
+            if (!breakerAutoResume(env)) DEFAULT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES
+            else boundedLong(
+                env, ENV_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES, DEFAULT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES,
+                MIN_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES, MAX_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES,
+            )
+
+        private fun breakerAutoResumeMaxPerDay(env: Map<String, String>): Int =
+            if (!breakerAutoResume(env)) DEFAULT_BREAKER_AUTO_RESUME_MAX_PER_DAY
+            else bounded(
+                env, ENV_BREAKER_AUTO_RESUME_MAX_PER_DAY, DEFAULT_BREAKER_AUTO_RESUME_MAX_PER_DAY,
+                MIN_BREAKER_AUTO_RESUME_MAX_PER_DAY, MAX_BREAKER_AUTO_RESUME_MAX_PER_DAY,
+            )
 
         /** `true` (or unset) or `false`. Any other value is a startup failure; the message names the variable only. */
         private fun plannerRepoTree(env: Map<String, String>): Boolean = when (env[ENV_PLANNER_REPO_TREE]?.trim()) {

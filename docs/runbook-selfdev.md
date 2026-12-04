@@ -1958,6 +1958,9 @@ dev での有効化の手順は §7.5。
 | `KIVRA_SELFDEV_AUTOPILOT_MAX_RUNS_PER_DAY` | `5` | 1 日(UTC)に投入する Run の数。1〜100(この範囲も PR A で決めた値) |
 | `KIVRA_SELFDEV_AUTOPILOT_BUDGET_SHARE_PERCENT` | `50` | 月次予算のうち、オートパイロットに割り当てる割合(%)。1〜100 |
 | `KIVRA_SELFDEV_AUTOPILOT_PLAN_INTERVAL_SECONDS` | `30` | Planner が計画待ちの Goal を探す間隔(秒)。5〜3600 |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME` | `false` | `true` で、ブレーカーをクールダウン後に自動で再開する(ADR 0011 追補 2026-12-04)。`true` / `false` 以外は起動に失敗する。既定の `false` は従来どおり運用者が再開する |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES` | `30` | 自動再開までの待ち時間(分)。5〜1440。`BREAKER_AUTO_RESUME=true` のときだけ読む |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY` | `3` | 1 日(UTC)に自動で再開する回数の上限。1〜10。上限に達した後は運用者が判断する。`BREAKER_AUTO_RESUME=true` のときだけ読む |
 | `KIVRA_AGENT_REQUIRED_ROLE` | (なし) | `<client>:<role>`(例 `kivra-agent:agent`)。**オートパイロットが有効のときは必須**(PR D)。このロールを持つトークンは、運用者の API で 403 になる。オートパイロットが無効のときは読まれない |
 
 数値が範囲外、または `APPROVAL` が `required` / `auto` 以外のときは、起動に失敗する。失敗のメッセージは変数の名前だけを示し、値は出さない。
@@ -2171,6 +2174,10 @@ dev での有効化の手順は §7.5。
 
 **サーキットブレーカーの再開**: 連続して失敗すると、自律運転は止まり、画面に「サーキットブレーカーを手動で再開」が出る(`POST /api/selfdev/autopilot/reset-breaker`)。
 押す前に、失敗の原因(UNKNOWN の Run、PR_ABANDONED、POLICY_REJECTED など)を §4 で確かめる。原因が直っていないまま再開すると、また同じ数の失敗で止まる。
+
+`KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME=true` のときは、開いてから 30 分(設定可)経つと自動で再開する。1 日の自動再開は 3 回(設定可)までで、
+それを超えると従来どおり運用者が判断する。V70 より前に開いたブレーカーは `breaker_opened_at` が無いため自動再開の対象外で、デプロイ後に一度だけ
+`reset-breaker` を実行する。ログは `autopilot breaker resumed automatically: cooldownMinutes=... maxPerDay=...`。
 
 **見るもの**: `GET /api/selfdev/autopilot`(稼働中か一時停止か、自動マージの一時停止 `autoMergePaused`、ブレーカー、今日の Run 数、対象リポジトリ、承認の方式)。
 ログは、操作の ID と固定の理由コード、操作した運用者の短いダイジェスト(SHA-256 の先頭 12 文字)だけを出す。本文、理由、運用者の ID は出ない。

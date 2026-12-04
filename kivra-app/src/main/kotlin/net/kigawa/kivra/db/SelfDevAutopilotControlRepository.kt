@@ -114,15 +114,49 @@ class SelfDevAutopilotControlRepository(
      * The breaker assignment is listed before the count so that both databases compare against the old count.
      */
     fun recordRunOutcome(succeeded: Boolean, maxConsecutiveFailures: Int) {
-        transaction(database) { recordRunOutcomeIn(succeeded, maxConsecutiveFailures) }
+        transaction(database) { recordRunOutcomeIn(succeeded, maxConsecutiveFailures, utcNow(clock)) }
     }
 
     /** Operator resume of the circuit breaker: the count goes back to 0 and the breaker closes (ADR section 5.4). */
     fun resetBreaker() {
         transaction(database) {
             execUpdate(
-                "UPDATE selfdev_autopilot_control SET consecutive_failures = 0, breaker_open = FALSE, version = version + 1 WHERE control_id = 1",
+                "UPDATE selfdev_autopilot_control SET consecutive_failures = 0, breaker_open = FALSE, " +
+                    "breaker_opened_at = NULL, version = version + 1 WHERE control_id = 1",
             )
+        }
+    }
+
+    /**
+     * The automatic resume of the circuit breaker (ADR 0011 addendum 2026-12-04). It resets the breaker when it has been open for at
+     * least [cooldown] and fewer than [maxPerDay] automatic resumes happened on the current UTC day. One atomic UPDATE, so two
+     * dispatchers (or a dispatcher and an operator) cannot both reset it. Returns true when this call resumed it.
+     *
+     * The daily cap is the guard against an endless loop: a cause that is not fixed opens the breaker again after the next failures,
+     * and once the cap is reached it stays open for the operator (the same end state as before this feature).
+     */
+    fun autoResumeBreakerIfDue(cooldown: java.time.Duration, maxPerDay: Int): Boolean {
+        require(!cooldown.isNegative && !cooldown.isZero) { "the cooldown must be positive" }
+        require(maxPerDay >= 1) { "the daily cap must be at least 1" }
+        return transaction(database) {
+            val now = clock.instant()
+            val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
+            val openedBefore = LocalDateTime.ofInstant(now.minus(cooldown), ZoneOffset.UTC)
+            execUpdate(
+                """
+                UPDATE selfdev_autopilot_control
+                   SET breaker_auto_resume_count = CASE WHEN breaker_auto_resume_day = ? THEN breaker_auto_resume_count + 1 ELSE 1 END,
+                       breaker_auto_resume_day = ?,
+                       consecutive_failures = 0,
+                       breaker_open = FALSE,
+                       breaker_opened_at = NULL,
+                       version = version + 1
+                 WHERE control_id = 1 AND breaker_open = TRUE
+                   AND breaker_opened_at IS NOT NULL AND breaker_opened_at <= ?
+                   AND (breaker_auto_resume_day IS NULL OR breaker_auto_resume_day <> ? OR breaker_auto_resume_count < ?)
+                """.trimIndent(),
+                today, today, openedBefore, today, maxPerDay,
+            ) == 1
         }
     }
 
@@ -175,7 +209,7 @@ class SelfDevAutopilotControlRepository(
  * A failure adds one to the consecutive count and opens the breaker at [maxConsecutiveFailures]; a success resets the count to 0.
  * The breaker assignment is listed before the count so that both databases compare against the old count.
  */
-internal fun Transaction.recordRunOutcomeIn(succeeded: Boolean, maxConsecutiveFailures: Int) {
+internal fun Transaction.recordRunOutcomeIn(succeeded: Boolean, maxConsecutiveFailures: Int, now: LocalDateTime) {
     require(maxConsecutiveFailures >= 1) { "the failure limit must be at least 1" }
     if (succeeded) {
         execUpdate("UPDATE selfdev_autopilot_control SET consecutive_failures = 0, version = version + 1 WHERE control_id = 1")
@@ -183,11 +217,12 @@ internal fun Transaction.recordRunOutcomeIn(succeeded: Boolean, maxConsecutiveFa
         execUpdate(
             """
             UPDATE selfdev_autopilot_control
-               SET breaker_open = CASE WHEN consecutive_failures + 1 >= ? THEN TRUE ELSE breaker_open END,
+               SET breaker_opened_at = CASE WHEN consecutive_failures + 1 >= ? AND breaker_open = FALSE THEN ? ELSE breaker_opened_at END,
+                   breaker_open = CASE WHEN consecutive_failures + 1 >= ? THEN TRUE ELSE breaker_open END,
                    consecutive_failures = consecutive_failures + 1, version = version + 1
              WHERE control_id = 1
             """.trimIndent(),
-            maxConsecutiveFailures,
+            maxConsecutiveFailures, now, maxConsecutiveFailures,
         )
     }
 }

@@ -17,8 +17,11 @@ env:
   dockerRepository: harbor.kigawa.net/library
   name: kivra
   manifestRepository: kigawa-net/kigawa-net-k8s
-  # マニフェストの正本は Forgejo。API も同じインスタンスを指す（GitHub はミラー）。
-  manifestApi: ${{ github.server_url }}/api/v1
+  # マニフェストの正本は Forgejo（ArgoCD は GitHub へのミラーを読む）。deploy は、Forgejo の runner からも
+  # GitHub の runner からも、この正本を更新する。自己開発は GitHub 側でマージするため、GitHub からも書ける
+  # ようにしておく（GIT_TOKEN は Forgejo の k8s に書き込めるトークン）。
+  manifestGitUrl: https://git.kigawa.net/kigawa-net/kigawa-net-k8s.git
+  manifestApi: https://git.kigawa.net/api/v1
 
 jobs:
   build:
@@ -217,18 +220,18 @@ jobs:
           # 空のまま git checkout に進むと "could not read Username" という原因の分からないエラーになる。
           # 何を設定すればよいかだけを先に出す（値は出さない）。
           if [ -z "$GIT_TOKEN" ]; then
-            echo "::error::secrets.GIT_TOKEN が空です。kigawa-net/kigawa-net-k8s に書き込める PAT をこのリポジトリの Actions secrets に設定してください。空のままではマニフェストの PR を作れません（cd の deploy と fx-refresh が止まります）。"
+            echo "::error::secrets.GIT_TOKEN が空です。git.kigawa.net の kigawa-net/kigawa-net-k8s に書き込めるトークンを、このリポジトリの Actions secrets の GIT_TOKEN に設定してください。空のままではマニフェストの PR を作れません。"
             exit 1
           fi
           echo "token=$GIT_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.manifestRepository }}
-          ref: main
-          token: ${{ steps.k8s-token.outputs.token }}
-          path: manifests
+        env:
+          GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
+        run: |
+          # トークンは URL や引数に出さない: credential helper が環境変数から読む。
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GIT_TOKEN"; }; f'
+          git clone --depth=1 "${{ env.manifestGitUrl }}" manifests
 
       # 前回の open な PR があればその head を使い回す（peter-evans/create-pull-request の代わり）。
       - name: Prepare the manifest branch
@@ -299,18 +302,18 @@ jobs:
           # 空のまま git checkout に進むと "could not read Username" という原因の分からないエラーになる。
           # 何を設定すればよいかだけを先に出す（値は出さない）。
           if [ -z "$GIT_TOKEN" ]; then
-            echo "::error::secrets.GIT_TOKEN が空です。kigawa-net/kigawa-net-k8s に書き込める PAT をこのリポジトリの Actions secrets に設定してください。空のままではマニフェストの PR を作れません（cd の deploy と fx-refresh が止まります）。"
+            echo "::error::secrets.GIT_TOKEN が空です。git.kigawa.net の kigawa-net/kigawa-net-k8s に書き込めるトークンを、このリポジトリの Actions secrets の GIT_TOKEN に設定してください。空のままではマニフェストの PR を作れません。"
             exit 1
           fi
           echo "token=$GIT_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.manifestRepository }}
-          ref: main
-          token: ${{ steps.k8s-token.outputs.token }}
-          path: manifests
+        env:
+          GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
+        run: |
+          # トークンは URL や引数に出さない: credential helper が環境変数から読む。
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GIT_TOKEN"; }; f'
+          git clone --depth=1 "${{ env.manifestGitUrl }}" manifests
 
       - name: Prepare the manifest branch
         env:

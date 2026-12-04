@@ -34,6 +34,21 @@
 
 `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` は、無効のときは読まれない。有効化には、k8s の設定にこの値(kivra-gh は 343288952)を入れてからデプロイする。未設定の Pod は自己開発が有効でも起動に失敗する。
 
+### 1.2.1 書き込み先の forge(`github` / `forgejo`)
+
+このデプロイの正本は Forgejo で、GitHub はミラーである(ADR 0035)。`KIVRA_SELFDEV_FORGE` で自己開発の書き込み先を選ぶ。
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| `KIVRA_SELFDEV_FORGE` | `github` | `github` または `forgejo`。それ以外は起動失敗(値は出ない) |
+| `KIVRA_SELFDEV_FORGEJO_TOKEN` | (なし) | `forgejo` のとき必須。対象リポジトリへの write 権限を持つトークン |
+| `KIVRA_SELFDEV_FORGEJO_API_BASE` | `https://git.kigawa.net/api/v1` | HTTPS のみ。認証情報・クエリ・フラグメントは付けない |
+| `KIVRA_SELFDEV_FORGEJO_BOT_USER_ID` | `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` | Forgejo の PR 作者の user id。未設定なら GitHub 時代の変数を共通値として使う |
+
+`forgejo` のときは GitHub の認証変数(App / PAT)を読まない。PR の作成・CI の読み取り・マージ・PR レビュー・
+インシデントの issue は、すべて同じ `ForgejoAdapter` を通る。ブランチ作成と複数ファイルのコミットは `git` を使うため、
+実行イメージに `git` が入っている必要がある(入っていないイメージは `commitFiles` が失敗する)。
+
 ### 1.2 任意の設定(既定値つき)
 
 | 名前 | 既定 | 内容 |

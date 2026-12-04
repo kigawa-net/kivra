@@ -69,12 +69,14 @@ class ForgejoAdapter(
         var attempt = 0
         while (true) {
             attempt++
+            var token = ""
             val transport = try {
-                val token = tokens.token()
+                token = tokens.token()
                 val resp: HttpResponse = client.request(config.apiBase.trimEnd('/') + path) {
                     this.method = method
                     headers {
-                        append("Authorization", "Bearer $token")
+                        // Gitea's documented API scheme is `token`; `Bearer` is parsed as an OAuth2 token by some versions.
+                        append("Authorization", "token $token")
                         append("Accept", accept)
                     }
                     if (body != null) {
@@ -93,6 +95,7 @@ class ForgejoAdapter(
                 is Transport.Ok -> {
                     val code = transport.raw.status
                     if (code == 401 && attempt == 1) {
+                        logger.warn("forgejo auth rejected: path={} tokenFp={}", path, tokenFingerprint(token))
                         tokens.invalidate()
                         continue
                     }
@@ -712,6 +715,11 @@ class ForgejoAdapter(
     override suspend fun closePullRequest(repo: RepoRef, number: Int): GitHubResult<Unit> =
         delegate.closePullRequest(repo, number)
 
+    /** A non-reversible fingerprint for diagnostics: the first 12 hex chars of SHA-256. Never the token itself. */
+    private fun tokenFingerprint(token: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(12)
+
     private fun isValidRef(ref: String): Boolean =
         SHA40.matches(ref) || (
             ref.isNotEmpty() && ref.length <= 255 &&
@@ -720,6 +728,7 @@ class ForgejoAdapter(
             )
 
     private companion object {
+        val logger = org.slf4j.LoggerFactory.getLogger(ForgejoAdapter::class.java)
         val SHA40 = Regex("[0-9a-f]{40}")
         val IDENTITY_DECISIONS = setOf(
             GitHubFailureKind.FOREIGN_OBJECT,

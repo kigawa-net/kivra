@@ -424,7 +424,7 @@ class ForgejoAdapter(
                 val state = s.str("status") ?: return protocol("status.status")
                 runs += CheckRun(
                     id = s.long("id") ?: return protocol("status.id"),
-                    name = context,
+                    name = checkName(context),
                     headSha = sha,
                     status = if (state == "pending") "in_progress" else "completed",
                     conclusion = when (state) {
@@ -445,6 +445,13 @@ class ForgejoAdapter(
         }
         return GitHubResult.Success(CheckRunsSummary(sha, runs, runs.size, complete = complete))
     }
+
+    /**
+     * Gitea names a commit status `"<workflow> / <job> (<event>)"`. The port speaks GitHub check-run names, which are the job name
+     * (`test`, `build`), so the workflow prefix and the event suffix are removed. A plain context is returned as it is.
+     */
+    private fun checkName(context: String): String =
+        context.removeSuffix(" (pull_request)").removeSuffix(" (push)").substringAfterLast(" / ")
 
     // ---- commits ----
 

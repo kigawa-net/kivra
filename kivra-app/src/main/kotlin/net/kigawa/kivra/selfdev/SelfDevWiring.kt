@@ -355,7 +355,12 @@ internal fun buildSelfDev(
         IncidentIssueWatch(
             settings = incidentSettings,
             store = DbIncidentStore(database),
-            source = DbIncidentSource(database, SelfDevAutopilotControlRepository(database)),
+            source = DbIncidentSource(
+                database,
+                SelfDevAutopilotControlRepository(database),
+                // The same settings the start-up warning reads. Null when USD is not configured, then age never fires.
+                net.kigawa.kivra.fx.fxSettingsForWarning(env),
+            ),
             github = github,
             repo = config.repo,
         )

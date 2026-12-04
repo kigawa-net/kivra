@@ -1,6 +1,7 @@
 package net.kigawa.kivra.github
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -74,11 +75,9 @@ class ForgejoAdapter(
                 token = tokens.token()
                 val resp: HttpResponse = client.request(config.apiBase.trimEnd('/') + path) {
                     this.method = method
-                    headers {
-                        // Gitea's documented API scheme is `token`; `Bearer` is parsed as an OAuth2 token by some versions.
-                        append("Authorization", "token $token")
-                        append("Accept", accept)
-                    }
+                    // Gitea's documented API scheme is `token`; `Bearer` is parsed as an OAuth2 token by some versions.
+                    header("Authorization", "token $token")
+                    header("Accept", accept)
                     if (body != null) {
                         contentType(ContentType.Application.Json)
                         setBody(body.toString())
@@ -95,7 +94,10 @@ class ForgejoAdapter(
                 is Transport.Ok -> {
                     val code = transport.raw.status
                     if (code == 401 && attempt == 1) {
-                        logger.warn("forgejo auth rejected: path={} tokenFp={}", path, tokenFingerprint(token))
+                        logger.warn(
+                            "forgejo auth rejected: path={} tokenFp={} body={}",
+                            path, tokenFingerprint(token), transport.raw.body.take(300),
+                        )
                         tokens.invalidate()
                         continue
                     }

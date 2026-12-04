@@ -212,6 +212,13 @@ jobs:
       id-token: write
       contents: read
     steps:
+      # マニフェスト更新のスクリプトはこのリポジトリにある。deploy の job はマニフェストしか
+      # checkout しないため、スクリプト用にここを src に取る。
+      - name: checkout this repository (deploy scripts)
+        uses: actions/checkout@v4
+        with:
+          path: src
+
       - name: Use the CI token
         id: k8s-token
         env:
@@ -239,7 +246,7 @@ jobs:
           GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
           MANIFEST_REPOSITORY: ${{ env.manifestRepository }}
           MANIFEST_API: ${{ env.manifestApi }}
-        run: bash scripts/manifest-pr.sh stage manifests "deploy/${{ env.name }}/dev"
+        run: bash src/scripts/manifest-pr.sh stage manifests "deploy/${{ env.name }}/dev"
 
       - name: Update YAML File
         run: |
@@ -248,7 +255,7 @@ jobs:
             echo "::error::$MANIFEST が manifest repo にありません。k8s 側の PR を先にマージしてください。"
             exit 1
           fi
-          python3 scripts/set_container_image.py "$MANIFEST" \
+          python3 src/scripts/set_container_image.py "$MANIFEST" \
             "${{ env.dockerRepository }}/${{ env.name }}:${{ needs.build.outputs.tag }}"
 
       - name: Publish and merge the manifest pull request
@@ -266,7 +273,7 @@ jobs:
           dev 向けのため、cd ワークフローが自動で squash マージする (ArgoCD が反映する)。
           BODY
           set +e
-          bash scripts/manifest-pr.sh publish manifests "deploy/${{ env.name }}/dev" main \
+          bash src/scripts/manifest-pr.sh publish manifests "deploy/${{ env.name }}/dev" main \
             "deploy(${{ env.name }}): dev ${{ needs.build.outputs.tag }}" "$RUNNER_TEMP/pr-body.md"
           rc=$?
           set -e
@@ -294,6 +301,13 @@ jobs:
     env:
       tag: ${{ github.ref_name }}-${{ github.sha }}
     steps:
+      # マニフェスト更新のスクリプトはこのリポジトリにある。deploy の job はマニフェストしか
+      # checkout しないため、スクリプト用にここを src に取る。
+      - name: checkout this repository (deploy scripts)
+        uses: actions/checkout@v4
+        with:
+          path: src
+
       - name: Use the CI token
         id: k8s-token
         env:
@@ -320,7 +334,7 @@ jobs:
           GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
           MANIFEST_REPOSITORY: ${{ env.manifestRepository }}
           MANIFEST_API: ${{ env.manifestApi }}
-        run: bash scripts/manifest-pr.sh stage manifests deploy/kivra-agent/dev
+        run: bash src/scripts/manifest-pr.sh stage manifests deploy/kivra-agent/dev
 
       - name: Update YAML Files
         run: |
@@ -331,8 +345,8 @@ jobs:
               exit 1
             fi
           done
-          python3 scripts/set_container_image.py "$DIR/kivra-agent.yaml" "${{ env.dockerRepository }}/kivra-agent:${{ env.tag }}"
-          python3 scripts/set_container_image.py "$DIR/kivra-agent-proxy.yaml" "${{ env.dockerRepository }}/kivra-agent-proxy:${{ env.tag }}"
+          python3 src/scripts/set_container_image.py "$DIR/kivra-agent.yaml" "${{ env.dockerRepository }}/kivra-agent:${{ env.tag }}"
+          python3 src/scripts/set_container_image.py "$DIR/kivra-agent-proxy.yaml" "${{ env.dockerRepository }}/kivra-agent-proxy:${{ env.tag }}"
 
       - name: Publish and merge the manifest pull request
         env:
@@ -349,7 +363,7 @@ jobs:
           dev 向けのため、cd ワークフローが自動で squash マージする。kivra/dev-agent は ArgoCD の Application ができるまで cluster に反映されない。
           BODY
           set +e
-          bash scripts/manifest-pr.sh publish manifests deploy/kivra-agent/dev main \
+          bash src/scripts/manifest-pr.sh publish manifests deploy/kivra-agent/dev main \
             "deploy(kivra-agent): dev ${{ env.tag }}" "$RUNNER_TEMP/pr-body.md"
           rc=$?
           set -e

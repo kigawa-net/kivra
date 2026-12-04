@@ -113,6 +113,12 @@ internal class AnthropicHandle(val http: HttpClient, val auth: AnthropicAuth) {
 
 /** The principal the developer's model calls are made under. Not a user identity. */
 internal const val SELF_DEV_PRINCIPAL = "selfdev-runner"
+private val logger = org.slf4j.LoggerFactory.getLogger("net.kigawa.kivra.selfdev.SelfDevWiring")
+
+/** A non-reversible fingerprint for diagnostics: the first 12 hex chars of SHA-256. Never the token itself. */
+private fun tokenFingerprint(token: String): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }.take(12)
 private const val PROVIDER_ID = "anthropic"
 private const val ANTHROPIC_HOST = "api.anthropic.com"
 private const val ANTHROPIC_CREDENTIAL_REF = "ANTHROPIC_API_KEY"
@@ -196,6 +202,16 @@ internal fun buildSelfDev(
             issueReader = adapter
         }
     }
+    logger.info(
+        "selfdev forge selected: forge={} apiBase={} botUserId={} tokenFp={}",
+        settings.forge,
+        githubConfig.apiBase,
+        botUserId.reveal(),
+        when (settings.forge) {
+            SelfDevForge.GITHUB -> "n/a"
+            SelfDevForge.FORGEJO -> tokenFingerprint(checkNotNull(settings.forgejo).token.reveal())
+        },
+    )
     prMergeAuthority.install(GitHubPrMergeAuthority(github, botUserId.reveal().toLong(), behindBy = github::getBehindBy))
     val reader = GitHubRepoReader(github)
 

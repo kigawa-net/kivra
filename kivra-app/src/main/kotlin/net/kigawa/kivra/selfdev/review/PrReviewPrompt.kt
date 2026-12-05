@@ -11,6 +11,7 @@ import net.kigawa.kivra.modelgateway.Purpose
 import net.kigawa.kivra.modelgateway.Requirements
 import net.kigawa.kivra.modelgateway.ResponseFormat
 import net.kigawa.kivra.modelgateway.Role
+import net.kigawa.kivra.modelgateway.SecretScan
 import net.kigawa.kivra.modelgateway.ThinkingMode
 import kotlin.time.toKotlinDuration
 
@@ -23,6 +24,15 @@ const val PR_REVIEW_MAX_OUTPUT_TOKENS = 2_000
 /** One review call: the operator's task text and the diff. Both are data to the model, never instructions. */
 object PrReviewPrompt {
     private val random = SecureRandom()
+
+    /** The same rule the gateway applies before sending. A diff line it would refuse is replaced, never sent. */
+    private val secretScan = SecretScan()
+
+    private const val REDACTED_LINE = "[redacted: this diff line would be refused as a secret]"
+
+    /** Replaces each diff line the gateway's secret scan would refuse, so one path or fixture cannot fail the whole review. */
+    internal fun safeDiff(diff: String): String =
+        diff.lineSequence().joinToString("\n") { line -> if (secretScan.detectsText(line)) REDACTED_LINE else line }
 
     /**
      * A 32-character hex nonce in four dot-separated groups. The groups keep every run of alphanumerics at eight characters, so the marker
@@ -54,7 +64,7 @@ object PrReviewPrompt {
             appendLine()
             appendLine("差分:")
             appendLine(open)
-            appendLine(diff)
+            appendLine(safeDiff(diff))
             appendLine(close)
         }
     }

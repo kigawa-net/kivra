@@ -12,6 +12,7 @@ import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.github.ComparedFile
 import net.kigawa.kivra.github.GitHubPort
 import net.kigawa.kivra.github.GitHubResult
+import net.kigawa.kivra.github.HeadMarker
 import net.kigawa.kivra.github.PrBranchPort
 import net.kigawa.kivra.github.PullRequest
 import net.kigawa.kivra.github.PullRequestState
@@ -164,7 +165,13 @@ class PrBranchRebaser(
     ): Outcome {
         if (pullRequest.state != PullRequestState.OPEN || pullRequest.merged) return Outcome.NoAction
         if (pullRequest.authorId != botUserId) return Outcome.NoAction
-        if (pullRequest.headSha == binding.headSha) return updateIfBehind(lease, run, binding, pullRequest, renew, version)
+        if (pullRequest.headSha == binding.headSha) {
+            // The recorded head is the pull request head, so no rebind will run. A marker left at an older head (a rebind before the marker
+            // write existed, or a repair after a crash) is moved here, which is the only other way the three-way match of C4 can fail.
+            val repaired = repairStaleMarker(run, pullRequest, renew)
+            if (repaired != null) return repaired
+            return updateIfBehind(lease, run, binding, pullRequest, renew, version)
+        }
         // The head differs from the recorded one: a landed update or a push by a person. Only a verified head is recorded.
         val (rebased, verdict) = verifyShape(binding.headSha, pullRequest.headSha, allowRebased = false)
         if (verdict != null) return held(run, verdict)
@@ -183,6 +190,35 @@ class PrBranchRebaser(
     private suspend fun <T> read(call: suspend () -> GitHubResult<T>): GitHubResult<T> {
         budget.charge()
         return call()
+    }
+
+    /**
+     * Moves the body marker of a pull request whose recorded head already equals its head (ADR 0014 addendum U-11 option A). A Run bound
+     * before the marker write existed can be in exactly this state: the rebind happened, so nothing else will move the marker, and the
+     * automatic merge refuses it with HEAD_MISMATCH for ever. The body comes with the pull request, so this costs no read. A body without
+     * exactly one marker line is left alone. Null when there is nothing to do; a failed or unknown write is reported as the rebind's is.
+     */
+    private suspend fun repairStaleMarker(
+        run: DevelopmentRun,
+        pullRequest: PullRequest,
+        renew: () -> Unit,
+    ): Outcome? {
+        val writer = markers ?: return null
+        val marker = HeadMarker.of(pullRequest.body) ?: return null
+        if (marker == pullRequest.headSha) return null
+        renew()
+        return when (val m = writer.updateHeadMarker(repo, pullRequest.number, pullRequest.headSha)) {
+            is GitHubResult.Success -> {
+                logger.info("pull request head marker repaired: runId={}", run.runId.value)
+                Outcome.NoAction
+            }
+            is GitHubResult.Failure -> {
+                logger.warn("pull request head marker repair failed: runId={} code={}", run.runId.value, m.kind.code)
+                held(run, "$MARKER_${m.kind.code}")
+            }
+            // The write may have landed; the next look reads the body again and either sees the new marker or repairs it once more.
+            is GitHubResult.Unknown -> Outcome.Deferred
+        }
     }
 
     private suspend fun updateIfBehind(

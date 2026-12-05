@@ -186,6 +186,44 @@ class PrBranchRebaseTest {
     }
 
     @Test
+    fun aStaleMarkerIsMovedToTheRecordedHeadWithoutARebind() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            val head = h.head()
+            // A Run bound before the marker write existed: the recorded head is the pull request head, but the marker is an older one.
+            val markerLine = Regex("(?m)^kivra-head-sha:[0-9a-f]{40}$")
+            val stale = h.pr().body.replace(markerLine, "kivra-head-sha:" + "c".repeat(40))
+            h.github.setPullBody(h.pr().number, stale)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            // The marker follows the recorded head, and no rebind ran (the head never changed).
+            assertEquals(listOf(h.pr().number), h.github.markerCalls)
+            assertEquals(head, markerLine.find(h.pr().body)!!.value.removePrefix("kivra-head-sha:"))
+            assertEquals(head, h.binding(runId))
+            assertEquals(0, h.port.updateCalls)
+            assertFalse(db.rebaseRows(runId).any { it.first == PR_REBASE_REBOUND })
+        }
+    }
+
+    @Test
+    fun aBodyWithoutAMarkerLineIsNotRewritten() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            // The run's own marker is kept (that is how the runner finds the pull request); only the head marker is missing.
+            val body = "a body a person rewrote\n\n${net.kigawa.kivra.github.RunBranch.marker(runId.value)}"
+            h.github.setPullBody(h.pr().number, body)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            assertEquals(body, h.pr().body)
+            assertEquals(emptyList<Int>(), h.github.markerCalls)
+        }
+    }
+
+    @Test
     fun aMarkerUpdateThatFailsLeavesTheRecordedHeadUnchanged() = runBlocking {
         TestDb().use { db ->
             val h = Harness(db)

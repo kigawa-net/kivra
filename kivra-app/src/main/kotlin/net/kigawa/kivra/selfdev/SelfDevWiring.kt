@@ -275,6 +275,7 @@ internal fun buildSelfDev(
             github = github,
             runs = DbDevelopmentRunStore(runs),
             settings = PrRebaseSettings(maxReadsPerTick = settings.prRebaseMaxReadsPerTick),
+            markers = if (settings.prRebaseMarkerUpdateEnabled) prClose else null,
         )
     } else {
         null

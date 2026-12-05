@@ -101,6 +101,12 @@ class SelfDevSettings private constructor(
     /** `KIVRA_SELFDEV_PR_REBASE_MAX_READS_PER_TICK` (issue #351). Read only when [prRebaseEnabled]. */
     val prRebaseMaxReadsPerTick: Int = PrRebaseSettings.DEFAULT_MAX_READS_PER_TICK,
     /**
+     * `KIVRA_SELFDEV_PR_REBASE_UPDATE_MARKER` (ADR 0014 addendum U-11 option A). On by default when [prRebaseEnabled]: a verified re-bind also
+     * moves the pull request's `kivra-head-sha:` marker, so the Run stays eligible for the automatic merge. Off: the marker stays, and the
+     * Run is refused with HEAD_MISMATCH.
+     */
+    val prRebaseMarkerUpdateEnabled: Boolean = true,
+    /**
      * `KIVRA_SELFDEV_PR_ABANDON_CLOSE_ENABLED` (ADR 0008 追補 2026-11-18). Off by default: a timed-out pull request is left open, as before.
      * Read only when [enabled].
      */
@@ -123,6 +129,9 @@ class SelfDevSettings private constructor(
 
         /** The GitHub read budget of one tick for the pull request branch update (issue #351). Read only when the update is on. */
         const val ENV_PR_REBASE_MAX_READS_PER_TICK = "KIVRA_SELFDEV_PR_REBASE_MAX_READS_PER_TICK"
+
+        /** Moves the `kivra-head-sha:` marker on a re-bind (ADR 0014 addendum U-11 option A). On by default. */
+        const val ENV_PR_REBASE_UPDATE_MARKER = "KIVRA_SELFDEV_PR_REBASE_UPDATE_MARKER"
         const val ENV_TARGET_REPO = "KIVRA_SELFDEV_TARGET_REPO"
         const val ENV_BASE_BRANCH = "KIVRA_SELFDEV_BASE_BRANCH"
         const val ENV_GITHUB_TOKEN = "KIVRA_SELFDEV_GITHUB_TOKEN"
@@ -259,6 +268,7 @@ class SelfDevSettings private constructor(
                 fx = fx,
                 prRebaseEnabled = prRebase,
                 prRebaseMaxReadsPerTick = if (prRebase) prRebaseMaxReadsPerTick(env) else PrRebaseSettings.DEFAULT_MAX_READS_PER_TICK,
+                prRebaseMarkerUpdateEnabled = prRebase && prRebaseMarkerUpdateEnabled(env),
                 prAbandonCloseEnabled = prAbandonCloseEnabled(env),
                 forge = forge,
                 forgejo = forgejo,
@@ -302,6 +312,13 @@ class SelfDevSettings private constructor(
                 null, "", "false" -> false
                 "true" -> true
                 else -> throw IllegalStateException("$ENV_PR_REBASE_ENABLED must be true or false")
+            }
+
+        private fun prRebaseMarkerUpdateEnabled(env: Map<String, String>): Boolean =
+            when (env[ENV_PR_REBASE_UPDATE_MARKER]?.trim()) {
+                null, "", "true" -> true
+                "false" -> false
+                else -> throw IllegalStateException("$ENV_PR_REBASE_UPDATE_MARKER must be true or false")
             }
 
         /** The per-tick read budget of the pull request branch update. The message names the variable, never the value. */

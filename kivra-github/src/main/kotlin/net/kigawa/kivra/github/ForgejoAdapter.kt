@@ -733,6 +733,9 @@ class ForgejoAdapter(
     override suspend fun closePullRequest(repo: RepoRef, number: Int): GitHubResult<Unit> =
         delegate.closePullRequest(repo, number)
 
+    override suspend fun updateHeadMarker(repo: RepoRef, number: Int, headSha: String): GitHubResult<Unit> =
+        delegate.updateHeadMarker(repo, number, headSha)
+
     /**
      * Gitea names a modified file `changed`, while GitHub and the auto-merge decision use `modified`. Without this the automatic merge
      * refuses every pull request that edits a file (STATUS_NOT_ALLOWED) instead of only refusing deleted, renamed and copied ones.

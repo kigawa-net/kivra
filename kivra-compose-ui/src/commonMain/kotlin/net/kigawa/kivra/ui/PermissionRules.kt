@@ -14,7 +14,6 @@ import net.kigawa.kivra.ui.api.ApiMe
 enum class SelfDevPermission {
     READ,
     READ_TEXT,
-    GOAL_STOP,
     ORDER_MANAGE,
     ORDER_ASSIGN,
     STOP_REQUEST,
@@ -36,9 +35,6 @@ enum class GatedOperation(val permission: SelfDevPermission) {
     /** 開発目標(Task)の承認・見送り(app.js: can('GOAL_WRITE') / サーバー: task_approve・task_reject)。 */
     APPROVE_GOAL(SelfDevPermission.GOAL_WRITE),
 
-    /** 開発目標の中止(app.js: can('GOAL_STOP') / サーバー: goal_stop)。 */
-    STOP_GOAL(SelfDevPermission.GOAL_STOP),
-
     /** Run の解放(app.js: can('BUDGET_OVERRIDE') / サーバー: selfdev_release・selfdev_release_unbound_pr)。 */
     RELEASE_RUN(SelfDevPermission.BUDGET_OVERRIDE),
 
@@ -48,18 +44,12 @@ enum class GatedOperation(val permission: SelfDevPermission) {
     /** Task の投入(サーバー: /api/tasks と /api/selfdev/tasks の submit は SPEND_START。app.js は出し分けていない)。 */
     SUBMIT_TASK(SelfDevPermission.SPEND_START),
 
-    /** Goal の投入(app.js: can('GOAL_WRITE') で goal-form を出す / サーバー: POST /api/selfdev/goals は GOAL_WRITE)。 */
-    SUBMIT_GOAL(SelfDevPermission.GOAL_WRITE),
-
     /** プロジェクトの作成(サーバー: project_create は ORDER_MANAGE。プロジェクトの画面の作成フォームを出す)。 */
     CREATE_PROJECT(SelfDevPermission.ORDER_MANAGE),
 
     /** order の作成(app.js: can('ORDER_MANAGE') で order-create を出す / サーバー: order.create は ORDER_MANAGE)。 */
     CREATE_ORDER(SelfDevPermission.ORDER_MANAGE),
     ASSIGN_ORDER(SelfDevPermission.ORDER_ASSIGN),
-
-    /** Goal の再計画(app.js: can('GOAL_WRITE') で「再計画する」を出す / サーバー: goal.goal_replan は GOAL_WRITE)。 */
-    REPLAN_GOAL(SelfDevPermission.GOAL_WRITE),
 
     /** 記憶の一覧とナビ(app.js: memory-section の can('READ_TEXT')。サーバー: memory.list)。 */
     READ_MEMORY(SelfDevPermission.READ_TEXT),

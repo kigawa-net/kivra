@@ -11,7 +11,6 @@ class ProjectScopedRouteTest {
     fun projectPagesParseUnderTheProjectId() {
         assertEquals(Route.ProjectPage("p1", NavDestination.Dashboard), parseRoute("#/projects/p1/dashboard"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Tasks), parseRoute("#/projects/p1/tasks"))
-        assertEquals(Route.ProjectPage("p1", NavDestination.Goals), parseRoute("#/projects/p1/goals"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Orders), parseRoute("#/projects/p1/orders"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Approvals), parseRoute("#/projects/p1/approvals"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Memory), parseRoute("#/projects/p1/memory"))
@@ -43,11 +42,10 @@ class ProjectScopedRouteTest {
 
     @Test
     fun projectDetailRoutesCarryTheProject() {
-        assertEquals(Route.GoalDetail("g", "p1"), parseRoute("#/projects/p1/goals/g"))
         assertEquals(Route.OrderDetail("o", "p1"), parseRoute("#/projects/p1/orders/o"))
         assertEquals(Route.OrderCycles("o", "p1"), parseRoute("#/projects/p1/orders/o/cycles"))
         assertEquals(Route.RunDetail("r", "p1"), parseRoute("#/projects/p1/runs/r"))
-        for (route in listOf(Route.GoalDetail("g", "p1"), Route.OrderCycles("o", "p1"), Route.RunDetail("r", "p1"))) {
+        for (route in listOf(Route.OrderCycles("o", "p1"), Route.RunDetail("r", "p1"))) {
             assertEquals(route, parseRoute(route.toHash()), "round trip of $route")
         }
         assertEquals("#/projects/p1/orders/o/cycles", Route.OrderCycles("o", "p1").toHash())
@@ -64,7 +62,7 @@ class ProjectScopedRouteTest {
         assertTrue(parseRoute("#/projects/p1/other") is Route.Invalid)
         assertTrue(parseRoute("#/projects/p1/tasks/x") is Route.Invalid)
         assertTrue(parseRoute("#/projects/p1/orders/o/x") is Route.Invalid)
-        assertTrue(parseRoute("#/projects/p1/goals") is Route.ProjectPage)
+        assertTrue(parseRoute("#/projects/p1/goals") is Route.Invalid, "the goal page is gone")
     }
 
     @Test
@@ -77,15 +75,14 @@ class ProjectScopedRouteTest {
     @Test
     fun projectIdOfARouteIsTheProjectItBelongsTo() {
         assertEquals("p1", Route.ProjectPage("p1", NavDestination.Dashboard).projectIdOrNull)
-        assertEquals("p1", Route.GoalDetail("g", "p1").projectIdOrNull)
-        assertNull(Route.GoalDetail("g").projectIdOrNull)
+        assertEquals("p1", Route.OrderDetail("o", "p1").projectIdOrNull)
+        assertNull(Route.OrderDetail("o").projectIdOrNull)
         assertNull(Route.Page(NavDestination.Budget).projectIdOrNull)
-        assertNull(Route.Legacy(NavDestination.Goals).projectIdOrNull)
     }
 
     @Test
     fun legacyListRoutesAreResolvedLaterNotParsedAsProjectPages() {
-        assertEquals(Route.Legacy(NavDestination.Goals), parseRoute("#/goals"))
+        assertEquals(Route.Page(NavDestination.Home), parseRoute("#/goals"), "the old goal list is gone")
         assertEquals(Route.Legacy(NavDestination.Tasks), parseRoute("#/tasks"))
         assertEquals(Route.Legacy(NavDestination.Tasks), parseRoute("#/runs"))
         assertEquals(Route.Legacy(NavDestination.Approvals), parseRoute("#/approvals"))
@@ -93,7 +90,7 @@ class ProjectScopedRouteTest {
 
     @Test
     fun legacyListResolvesToTheLastChosenProjectWhenItIsStillThere() {
-        assertEquals(Route.ProjectPage("b", NavDestination.Goals), resolveLegacy(NavDestination.Goals, listOf("a", "b"), "b"))
+        assertEquals(Route.ProjectPage("b", NavDestination.Orders), resolveLegacy(NavDestination.Orders, listOf("a", "b"), "b"))
     }
 
     @Test
@@ -103,9 +100,9 @@ class ProjectScopedRouteTest {
 
     @Test
     fun legacyListWithoutAProjectGoesToTheChooser() {
-        assertEquals(Route.ProjectChooser(NavDestination.Goals), resolveLegacy(NavDestination.Goals, listOf("a", "b"), null))
+        assertEquals(Route.ProjectChooser(NavDestination.Orders), resolveLegacy(NavDestination.Orders, listOf("a", "b"), null))
         // 覚えていたプロジェクトが消えていたら、覚えを使わない。
-        assertEquals(Route.ProjectChooser(NavDestination.Goals), resolveLegacy(NavDestination.Goals, listOf("a", "b"), "z"))
+        assertEquals(Route.ProjectChooser(NavDestination.Orders), resolveLegacy(NavDestination.Orders, listOf("a", "b"), "z"))
     }
 
     @Test
@@ -116,22 +113,22 @@ class ProjectScopedRouteTest {
 
     @Test
     fun chooserHashIsTheProjectList() {
-        assertEquals("#/projects", Route.ProjectChooser(NavDestination.Goals).toHash())
+        assertEquals("#/projects", Route.ProjectChooser(NavDestination.Orders).toHash())
     }
 
     @Test
     fun aDetailWithoutAProjectTakesTheCurrentProject() {
         val current = Route.ProjectPage("p1", NavDestination.Tasks)
-        assertEquals(Route.GoalDetail("g", "p1"), Route.GoalDetail("g").withProjectOf(current))
+        assertEquals(Route.RunDetail("r", "p1"), Route.RunDetail("r").withProjectOf(current))
         assertEquals(Route.RunDetail("r", "p1"), Route.RunDetail("r").withProjectOf(current))
         assertEquals(Route.OrderCycles("o", "p1"), Route.OrderCycles("o").withProjectOf(current))
     }
 
     @Test
     fun aDetailKeepsItsOwnProjectAndOtherRoutesAreUnchanged() {
-        assertEquals(Route.GoalDetail("g", "p2"), Route.GoalDetail("g", "p2").withProjectOf(Route.ProjectPage("p1", NavDestination.Goals)))
-        assertEquals(Route.Page(NavDestination.Budget), Route.Page(NavDestination.Budget).withProjectOf(Route.ProjectPage("p1", NavDestination.Goals)))
-        assertEquals(Route.GoalDetail("g"), Route.GoalDetail("g").withProjectOf(Route.Page(NavDestination.Home)))
+        assertEquals(Route.RunDetail("r", "p2"), Route.RunDetail("r", "p2").withProjectOf(Route.ProjectPage("p1", NavDestination.Tasks)))
+        assertEquals(Route.Page(NavDestination.Budget), Route.Page(NavDestination.Budget).withProjectOf(Route.ProjectPage("p1", NavDestination.Tasks)))
+        assertEquals(Route.RunDetail("r"), Route.RunDetail("r").withProjectOf(Route.Page(NavDestination.Home)))
     }
 
     @Test
@@ -150,7 +147,7 @@ class ProjectScopedRouteTest {
 
     @Test
     fun switchingFromADetailGoesToTheListOfThatKind() {
-        assertEquals(Route.ProjectPage("p2", NavDestination.Goals), Route.GoalDetail("g", "p1").inProjectContext("p2"))
+        assertEquals(Route.ProjectPage("p2", NavDestination.Tasks), Route.RunDetail("r", "p1").inProjectContext("p2"))
         assertEquals(Route.ProjectPage("p2", NavDestination.Orders), Route.OrderCycles("o", "p1").inProjectContext("p2"))
     }
 
@@ -173,10 +170,6 @@ class ProjectScopedRouteTest {
     @Test
     fun breadcrumbOfAProjectDetailIsProjectPageAndDetail() {
         val names = mapOf("p1" to "基幹")
-        val crumbs = Route.GoalDetail("g", "p1").breadcrumbs { names[it] }
-        assertEquals(listOf("プロジェクト", "基幹", "開発目標", "g"), crumbs.map { it.label })
-        assertEquals(Route.ProjectPage("p1", NavDestination.Goals), crumbs[2].route)
-
         val cycles = Route.OrderCycles("o", "p1").breadcrumbs { names[it] }
         assertEquals(listOf("プロジェクト", "基幹", "order", "o", "cycles"), cycles.map { it.label })
         assertEquals(Route.OrderDetail("o", "p1"), cycles[3].route)

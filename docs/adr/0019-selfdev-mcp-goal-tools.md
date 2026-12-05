@@ -1,5 +1,7 @@
 # ADR 0019: Goal の投入と中止を MCP からも行えるようにするか(提案。段階導入、既定 off)
 
+> **注記(2026-12-03): 本文の MCP ツール名 `kivra_goal_*` は `kivra_task_*` に改名済み**(開発目標機能の削除に伴い、タスク投入・タスク中止を MCP から行えるようにした)。また、本文の旧 Goal API(`/api/selfdev/goals*`)と Compose 版の Goal フォームは削除済み。本文は当時の記録として残す。
+
 > 注記(2026-11-09): 旧 vanilla UI(`/ui`、`kivra-app/src/main/resources/ui/`)は撤去済み。現在の画面は Compose UI(`/ui/compose`)。本文の旧 UI への記述は当時の記録として残す。 ADR 0011 の「Goal の入力は `/ui` の Goal フォームだけ」は、現在は Compose 版の Goal フォームを指す。
 
 - ステータス: 提案(Proposed)。ユーザーの承認待ち。承認まで実装は始めない

@@ -29,25 +29,24 @@ class RouteTest {
     @Test
     fun detailRoutesWithoutAProjectParseTheirIds() {
         assertEquals(Route.RunDetail("r1"), parseRoute("#/runs/r1"))
-        assertEquals(Route.GoalDetail("g1"), parseRoute("#/goals/g1"))
         assertEquals(Route.OrderDetail("o1"), parseRoute("#/orders/o1"))
         assertEquals(Route.OrderCycles("o1"), parseRoute("#/orders/o1/cycles"))
     }
 
     @Test
     fun queryStringIsIgnored() {
-        assertEquals(Route.GoalDetail("g1"), parseRoute("#/goals/g1?x=1"))
+        assertEquals(Route.OrderDetail("o1"), parseRoute("#/orders/o1?x=1"))
     }
 
     @Test
     fun percentEncodedIdIsDecoded() {
-        assertEquals(Route.GoalDetail("a b"), parseRoute("#/goals/a%20b"))
+        assertEquals(Route.OrderDetail("a b"), parseRoute("#/orders/a%20b"))
     }
 
     @Test
     fun brokenEncodingOrExtraSegmentIsInvalid() {
-        assertTrue(parseRoute("#/goals/%ZZ") is Route.Invalid)
-        assertTrue(parseRoute("#/goals/g1/extra") is Route.Invalid)
+        assertTrue(parseRoute("#/orders/%ZZ") is Route.Invalid)
+        assertTrue(parseRoute("#/orders/o1/extra") is Route.Invalid)
         assertTrue(parseRoute("#/orders/o1/cycles/x") is Route.Invalid)
     }
 
@@ -60,7 +59,7 @@ class RouteTest {
             Route.Page(NavDestination.Projects),
             Route.Page(NavDestination.Budget),
             Route.RunDetail("r 1"),
-            Route.GoalDetail("g/1"),
+            Route.RunDetail("r/1"),
             Route.OrderDetail("o1"),
             Route.OrderCycles("o1"),
         )
@@ -74,7 +73,7 @@ class RouteTest {
         assertEquals("#/", Route.Page(NavDestination.Home).toHash())
         assertEquals("#/budget", Route.Page(NavDestination.Budget).toHash())
         assertEquals("#/projects", Route.Page(NavDestination.Projects).toHash())
-        assertEquals("#/goals/g%2F1", Route.GoalDetail("g/1").toHash())
+        assertEquals("#/runs/r%2F1", Route.RunDetail("r/1").toHash())
         assertEquals("#/orders/o1/cycles", Route.OrderCycles("o1").toHash())
     }
 

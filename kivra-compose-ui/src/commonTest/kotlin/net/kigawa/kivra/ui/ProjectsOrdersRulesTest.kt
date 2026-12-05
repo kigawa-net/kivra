@@ -226,31 +226,6 @@ class ProjectsOrdersRulesTest {
         assertFalse(viewer.can(GatedOperation.CREATE_ORDER))
     }
 
-    // ---- Goal の再計画 ----
-
-    @Test
-    fun replanIsOfferedOnlyForABlockedPlanFailure() {
-        assertTrue(canReplanGoal("BLOCKED", "PLAN_INVALID"))
-        assertTrue(canReplanGoal("BLOCKED", "PLAN_BUDGET_HOLD"))
-        assertTrue(canReplanGoal("BLOCKED", "PLAN_CALL_FAILED"))
-        assertFalse(canReplanGoal("BLOCKED", "PR_NOT_FOUND"))
-        assertFalse(canReplanGoal("BLOCKED", null))
-        assertFalse(canReplanGoal("PENDING_APPROVAL", "PLAN_INVALID"))
-    }
-
-    @Test
-    fun replanPermissionIsGoalWrite() {
-        assertTrue(operator.can(GatedOperation.REPLAN_GOAL))
-        assertFalse(viewer.can(GatedOperation.REPLAN_GOAL))
-    }
-
-    @Test
-    fun replanFailureTextsAreFixedByStatus() {
-        assertEquals("通信に失敗しました。もう一度お試しください。", replanFailureText(null))
-        assertTrue(replanFailureText(409).contains("状態が変わっていました"))
-        assertEquals("見つかりません（既に消えたか、ID が違います）。", replanFailureText(404))
-        assertEquals("結果を確認できませんでした。一覧を読み直してください。", replanFailureText(500))
-    }
 
     // ---- 経路と項目 ----
 

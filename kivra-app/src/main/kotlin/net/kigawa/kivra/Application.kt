@@ -80,10 +80,10 @@ import net.kigawa.kivra.routes.configureProjectRoutes
 import net.kigawa.kivra.routes.configureClaudeAccountRoutes
 import net.kigawa.kivra.routes.configureRunViewRoutes
 import net.kigawa.kivra.routes.PermissionGuard
-import net.kigawa.kivra.routes.SelfDevGoalRouteDeps
+import net.kigawa.kivra.routes.SelfDevAutopilotRouteDeps
+import net.kigawa.kivra.routes.configureSelfDevAutopilotRoutes
 import net.kigawa.kivra.routes.configureSelfDevAdminRoutes
 import net.kigawa.kivra.routes.SelfDevMemoryRouteDeps
-import net.kigawa.kivra.routes.configureSelfDevGoalRoutes
 import net.kigawa.kivra.routes.configureSelfDevMemoryRoutes
 import net.kigawa.kivra.routes.SelfDevAssigneeRouteDeps
 import net.kigawa.kivra.routes.configureSelfDevAssigneeRoutes
@@ -280,7 +280,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             )
         }
     }
-    // The roles (ADR 0020, PR 3a/3b/3c): off by default, and then the assignee store is not created or read. The order routes, the goal and memory routes (3b) and the REST routes of PR 3c (Task API, selfdev, budget and run admin, run views, execution) use the guard.
+    // The roles (ADR 0020, PR 3a/3b/3c): off by default, and then the assignee store is not created or read. The order routes, the memory routes (3b) and the REST routes of PR 3c (Task API, selfdev, budget and run admin, run views, execution) use the guard.
     val rolesSettings = RolesSettings.fromEnv(env, orderSettings, aiPrincipal)
     val assigneeRepo = if (rolesSettings.mode == PermissionMode.OFF) null else SelfDevAssigneeRepository(database)
     // Seeding runs before the permission service is built. A failure fails the startup: with the roles on, an unseeded store can make a stop unapprovable.
@@ -295,7 +295,7 @@ internal fun Application.appModule(env: Map<String, String>) {
         ),
     )
     // The autopilot's operator API (ADR 0011 section 1). Registered with the Task API identity, so the OIDC operator role is required. Its
-    // agent-role setting is read only while the autopilot is enabled. Every goal endpoint answers 503 while it is disabled.
+    // agent-role setting is read only while the autopilot is enabled.
     val operatorVerifier = if (taskApiIdentity != null) {
         resolveOperatorVerifier(env, if (autopilotSettings.enabled) requiredAgentRole(env) else null)
     } else {
@@ -316,8 +316,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     // While the autopilot is disabled, every endpoint answers 503 AUTOPILOT_DISABLED.
     // The autopilot dispatcher is built below (it needs the orders); the status route reads it through this holder.
     val autopilotDispatcherHolder = arrayOfNulls<AutopilotDispatcher>(1)
-    val goalRoutes = operatorVerifier?.let { verifier ->
-        SelfDevGoalRouteDeps(
+    val autopilotRoutes = operatorVerifier?.let { verifier ->
+        SelfDevAutopilotRouteDeps(
             operators = verifier,
             autopilot = autopilotSettings,
             targetRepo = selfDevSettings.config?.repo?.let { "${it.owner}/${it.repo}" },
@@ -351,7 +351,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     val memoryRoutes = operatorVerifier?.let { verifier ->
         SelfDevMemoryRouteDeps(operators = verifier, memory = memoryRepo, aiPrincipal = aiPrincipal, projects = projectRepo, guard = permissionGuard)
     }
-    // The order routes (ADR 0015 stage 1). Registered only when the orders are on; the operator check is the same as the goal routes'.
+    // The order routes (ADR 0015 stage 1). Registered only when the orders are on.
     // The project chat's action proposals (ADR 0023): shared by the chat read (the proposer) and the order routes (confirm and dismiss).
     val projectChatActions = net.kigawa.kivra.db.ProjectChatActionRepository(database)
     val projectMembers = ProjectMemberRepository(database, java.time.Clock.systemUTC())
@@ -797,7 +797,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
             configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
             configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo)
-            if (goalRoutes != null) configureSelfDevGoalRoutes(goalRoutes)
+            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes)
             if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes)
             if (orderRoutes != null) configureSelfDevOrderRoutes(orderRoutes)
             if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes)

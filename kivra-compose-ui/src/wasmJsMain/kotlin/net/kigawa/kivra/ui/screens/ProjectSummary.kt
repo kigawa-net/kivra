@@ -71,13 +71,6 @@ private suspend fun loadUnassignedSummary(): ProjectSummary {
     } catch (e: Exception) {
         null
     }
-    val goals = try {
-        unavailableAsEmpty { ApiClient.getGoals(UNASSIGNED_PROJECT_ID) }.size
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        null
-    }
     val orders = try {
         unavailableAsEmpty { ApiClient.getOrders(UNASSIGNED_PROJECT_ID) }.size
     } catch (e: CancellationException) {
@@ -86,7 +79,7 @@ private suspend fun loadUnassignedSummary(): ProjectSummary {
         null
     }
     val byState = runs?.groupingBy { it.state }?.eachCount()?.mapValues { it.value.toLong() }
-    val counts = listOf(runs?.size, approvals, goals, orders)
+    val counts = listOf(runs?.size, approvals, orders)
     return ProjectSummary(
         approvals = approvals,
         running = byState?.let { runningCountOf(it) },

@@ -166,7 +166,7 @@ class ProjectReadScopeTest {
     /** The routes that read the projects, on one application, with the given guard. */
     private fun ApplicationTestBuilder.setUp(db: TestDb, fx: Fixture, guard: PermissionGuard) {
         val autopilot = enabledAutopilot()
-        val goals = SelfDevGoalRouteDeps(
+        val autopilotRoutes = SelfDevAutopilotRouteDeps(
             operators = StubAuth, autopilot = autopilot, targetRepo = TARGET, operations = SelfDevOperatorRepository(db.database),
             projects = fx.projects, control = SelfDevAutopilotControlRepository(db.database), aiPrincipal = AI, guard = guard,
         )
@@ -191,7 +191,7 @@ class ProjectReadScopeTest {
                 )
                 configureRunViewRoutes(db.runs, identity, SelfDevSettings.disabled(), guard, fx.projects)
                 configureTaskApiRoutes(db.runs, identity, guard = guard, projectRepo = fx.projects)
-                configureSelfDevGoalRoutes(goals)
+                configureSelfDevAutopilotRoutes(autopilotRoutes)
                 configureSelfDevOrderRoutes(orders)
                 configureSelfDevMemoryRoutes(memory)
             }
@@ -381,14 +381,13 @@ class ProjectReadScopeTest {
         val fx = Fixture(db)
         testApplication {
             setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
-            val goals = get("/api/selfdev/goals", MEMBER).text()
-            assertTrue(fx.goalAlpha in goals)
-            assertFalse(fx.goalBeta in goals)
-            assertTrue(fx.goalAlpha in get("/api/projects/${fx.alpha}/tasks", MEMBER).text())
+            val tasks = get("/api/projects/${fx.alpha}/tasks", MEMBER).text()
+            assertTrue(fx.goalAlpha in tasks)
+            assertFalse(fx.goalBeta in tasks)
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/tasks", MEMBER).status, "the alias of Beta")
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/tasks", OUTSIDER).status, "the alias of Beta, outsider")
-            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/goals/${fx.goalBeta}", MEMBER).status)
-            assertEquals(HttpStatusCode.OK, get("/api/selfdev/goals/${fx.goalAlpha}", MEMBER).status)
+            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/tasks/${fx.goalBeta}", MEMBER).status)
+            assertEquals(HttpStatusCode.OK, get("/api/selfdev/tasks/${fx.goalAlpha}", MEMBER).status)
 
             val orders = get("/api/selfdev/orders", MEMBER).text()
             assertTrue(fx.orderAlpha in orders)
@@ -428,7 +427,7 @@ class ProjectReadScopeTest {
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.alpha}", MEMBER).status)
             assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/orders/${fx.orderAlpha}", MEMBER).status)
             assertFalse(get("/api/admin/runs?limit=100", MEMBER).text().contains("runId"))
-            assertFalse(get("/api/selfdev/goals", MEMBER).text().contains(fx.goalAlpha))
+            assertFalse(get("/api/projects/${fx.alpha}/tasks", MEMBER).text().contains(fx.goalAlpha))
             // The global ADMIN does not ask the store.
             assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.alpha}", ADMIN).status)
         }

@@ -35,7 +35,6 @@ class PermissionsTest {
     private val table: Map<Permission, String> = mapOf(
         Permission.READ to "YYYYYY",
         Permission.READ_TEXT to "YYNNNN",
-        Permission.GOAL_STOP to "YYNNNN",
         Permission.ORDER_MANAGE to "YYNNNN",
         Permission.ORDER_ASSIGN to "YYNNNN",
         Permission.STOP_REQUEST to "YYYYNN",

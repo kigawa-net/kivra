@@ -74,6 +74,10 @@ class RolesCoverageArchitectureTest {
         "GET /api/admin/runs/{runId}/execution/events" to Permission.READ,
         "GET /api/admin/runs/{runId}/execution/stream" to Permission.READ,
         "GET /api/admin/budget/status" to Permission.READ,
+        // Claude アカウントの登録 (V68, ADR 0010 追補 9): the settings screen adds and removes the named accounts the proxy routes.
+        "GET /api/claude-accounts" to Permission.ORDER_MANAGE,
+        "PUT /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
+        "DELETE /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
         "GET /api/admin/budget/fx" to Permission.READ,
         "POST /api/admin/budget/acknowledge" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release" to Permission.BUDGET_OVERRIDE,
@@ -171,6 +175,8 @@ class RolesCoverageArchitectureTest {
             "POST /api/agent/v1/attempts/{attemptId}/result",
             "POST /api/agent/v1/attempts/{attemptId}/events",
             "GET /api/agent/v1/attempts/{attemptId}/status",
+            // ADR 0010 追補 9: the proxy reads the named Claude accounts, authenticated by the agent token like the other agent routes.
+            "GET /api/agent/v1/claude-accounts",
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")
@@ -335,6 +341,8 @@ class RolesCoverageArchitectureTest {
         "routes/RunViewRoutes.kt" to 3,
         "routes/SelfDevRoutes.kt" to 3,
         "routes/SelfDevAdminRoutes.kt" to 3,
+        // ADR 0010 追補 9: the Claude account registry resolves the Task API identity once per handler.
+        "routes/ClaudeAccountRoutes.kt" to 1,
         "routes/BudgetAdminRoutes.kt" to 3,
         "routes/RunExecutionRoutes.kt" to 1,
         "routes/AgentApiRoutes.kt" to 1,

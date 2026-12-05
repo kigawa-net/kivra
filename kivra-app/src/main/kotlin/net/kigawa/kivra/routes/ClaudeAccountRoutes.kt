@@ -8,7 +8,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.put
-import io.ktor.server.routing.route
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,66 +54,65 @@ internal fun Route.configureClaudeAccountRoutes(
         return principal
     }
 
-    suspend fun ApplicationCall.permitOr403(principal: String, route: String): Boolean {
-        if (guard.permits(principal, Permission.ORDER_MANAGE, route)) return true
+    // The permission is named in each handler (the roles coverage test reads the registration's body for its first `Permission.X` and
+    // compares it with the row of ROUTE_PERMISSIONS); this only answers the refusal.
+    suspend fun ApplicationCall.refuse() {
         respond(HttpStatusCode.Forbidden, ClaudeAccountError("forbidden"))
-        return false
     }
 
-    route("/api/claude-accounts") {
-        get {
-            val principal = call.principalOr401() ?: return@get
-            if (!call.permitOr403(principal, "claude_accounts_get")) return@get
-            val registered = repo.list().map {
-                ClaudeAccountEntry(
-                    it.accountId, it.label, it.federationRuleId, it.organizationId, it.serviceAccountId, it.workspaceId, true,
-                )
-            }
-            val registeredIds = registered.map { it.id }.toSet()
-            val seed = catalog.available().filter { it.id !in registeredIds }.map {
-                ClaudeAccountEntry(it.id, it.label, null, null, null, null, false)
-            }
-            call.respond(ClaudeAccountListResponse((registered + seed).sortedBy { it.id }))
+    // The paths are written in full: the roles coverage test reads a registration's own path, so a nested route() would hide it.
+    get("/api/claude-accounts") {
+        val principal = call.principalOr401() ?: return@get
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "claude_accounts_get")) return@get call.refuse()
+        val registered = repo.list().map {
+            ClaudeAccountEntry(
+                it.accountId, it.label, it.federationRuleId, it.organizationId, it.serviceAccountId, it.workspaceId, true,
+            )
         }
+        val registeredIds = registered.map { it.id }.toSet()
+        val seed = catalog.available().filter { it.id !in registeredIds }.map {
+            ClaudeAccountEntry(it.id, it.label, null, null, null, null, false)
+        }
+        call.respond(ClaudeAccountListResponse((registered + seed).sortedBy { it.id }))
+    }
 
-        put("/{accountId}") {
-            val principal = call.principalOr401() ?: return@put
-            if (!call.permitOr403(principal, "claude_accounts_put")) return@put
-            if (!call.requireJsonSameOrigin()) return@put
-            val accountId = call.pathParam("accountId") ?: return@put call.respond(HttpStatusCode.NotFound)
-            val body = runCatching { call.receive<JsonObject>() }.getOrNull()
-                ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_body"))
-            if (!CLAUDE_ACCOUNT_ID_PATTERN.matches(accountId) || accountId.contains("sk-ant-")) {
-                return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_account_id"))
-            }
-            val label = body.stringField("label") ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_label"))
-            if (label.isBlank() || label.length > MAX_LABEL) {
-                return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_label"))
-            }
-            val federation = body.wifField("federation_rule_id")
-                ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_federation_rule_id"))
-            val organization = body.wifField("organization_id")
-                ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_organization_id"))
-            val serviceAccount = body.wifField("service_account_id")
-                ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_service_account_id"))
-            val workspace = body.wifField("workspace_id")
-                ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_workspace_id"))
-            repo.put(accountId, label, federation, organization, serviceAccount, workspace)
-            call.respond(HttpStatusCode.NoContent)
+    put("/api/claude-accounts/{accountId}") {
+        val principal = call.principalOr401() ?: return@put
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "claude_accounts_put")) return@put call.refuse()
+        if (!call.requireJsonSameOrigin()) return@put
+        val accountId = call.pathParam("accountId") ?: return@put call.respond(HttpStatusCode.NotFound)
+        val body = runCatching { call.receive<JsonObject>() }.getOrNull()
+            ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_body"))
+        if (!CLAUDE_ACCOUNT_ID_PATTERN.matches(accountId) || accountId.contains("sk-ant-")) {
+            return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_account_id"))
         }
+        val label = body.stringField("label") ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_label"))
+        if (label.isBlank() || label.length > MAX_LABEL) {
+            return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_label"))
+        }
+        val federation = body.wifField("federation_rule_id")
+            ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_federation_rule_id"))
+        val organization = body.wifField("organization_id")
+            ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_organization_id"))
+        val serviceAccount = body.wifField("service_account_id")
+            ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_service_account_id"))
+        val workspace = body.wifField("workspace_id")
+            ?: return@put call.respond(HttpStatusCode.BadRequest, ClaudeAccountError("invalid_workspace_id"))
+        repo.put(accountId, label, federation, organization, serviceAccount, workspace)
+        call.respond(HttpStatusCode.NoContent)
+    }
 
-        delete("/{accountId}") {
-            val principal = call.principalOr401() ?: return@delete
-            if (!call.permitOr403(principal, "claude_accounts_delete")) return@delete
-            if (!call.requireJsonSameOrigin()) return@delete
-            val accountId = call.pathParam("accountId") ?: return@delete call.respond(HttpStatusCode.NotFound)
-            if (catalog.available().any { it.id == accountId } && repo.get(accountId) == null) {
-                // The environment seed is read-only here: it is removed from the deployment, not from the screen.
-                return@delete call.respond(HttpStatusCode.Conflict, ClaudeAccountError("seed_account"))
-            }
-            if (!repo.delete(accountId)) return@delete call.respond(HttpStatusCode.NotFound)
-            call.respond(HttpStatusCode.NoContent)
+    delete("/api/claude-accounts/{accountId}") {
+        val principal = call.principalOr401() ?: return@delete
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "claude_accounts_delete")) return@delete call.refuse()
+        if (!call.requireJsonSameOrigin()) return@delete
+        val accountId = call.pathParam("accountId") ?: return@delete call.respond(HttpStatusCode.NotFound)
+        if (catalog.available().any { it.id == accountId } && repo.get(accountId) == null) {
+            // The environment seed is read-only here: it is removed from the deployment, not from the screen.
+            return@delete call.respond(HttpStatusCode.Conflict, ClaudeAccountError("seed_account"))
         }
+        if (!repo.delete(accountId)) return@delete call.respond(HttpStatusCode.NotFound)
+        call.respond(HttpStatusCode.NoContent)
     }
 }
 

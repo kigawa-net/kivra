@@ -27,7 +27,7 @@ class FxRateRefresherTest {
     }
 
     private fun TestDb.refresher(rates: FxRates, source: FxQuoteSource) =
-        FxRateRefresher(envConfig = env, store = DbFxRateStore(database), rates = rates, source = source, clock = clock)
+        FxRateRefresher(envConfig = env, store = DbFxRateStore(database), rates = rates, source = source, clock = this@FxRateRefresherTest.clock)
 
     @Test
     fun `a fresh quote is stored and applied`() = TestDb().use { db ->
@@ -67,8 +67,10 @@ class FxRateRefresherTest {
     @Test
     fun `a quote dated in the future or too far in the past is refused`() = TestDb().use { db ->
         val rates = FxRates(env)
-        assertNull(db.refresher(rates, rateSource(FxQuote(BigDecimal("155"), LocalDate.parse("2026-12-05")))).refreshOnce())
-        assertNull(db.refresher(rates, rateSource(FxQuote(BigDecimal("155"), LocalDate.parse("2026-11-01")))).refreshOnce())
+        // Dates relative to the fixed clock, so the test does not rot as the real date advances.
+        val today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)
+        assertNull(db.refresher(rates, rateSource(FxQuote(BigDecimal("155"), today.plusDays(1)))).refreshOnce())
+        assertNull(db.refresher(rates, rateSource(FxQuote(BigDecimal("155"), today.minusDays(10)))).refreshOnce())
         assertEquals(BigDecimal("150"), rates.current().usdJpyRate)
         assertNull(DbFxRateStore(db.database).latest())
     }

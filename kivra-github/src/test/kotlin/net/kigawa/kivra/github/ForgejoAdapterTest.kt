@@ -212,4 +212,19 @@ class ForgejoAdapterTest {
         assertEquals(true, view.mergeable)
         assertEquals("clean", view.mergeableState)
     }
+
+    @Test
+    fun `listPullRequestFiles maps Gitea's changed status to modified`() = runTest {
+        val f = ForgejoFake {
+            respond(
+                """[{"filename":"a.kt","status":"changed","additions":2,"deletions":1},
+                    {"filename":"b.kt","status":"added","additions":3,"deletions":0},
+                    {"filename":"c.kt","status":"removed","additions":0,"deletions":4}]""",
+                HttpStatusCode.OK,
+                F_JSON,
+            )
+        }
+        val files = assertIs<GitHubResult.Success<PullRequestFiles>>(f.adapter.listPullRequestFiles(F_REPO, 7)).value
+        assertEquals(listOf("modified", "added", "removed"), files.files.map { it.status })
+    }
 }

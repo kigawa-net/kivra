@@ -93,13 +93,17 @@ jobs:
           context: ./
           file: Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
+          # 証明・SBOM を付けない。レジストリ cache の書き出しを軽くし、共有 dind での停滞を避ける。
+          provenance: false
+          sbom: false
           tags: ${{ env.dockerRepository }}/${{ env.name }}:${{ steps.tag.outputs.tag }}
           # Forgejo の共有 dind は 5 分ごとに `docker builder prune` でローカル cache を消すため、
           # GitHub 専用の type=gha では cache が効かず毎回 Gradle を取り直して不安定になる。
           # Harbor(公開 project)の registry cache を使い、dind をまたいで cache を持ち運ぶ。
           # PR では push しないので cache-to は空にする(読み取りだけ)。
+          # mode=min にする: mode=max は中間ステージの layer まで書き出し、cache の export が数十分止まることがある。
           cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ env.name }}:buildcache
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.kigawa.net/library/kivra:buildcache,mode=max' || '' }}
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.kigawa.net/library/kivra:buildcache,mode=min' || '' }}
 
   # kivra-agent 関連の 3 イメージ(エージェント本体、実行用、egress プロキシ)。build と同じ方式・同じ認証・同じ条件で
   # ビルドし、push する。deploy-dev には依存しない(dev のマニフェストへの反映は別の作業で行う)。
@@ -197,11 +201,13 @@ jobs:
           file: ${{ matrix.file }}
           build-contexts: ${{ matrix.build_contexts }}
           push: ${{ github.event_name != 'pull_request' }}
+          provenance: false
+          sbom: false
           tags: ${{ env.dockerRepository }}/${{ matrix.name }}:${{ steps.tag.outputs.tag }}
           # イメージごとに cache の ref を分け、3 つのビルドが互いの cache を上書きしないようにする。
           # dind の prune で消えないよう、Harbor の registry cache を使う(PR は読み取りのみ)。
           cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ matrix.name }}:buildcache
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=harbor.kigawa.net/library/{0}:buildcache,mode=max', matrix.name) || '' }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=harbor.kigawa.net/library/{0}:buildcache,mode=min', matrix.name) || '' }}
 
   # main への push(または main での手動実行)で dev 環境へデプロイ。
   # 直接 push ではなく、manifest repo に更新 PR を作成・更新する(main は保護されているため。ai-scheduler の PR #12 と同じ形)。

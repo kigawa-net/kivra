@@ -82,7 +82,9 @@ object PrReviewPrompt {
         nonce: String,
         callTimeout: Duration,
     ): ModelRequest = ModelRequest(
-        requestId = "prreview-$number-$headSha",
+        // The ledger seals a requestId for good, and a review may be retried for the same head (a redacted retry, a new prompt). The
+        // nonce makes each attempt a new request, so a retry is never refused as REQUEST_ID_REUSED, while the head stays in the id.
+        requestId = "prreview-$number-$headSha-${nonce.take(8)}",
         principal = SELF_DEV_PR_REVIEWER_PRINCIPAL,
         purpose = Purpose.REVIEW,
         messages = listOf(Message(Role.SYSTEM, SYSTEM), Message(Role.USER, user(task, diff, nonce))),

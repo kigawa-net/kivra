@@ -64,4 +64,32 @@ class PrReviewPromptTest {
         )
         assertTrue(SecretScan().detects(request))
     }
+
+    @Test
+    fun `a path the gateway would refuse is redacted before the call`() {
+        val path = "a/kivra-app/src/test/kotlin/net/kigawa/kivra/selfdev/review/Example2Test.kt"
+        val risky = buildString {
+            appendLine("diff --git $path b/$path")
+            appendLine("--- $path")
+            appendLine("+++ b/$path")
+            appendLine("@@ -1 +1 @@")
+            appendLine("-old")
+            appendLine("+new")
+        }
+        assertTrue(SecretScan().detectsText(path), "the fixture path must be one the gateway refuses")
+        val safe = PrReviewPrompt.safeDiff(risky)
+        assertFalse(SecretScan().detectsText(safe), "the redacted diff must pass the same rule")
+        assertTrue(safe.contains("+new"), "the review still sees the code lines")
+        val request = PrReviewPrompt.request(
+            number = 9,
+            headSha = "a".repeat(40),
+            model = "review-test-model",
+            budgetScopes = listOf("default"),
+            task = task,
+            diff = risky,
+            nonce = PrReviewPrompt.newNonce(),
+            callTimeout = Duration.ofSeconds(30),
+        )
+        assertFalse(SecretScan().detects(request))
+    }
 }

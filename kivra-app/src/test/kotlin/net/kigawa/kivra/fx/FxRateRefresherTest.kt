@@ -81,4 +81,15 @@ class FxRateRefresherTest {
         assertNull(db.refresher(rates, failingSource()).refreshOnce())
         assertEquals(BigDecimal("150"), rates.current().usdJpyRate)
     }
+
+    @Test
+    fun `a quote exactly five days old is accepted and six days old is refused`() = TestDb().use { db ->
+        val rates = FxRates(env)
+        val today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)
+        // The bound is "more than five days old", so exactly five days is still accepted.
+        val five = FxQuote(BigDecimal("155"), today.minusDays(5))
+        assertEquals(five, db.refresher(rates, rateSource(five)).refreshOnce())
+        val six = FxQuote(BigDecimal("160"), today.minusDays(6))
+        assertNull(db.refresher(rates, rateSource(six)).refreshOnce())
+    }
 }

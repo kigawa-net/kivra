@@ -723,10 +723,21 @@ class ForgejoAdapter(
         delegate.getCompareFiles(repo, base, head)
 
     override suspend fun listPullRequestFiles(repo: RepoRef, number: Int): GitHubResult<PullRequestFiles> =
-        delegate.listPullRequestFiles(repo, number)
+        when (val r = delegate.listPullRequestFiles(repo, number)) {
+            is GitHubResult.Success -> GitHubResult.Success(
+                r.value.copy(files = r.value.files.map { it.copy(status = fileStatus(it.status)) }),
+            )
+            else -> r
+        }
 
     override suspend fun closePullRequest(repo: RepoRef, number: Int): GitHubResult<Unit> =
         delegate.closePullRequest(repo, number)
+
+    /**
+     * Gitea names a modified file `changed`, while GitHub and the auto-merge decision use `modified`. Without this the automatic merge
+     * refuses every pull request that edits a file (STATUS_NOT_ALLOWED) instead of only refusing deleted, renamed and copied ones.
+     */
+    private fun fileStatus(status: String): String = if (status == "changed") "modified" else status
 
     /** A non-reversible fingerprint for diagnostics: the first 12 hex chars of SHA-256. Never the token itself. */
     private fun tokenFingerprint(token: String): String =

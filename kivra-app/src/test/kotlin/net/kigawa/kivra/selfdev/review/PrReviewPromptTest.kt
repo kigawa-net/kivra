@@ -3,6 +3,7 @@ package net.kigawa.kivra.selfdev.review
 import java.time.Duration
 import net.kigawa.kivra.modelgateway.SecretScan
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -91,5 +92,22 @@ class PrReviewPromptTest {
             callTimeout = Duration.ofSeconds(30),
         )
         assertFalse(SecretScan().detects(request))
+    }
+
+    @Test
+    fun `each attempt gets a new requestId so a retry is not refused as reused`() {
+        fun request() = PrReviewPrompt.request(
+            number = 60,
+            headSha = "b".repeat(40),
+            model = "review-test-model",
+            budgetScopes = listOf("default"),
+            task = task,
+            diff = diff,
+            nonce = PrReviewPrompt.newNonce(),
+            callTimeout = Duration.ofSeconds(30),
+        )
+        val ids = List(5) { request().requestId }
+        assertTrue(ids.all { it.startsWith("prreview-60-") }, "the head stays in the id")
+        assertEquals(ids.size, ids.toSet().size, "every attempt has its own requestId")
     }
 }

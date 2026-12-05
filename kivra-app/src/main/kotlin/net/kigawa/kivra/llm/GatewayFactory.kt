@@ -9,6 +9,7 @@ import net.kigawa.kivra.modelgateway.BoundCredentialSource
 import net.kigawa.kivra.modelgateway.CostConverter
 import net.kigawa.kivra.modelgateway.CredentialBinding
 import net.kigawa.kivra.modelgateway.FxConfig
+import net.kigawa.kivra.modelgateway.FxRates
 import net.kigawa.kivra.modelgateway.ModelGateway
 import net.kigawa.kivra.modelgateway.ModelProvider
 import net.kigawa.kivra.modelgateway.ModelRegistry
@@ -29,6 +30,8 @@ object GatewayFactory {
         database: Database,
         fx: FxConfig,
         env: Map<String, String>,
+        /** The rate in force, swapped by the automatic refresher. Null keeps [fx] only (the previous behaviour). */
+        fxRates: FxRates? = null,
     ): ModelGateway {
         val localProviders = registry.providers.values.filter { it.adapter == OPENAI_ADAPTER }
         check(localProviders.size <= 1) { "at most one openai-adapter provider is supported" }
@@ -47,7 +50,7 @@ object GatewayFactory {
             budget = budget,
             ledger = DbRequestLedger(database),
             devAllowInMemoryLedger = false,
-            costConverter = CostConverter(fx),
+            costConverter = if (fxRates != null) CostConverter(fx, configProvider = { fxRates.current() }) else CostConverter(fx),
         )
     }
 }

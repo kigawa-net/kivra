@@ -100,24 +100,32 @@ data class YenConversion(val amount: BigDecimal, val evidence: String)
  * the rate is missing or outside [MIN_RATE, MAX_RATE], the rate is absent or older than [FxConfig.maxAgeDays], or the
  * as-of is in the future.
  */
-class CostConverter(private val config: FxConfig, private val clock: Clock = Clock.systemUTC()) {
+class CostConverter(
+    private val config: FxConfig,
+    private val clock: Clock = Clock.systemUTC(),
+    /** When set, the settings are read on every conversion (the refresher swaps them). Keeps the constructor's [config] as the seed. */
+    private val configProvider: (() -> FxConfig)? = null,
+) {
+    private fun fx(): FxConfig = configProvider?.invoke() ?: config
+
     fun toYen(amount: BigDecimal, currency: String, now: Instant = clock.instant()): YenConversion? {
-        val taxFactor = BigDecimal.ONE + config.taxMarginRatio
+        val cfg = fx()
+        val taxFactor = BigDecimal.ONE + cfg.taxMarginRatio
         return when (currency) {
             YEN -> YenConversion(
                 roundUp(amount * taxFactor),
-                "fx=none taxMargin=${config.taxMarginRatio.toPlainString()}",
+                "fx=none taxMargin=${cfg.taxMarginRatio.toPlainString()}",
             )
             "USD" -> {
-                val rate = config.usdJpyRate ?: return null
+                val rate = cfg.usdJpyRate ?: return null
                 if (rate < MIN_RATE || rate > MAX_RATE) return null
-                val asOf = config.fxAsOf ?: return null
-                if (asOf.isAfter(now) || Duration.between(asOf, now) > Duration.ofDays(config.maxAgeDays)) return null
-                val fxFactor = BigDecimal.ONE + config.fxMarginRatio
+                val asOf = cfg.fxAsOf ?: return null
+                if (asOf.isAfter(now) || Duration.between(asOf, now) > Duration.ofDays(cfg.maxAgeDays)) return null
+                val fxFactor = BigDecimal.ONE + cfg.fxMarginRatio
                 YenConversion(
                     roundUp(amount * rate * fxFactor * taxFactor),
-                    "fx=USD/JPY:${rate.toPlainString()} fxMargin=${config.fxMarginRatio.toPlainString()} " +
-                        "taxMargin=${config.taxMarginRatio.toPlainString()} fxAsOf=$asOf",
+                    "fx=USD/JPY:${rate.toPlainString()} fxMargin=${cfg.fxMarginRatio.toPlainString()} " +
+                        "taxMargin=${cfg.taxMarginRatio.toPlainString()} fxAsOf=$asOf",
                 )
             }
             else -> null

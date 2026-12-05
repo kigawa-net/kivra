@@ -30,7 +30,7 @@
 | recl | `kivra-memory`(`ReclAdapter`、`ReclConfig`) | recl #4 #14 #16 #20 #21 #32 #37 #56 #59 は OPEN | **無効**(未結線、`ReclConfig.mutationsEnabled=false`)。Trusted Principal は UNSUPPORTED |
 | ai-scheduler | `kivra-scheduler`(`AiSchedulerAdapter`) | ai-scheduler #29 #30 #42 #61 は OPEN(#17 は CLOSED) | **無効**(未結線)。Provider Dispatch は UNSUPPORTED |
 | fusha-task | `kivra-fusha-task`(`FushaTaskAdapter`)、`kivra-fusha-poller`(`StatusMapping`) | Kivra #26 #27 #28 は OPEN。fusha-task 側の Issue 番号は**未確認**(閲覧権限・実名を要確認) | **無効**(読み取り専用。状態書き戻しは `writeEnabled=false`、書き込みは UNSUPPORTED) |
-| GitHub | `kivra-github`(`HttpGitHubAdapter`、`GitHubPrMergeAuthority`) | Kivra #34(M3 アダプタ)、#49 #50 #53(M8 設計)は OPEN | **無効**(未結線)。Merge は Kivra に存在せず、人間のみ(#50 で扱う) |
+| GitHub | `kivra-github`(`HttpGitHubAdapter`、`ForgejoAdapter`、`GitHubPrMergeAuthority`) | Kivra #34(M3 アダプタ)、#49 #50 #53(M8 設計)は OPEN | **無効**(未結線)。Merge は Kivra に存在せず、人間のみ(#50 で扱う)。自己開発の書き込み先が Forgejo のときだけ `ForgejoAdapter` を使う(ADR 0035) |
 | Anthropic(モデル Provider) | `kivra-model-gateway`(`AnthropicProvider`、`ModelGateway`) | 相手側の Issue は本リポジトリに記録なし | **無効**(未結線)。`ModelGateway` は耐久的な `RequestLedger` を要求(既定 fail-fast) |
 | Fortis(参考) | Kivra 側に Fortis アダプタなし(#64 #65 #68 #69 が未実装) | Fortis #17 #44 #45 #46 #53 は OPEN、#33 #34 は OPEN | **無効**(`fortis-authority` は UNSUPPORTED。MariaDB が唯一の正本) |
 
@@ -123,6 +123,11 @@
 | レート制限 | 429、および `retry-after` / `x-ratelimit-remaining=0` の 403 を `RATE_LIMITED` に分類(自動再送は変更系では行わない) | **未確認** | 無効(自己開発: `KIVRA_SELFDEV_ENABLED` が `false` 以外のときに構築。既定は有効。§4a) |
 | 課金 | 該当なし | **未確認** | — |
 | Merge | Kivra に Merge 経路はない。Human Merge のみ(#50 で Ruleset / 独立 Approval を設計) | — | **無効(Merge 不可)** |
+
+`ForgejoAdapter` は `GitHubPort` の別実装で、自己開発の書き込み先を Forgejo(Gitea)にするとき
+(`KIVRA_SELFDEV_FORGE=forgejo`)にだけ構築する(ADR 0035)。読み取り、ブランチ作成、複数ファイルの
+commit(`git` を使用)、PR の作成・更新、commit status、compare、merge、diff を実装する。
+認証は `Authorization: token <token>`。Merge は `mergeable` と必須チェックを Kivra 側で確認してから行う。
 
 ### 3.6 Anthropic(モデル Provider)
 

@@ -673,3 +673,45 @@ sendState=NOT_SENT`。直前の `planner repo files: files=853 summarized=false 
 
 - モデルが提案を多く出しすぎる場合、件数の上限(3)で止まるだけで、提案の質は検査しない。質は運用者が承認の段階で見る(PR2)。
 - 検証が拒否した計画は、既存の再試行(`PLAN_INVALID` まで)に入る。提案の拒否の理由は再試行の文面に出さない。
+
+## 追補(2026-12-04): ブレーカーの自動再開
+
+### 1. 背景
+
+§5.4 は `CIRCUIT_OPEN` を「運用者が理由を確認して再開する」手動のものとしてきた。しかし 2026-12-04、為替の失効で
+自己開発が止まり、その間にブレーカーが開いたままになると、原因（為替）を直しても Run が出ず、運用者がリポジトリを
+見に行くまで**静かに止まり続ける**。自己開発を回し続けるには、原因が直っている可能性があるときに限り、ブレーカーを
+自動で再開する必要がある。
+
+### 2. 決定
+
+- `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME=true` のときだけ自動で再開する(既定は無効)。無効のときの挙動は
+  §5.4 のままである。
+- 再開の条件は 2 つだけ。
+  1. ブレーカーが開いてから `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES`(既定 30、5..1440)以上経った。
+  2. その UTC 日に自動で再開した回数が `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY`(既定 3、1..10)未満。
+- 再開は連続失敗の計数を 0 に戻し、`breaker_open` を閉じ、`breaker_opened_at` を消す。`CIRCUIT_OPEN` で `BLOCKED` の
+  Goal は、同じ tick の後段(`clearDispatchBlocks`)で `OPERATOR_RESUMED` として再開される。既存の経路と同じである。
+- 1 回の再開は 1 つの UPDATE で行う。複数の Dispatcher や、運用者の `reset-breaker` と同時に走っても二重に再開しない。
+- **無制限ループの防止**: 原因が直っていなければ、再び `maxConsecutiveFailures` 件の失敗で開く。上限に達した後は
+  自動では再開せず、§5.4 のとおり運用者が判断する。上限は UTC 日ごとに戻る。
+- 既存の開いたブレーカー(V70 より前)は `breaker_opened_at` が NULL なので、自動再開の対象外である。デプロイ時に
+  一度だけ運用者が `reset-breaker` を実行する。
+
+### 3. 永続化
+
+- V70 で `selfdev_autopilot_control` に `breaker_opened_at`、`breaker_auto_resume_day`、`breaker_auto_resume_count` を足す
+  (expand-only)。ブレーカーが開いた瞬間(まだ閉じているときの失敗)にだけ `breaker_opened_at` を書く。
+- 成功は計数を 0 に戻すが、開いたブレーカーは閉じない(§2.4 のまま)。`breaker_opened_at` も消さない。
+
+### 4. 変えなかったこと
+
+- 既定(無効)の挙動、`reset-breaker` の HTTP 経路、状態機械の辺、インシデント `BREAKER_OPEN` の起票。
+- `AUTO_SCOPE_EXCEEDED` と計画段階の理由は、この経路でも自動で解消しない。
+
+### 5. 残るリスク
+
+- 原因が一時的でないのに毎日上限まで再開すると、その分の Run と費用を使う。日次の Run 上限、月次の予算、
+  連続失敗の上限が引き続き効く。費用を strictly 抑えたいときは自動再開を無効にする。
+- 自動再開の理由はログ(`autopilot breaker resumed automatically: cooldownMinutes=... maxPerDay=...`)にしか残らない。
+  監査の対象にはしていない(状態の遷移ではなく、運用者の操作の代替であるため)。

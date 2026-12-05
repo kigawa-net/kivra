@@ -218,6 +218,13 @@ internal fun Application.appModule(env: Map<String, String>) {
     val orphanAutoRelease = if (selfDevSettings.enabled) net.kigawa.kivra.config.SelfDevOrphanAutoReleaseSettings.fromEnv(env) else null
     // Built only when the agent API is enabled. Nothing about the coding runtime is created otherwise. It is shared by the agent API
     // routes and, with KIVRA_SELFDEV_RUNTIME=cli, by the self-development runner (ADR 0010).
+    // The FX rate in force (design 13 B2). The automatic refresher (KIVRA_FX_REFRESH_ENABLED) swaps it once a day; until then
+    // the env value is used, and an env change still wins while it is the newer one. Read only when a USD path is on.
+    val fxRates = if (agentApiSettings.auth != null || selfDevSettings.enabled) {
+        fxSettingsForWarning(env)?.let { net.kigawa.kivra.modelgateway.FxRates(it) }
+    } else {
+        null
+    }
     val codingResults = DbCodingResultStore(database)
     val codingService = agentApiSettings.auth?.let {
         CodingRuntimeService(
@@ -226,7 +233,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             results = codingResults,
             tasks = CodingTaskSource { run -> run.taskTitle },
             cost = buildCodingCostLedger(
-                env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database,
+                env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database, fxRates,
             ),
             projectClaudeAccount = projectRepo::claudeAccount,
             // The reference-data block of the run (design #6 section 5.3), kept by the Orchestrator at admission. It is DATA: the
@@ -249,6 +256,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             memory = memory,
             suppress = suppressShadow,
             orderSettings = orderSettings,
+            fxRates = fxRates,
         )
     } else {
         null
@@ -438,7 +446,24 @@ internal fun Application.appModule(env: Map<String, String>) {
     // The FX expiry warning (daily). FX is read only when a USD path is on (the agent API or self-development, which need the rate);
     // otherwise nothing is read and nothing is started.
     val fxSettings = if (agentApiSettings.auth != null || selfDevSettings.enabled) fxSettingsForWarning(env) else null
-    fxSettings?.let { FxExpiryWatcher(it).start(this) }
+    // The expiry warning reads the rate in force, so it sees the automatic refresher's updates.
+    fxSettings?.let {
+        FxExpiryWatcher(it, configProvider = { fxRates?.current() ?: it }).start(this)
+        // The automatic refresh (KIVRA_FX_REFRESH_ENABLED). Off by default: it changes where the USD rate comes from. It loads
+        // the newest stored rate first, then fetches at startup and once per interval. A failure leaves the env value in force.
+        val refresh = net.kigawa.kivra.fx.FxRefreshSettings.fromEnv(env)
+        if (refresh.enabled && fxRates != null) {
+            val refresher = net.kigawa.kivra.fx.FxRateRefresher(
+                envConfig = it,
+                store = net.kigawa.kivra.fx.DbFxRateStore(database),
+                rates = fxRates,
+                source = net.kigawa.kivra.fx.FrankfurterFxQuoteSource(),
+                interval = refresh.interval,
+            )
+            refresher.loadStored()
+            refresher.start(this)
+        }
+    }
     // Built only when the autopilot is enabled (ADR 0011 section 5). Its monthly-budget check reads the same store as the coding ledger.
     autopilotSettings.config?.let { autopilot ->
         val dispatcher = AutopilotDispatcher(
@@ -465,7 +490,8 @@ internal fun Application.appModule(env: Map<String, String>) {
                     val usage = budgetStore.usage(budgetConfig.tenantId)
                     autopilotBudgetAllows(usage.committed, usage.reserved, budgetConfig.monthlyLimitJpy, autopilot.budgetSharePercent)
                 },
-                fxExpired = { fxForGuard?.expiry(java.time.Clock.systemUTC())?.expired == true },
+                // The rate in force: the automatic refresher may have made the env's expired as-of newer.
+                fxExpired = { (fxRates?.current() ?: fxForGuard)?.expiry(java.time.Clock.systemUTC())?.expired == true },
                 // autoStop temporarily disabled pending Task model migration (V40)
                 // The cost counting into spent_jpy (ADR 0015 addendum, stage 3g). Off unless its switch is on.
                 countSpend = orderSettings.spendEnabled,
@@ -768,7 +794,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureClaudeAccountRoutes(claudeAccountRepo, claudeAccountCatalog, taskApiIdentityWithSession, permissionGuard)
             // The UI calls the Task API, so it is served only when the Task API is enabled.
             configureUiRoutes()
-            configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, operatorView = budgetStore, guard = permissionGuard)
+            configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
             configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
             configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo)
             if (goalRoutes != null) configureSelfDevGoalRoutes(goalRoutes)

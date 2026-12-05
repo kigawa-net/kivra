@@ -633,7 +633,7 @@ class SelfDevOperatorRepository(private val database: Database, private val cloc
         taskId: String, expectedVersion: Long, to: TaskState, reason: AutopilotReason, succeeded: Boolean?, maxConsecutiveFailures: Int,
     ): TaskTransition = transaction(database) {
         val result = moveTaskIn(taskId, expectedVersion, to, reason)
-        if (result is TaskTransition.Moved && succeeded != null) recordRunOutcomeIn(succeeded, maxConsecutiveFailures)
+        if (result is TaskTransition.Moved && succeeded != null) recordRunOutcomeIn(succeeded, maxConsecutiveFailures, utcNow(clock))
         result
     }
 

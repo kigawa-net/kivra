@@ -885,6 +885,28 @@ class HttpGitHubAdapter(
         return GitHubResult.Success(Unit)
     }
 
+    override suspend fun updateHeadMarker(repo: RepoRef, number: Int, headSha: String): GitHubResult<Unit> {
+        require(number > 0) { "number must be positive" }
+        if (!sha40.matches(headSha)) return validation("head marker")
+        val current = when (val r = getPullRequest(repo, number)) {
+            is GitHubResult.Success -> r.value
+            is GitHubResult.Failure -> return r
+            is GitHubResult.Unknown -> return r
+        }
+        if (current.number != number) return mismatch()
+        val rewritten = HeadMarker.withHead(current.body, headSha) ?: return validation("head marker: no marker line to move")
+        val payload = JsonObject(mapOf("body" to JsonPrimitive(rewritten)))
+        val raw = when (val r = mutate(HttpMethod.Patch, "update pull request body", "${repoPath(repo)}/pulls/$number", payload)) {
+            is GitHubResult.Success -> r.value
+            is GitHubResult.Failure -> return r
+            is GitHubResult.Unknown -> return r
+        }
+        val o = parse(raw) as? JsonObject ?: return protocol("pr")
+        if (o.long("number")?.toInt() != number) return mismatch()
+        if (HeadMarker.of(o.str("body").orEmpty()) != headSha) return protocol("pr.body marker")
+        return GitHubResult.Success(Unit)
+    }
+
     override suspend fun createIssue(repo: RepoRef, request: CreateIssue): GitHubResult<Long> {
         val payload = JsonObject(mapOf("title" to JsonPrimitive(request.title), "body" to JsonPrimitive(request.body)))
         val raw = when (val r = post("create issue", "${repoPath(repo)}/issues", payload)) {

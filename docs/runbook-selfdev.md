@@ -34,6 +34,21 @@
 
 `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` は、無効のときは読まれない。有効化には、k8s の設定にこの値(kivra-gh は 343288952)を入れてからデプロイする。未設定の Pod は自己開発が有効でも起動に失敗する。
 
+### 1.2.1 書き込み先の forge(`github` / `forgejo`)
+
+このデプロイの正本は Forgejo で、GitHub はミラーである(ADR 0035)。`KIVRA_SELFDEV_FORGE` で自己開発の書き込み先を選ぶ。
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| `KIVRA_SELFDEV_FORGE` | `github` | `github` または `forgejo`。それ以外は起動失敗(値は出ない) |
+| `KIVRA_SELFDEV_FORGEJO_TOKEN` | (なし) | `forgejo` のとき必須。対象リポジトリへの write 権限を持つトークン |
+| `KIVRA_SELFDEV_FORGEJO_API_BASE` | `https://git.kigawa.net/api/v1` | HTTPS のみ。認証情報・クエリ・フラグメントは付けない |
+| `KIVRA_SELFDEV_FORGEJO_BOT_USER_ID` | `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` | Forgejo の PR 作者の user id。未設定なら GitHub 時代の変数を共通値として使う |
+
+`forgejo` のときは GitHub の認証変数(App / PAT)を読まない。PR の作成・CI の読み取り・マージ・PR レビュー・
+インシデントの issue は、すべて同じ `ForgejoAdapter` を通る。ブランチ作成と複数ファイルのコミットは `git` を使うため、
+実行イメージに `git` が入っている必要がある(入っていないイメージは `commitFiles` が失敗する)。
+
 ### 1.2 任意の設定(既定値つき)
 
 | 名前 | 既定 | 内容 |
@@ -439,9 +454,11 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 
 ### 4.8 為替(`KIVRA_FX_USD_JPY` / `KIVRA_FX_AS_OF`)の自動更新
 
-`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まるため、週 2 回の更新が要る。
+`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まる。2026-12-04 からは**アプリ自身が自動で更新する**(ADR 0034)。
 
-**仕組み(実装済み。実機の実行は未確認)**: `.github/workflows/fx-refresh.yml` が月・木 01:00 UTC と手動で走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
+**仕組み(第一の経路。実機で確認済み)**: `KIVRA_FX_REFRESH_ENABLED=true` のとき、kivra が起動時と `KIVRA_FX_REFRESH_INTERVAL_HOURS`(既定 24)ごとに Frankfurter から取得し、`fx_rate`(V69)に保存する。保存値の as-of が env の `KIVRA_FX_AS_OF` より新しいときだけ、その値を使う。env は種と手動上書きとして残る。失敗(通信・範囲外・未来・5 日超)は何もせず、env の値をそのまま使う。起動ログは `fx rate: stored asOf=... (USD/JPY accepted)`。
+
+**仕組み(手動のフォールバック)**: `.github/workflows/fx-refresh.yml` は `workflow_dispatch` でだけ走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。定期実行はしない(アプリの自動更新と重複し、失敗しても為替は自動で更新されるため)。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
 
 - 取得元: Frankfurter(ECB の参照レート。キー不要)。現在値と、今日(UTC)から 364 日前までの日次レート。
 - 式: `rate = floor(max(現在値, 52 週最高値)) + 1`(整数、円)。費用を多めに見積もる方針は変えない。kivra がさらに余裕 10%(`KIVRA_FX_MARGIN_RATIO`)と税 10%(`KIVRA_TAX_MARGIN_RATIO`)を上乗せする。
@@ -451,7 +468,7 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 - 同じ値なら変更なし(PR は作らない)。`KIVRA_FX_AS_OF` は毎回更新されるので、レートが同じでも日付だけの PR が出ることがある。
 - 既存の PR: 接頭辞 `chore/kivra-dev-fx-` の open な PR があれば、新しく作らず、そのブランチを更新する。無ければ `chore/kivra-dev-fx-<日付>` を作る。
 
-**人がやること**: 大きな変動の警告が無い更新は、fx-refresh ワークフローが自動で squash マージする(人は何もしない)。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは自動マージされないので、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。マージされないまま 7 日を過ぎると、USD の呼び出しが止まる。
+**人がやること**: 通常は何もしない(アプリが 24 時間ごとに更新する)。§4.8b の WARN / ERROR が出たときだけ、`KIVRA_FX_REFRESH_ENABLED` が有効か、アプリから Frankfurter に到達できるかを確かめる。手動のフォールバックを実行した場合、大きな変動の警告が無い更新はワークフローが自動で squash マージする。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。
 
 **失効時の症状**: USD を使う呼び出しが UNKNOWN_COST で止まる。JPY の呼び出しは影響を受けない。止まった Run の扱いは §4.1 を参照する。
 
@@ -1971,6 +1988,9 @@ dev での有効化の手順は §7.5。
 | `KIVRA_SELFDEV_AUTOPILOT_MAX_RUNS_PER_DAY` | `5` | 1 日(UTC)に投入する Run の数。1〜100(この範囲も PR A で決めた値) |
 | `KIVRA_SELFDEV_AUTOPILOT_BUDGET_SHARE_PERCENT` | `50` | 月次予算のうち、オートパイロットに割り当てる割合(%)。1〜100 |
 | `KIVRA_SELFDEV_AUTOPILOT_PLAN_INTERVAL_SECONDS` | `30` | Planner が計画待ちの Goal を探す間隔(秒)。5〜3600 |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME` | `false` | `true` で、ブレーカーをクールダウン後に自動で再開する(ADR 0011 追補 2026-12-04)。`true` / `false` 以外は起動に失敗する。既定の `false` は従来どおり運用者が再開する |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES` | `30` | 自動再開までの待ち時間(分)。5〜1440。`BREAKER_AUTO_RESUME=true` のときだけ読む |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY` | `3` | 1 日(UTC)に自動で再開する回数の上限。1〜10。上限に達した後は運用者が判断する。`BREAKER_AUTO_RESUME=true` のときだけ読む |
 | `KIVRA_AGENT_REQUIRED_ROLE` | (なし) | `<client>:<role>`(例 `kivra-agent:agent`)。**オートパイロットが有効のときは必須**(PR D)。このロールを持つトークンは、運用者の API で 403 になる。オートパイロットが無効のときは読まれない |
 
 数値が範囲外、または `APPROVAL` が `required` / `auto` 以外のときは、起動に失敗する。失敗のメッセージは変数の名前だけを示し、値は出さない。
@@ -2184,6 +2204,10 @@ dev での有効化の手順は §7.5。
 
 **サーキットブレーカーの再開**: 連続して失敗すると、自律運転は止まり、画面に「サーキットブレーカーを手動で再開」が出る(`POST /api/selfdev/autopilot/reset-breaker`)。
 押す前に、失敗の原因(UNKNOWN の Run、PR_ABANDONED、POLICY_REJECTED など)を §4 で確かめる。原因が直っていないまま再開すると、また同じ数の失敗で止まる。
+
+`KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME=true` のときは、開いてから 30 分(設定可)経つと自動で再開する。1 日の自動再開は 3 回(設定可)までで、
+それを超えると従来どおり運用者が判断する。V70 より前に開いたブレーカーは `breaker_opened_at` が無いため自動再開の対象外で、デプロイ後に一度だけ
+`reset-breaker` を実行する。ログは `autopilot breaker resumed automatically: cooldownMinutes=... maxPerDay=...`。
 
 **見るもの**: `GET /api/selfdev/autopilot`(稼働中か一時停止か、自動マージの一時停止 `autoMergePaused`、ブレーカー、今日の Run 数、対象リポジトリ、承認の方式)。
 ログは、操作の ID と固定の理由コード、操作した運用者の短いダイジェスト(SHA-256 の先頭 12 文字)だけを出す。本文、理由、運用者の ID は出ない。

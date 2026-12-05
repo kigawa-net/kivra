@@ -126,6 +126,9 @@ class FakeGitHub(val repo: RepoRef = RepoRef("kigawa-net", "kivra"), val baseSha
 
     fun pullRequests(): List<PullRequest> = pulls.toList()
 
+    /** Replaces the body of the pull request, to model a marker that names another head. */
+    fun setPullBody(number: Int, body: String) = replacePull(number) { it.copy(body = body) }
+
     /** The human review step: marks the pull request as merged, the way GitHub would after a person presses merge. */
     fun humanMerges(number: Int) = replacePull(number) { it.copy(state = PullRequestState.CLOSED, merged = true, mergeCommitSha = sha(900 + number)) }
 

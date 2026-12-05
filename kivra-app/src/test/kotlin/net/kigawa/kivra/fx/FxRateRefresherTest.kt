@@ -65,6 +65,18 @@ class FxRateRefresherTest {
     }
 
     @Test
+    fun `a quote exactly at 1 and 1000 yen is accepted`() {
+        val rates = FxRates(env)
+        for (rate in listOf(BigDecimal("1"), BigDecimal("1000"))) {
+            TestDb().use { db ->
+                val quote = FxQuote(rate, LocalDate.parse("2026-12-03"))
+                assertEquals(quote, db.refresher(rates, rateSource(quote)).refreshOnce())
+                assertEquals(0, rate.compareTo(rates.current().usdJpyRate))
+            }
+        }
+    }
+
+    @Test
     fun `a quote dated in the future or too far in the past is refused`() = TestDb().use { db ->
         val rates = FxRates(env)
         // Dates relative to the fixed clock, so the test does not rot as the real date advances.

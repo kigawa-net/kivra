@@ -121,7 +121,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/stop-requests/{id}/approve" to Permission.STOP_DECIDE,
         "POST /api/selfdev/stop-requests/{id}/reject" to Permission.STOP_DECIDE,
         "POST /api/selfdev/stop-requests/{id}/cancel" to Permission.STOP_REQUEST,
-        // The autopilot and goal (task) routes: SelfDevGoalRoutes.kt, on the V40 Task model.
+        // The autopilot and task routes: SelfDevTaskRoutes.kt, on the V40 Task model.
         "GET /api/selfdev/autopilot" to Permission.READ,
         "GET /api/selfdev/autopilot/promotion" to Permission.READ,
         "POST /api/selfdev/autopilot/pause" to Permission.ORDER_MANAGE,
@@ -129,12 +129,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/autopilot/auto-merge/pause" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/auto-merge/resume" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/reset-breaker" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/goals" to Permission.GOAL_WRITE,
-        "GET /api/selfdev/goals" to Permission.READ,
-        "GET /api/selfdev/goals/{id}" to Permission.READ,
-        "POST /api/selfdev/goals/{id}/approve-plan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/replan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/stop" to Permission.GOAL_STOP,
+        "GET /api/selfdev/tasks/{id}" to Permission.READ,
         "POST /api/selfdev/tasks/{id}/approve" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/reject" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/requeue" to Permission.GOAL_WRITE,
@@ -271,7 +266,6 @@ class RolesCoverageArchitectureTest {
         "kivra_order_list" to Permission.READ,
         "kivra_order_get" to Permission.READ,
         "kivra_task_list" to Permission.READ,
-        // Goal MCP tools removed in V40
         // "kivra_goal_list" to Permission.READ,
         // "kivra_goal_get" to Permission.READ,
         // "kivra_goal_get_titles" to Permission.READ_TEXT,
@@ -320,7 +314,7 @@ class RolesCoverageArchitectureTest {
      * outside routes/ and mcp/ may make such a call (the implementations are the entrances themselves).
      *
      * Authentication call types:
-     *  - `operators.authenticate(` — Roles-based authentication (SelfDevOrderRoutes, SelfDevGoalRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
+     *  - `operators.authenticate(` — Roles-based authentication (SelfDevOrderRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
      *  - `identity.principal(` — Task API identity resolution (TaskApiRoutes, OperationApiRoutes, RunViewRoutes, SelfDevRoutes, SelfDevAdminRoutes,
      *    BudgetAdminRoutes, ProjectRoutes, RunExecutionRoutes)
      *  - `identity.authenticate(` — Agent API's own identity (AgentApiRoutes, not a member)
@@ -330,7 +324,7 @@ class RolesCoverageArchitectureTest {
      */
     private val AUTH_CALLS: Map<String, Int> = mapOf(
         "routes/SelfDevOrderRoutes.kt" to 1,
-        "routes/SelfDevGoalRoutes.kt" to 1,
+        "routes/SelfDevAutopilotRoutes.kt" to 1,
         "routes/SelfDevMemoryRoutes.kt" to 1,
         // PR T3: the assignee admin API and /me share one `operators.authenticate(` (the roles' routes, then `guard.resolve`).
         "routes/SelfDevAssigneeRoutes.kt" to 1,

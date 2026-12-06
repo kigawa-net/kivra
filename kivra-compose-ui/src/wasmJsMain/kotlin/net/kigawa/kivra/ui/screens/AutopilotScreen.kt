@@ -98,7 +98,7 @@ fun AutopilotScreen() {
                                         requeueNotice = null
                                         scope.launch {
                                             try {
-                                                val task0 = ApiClient.getGoal(dep).task
+                                                val task0 = ApiClient.getTask(dep).task
                                                 if (!canRequeueTask(task0.state, task0.revision)) {
                                                     requeueNotice = ActionNotice("依存は再投入できません（状態 ${task0.state}）。", ok = false)
                                                 } else {

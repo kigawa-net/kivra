@@ -61,12 +61,10 @@ class PermissionGuardTest {
     }
 
     @Test
-    fun `off - the AI keeps no read-text and no goal-stop, which is what it is refused today`() {
+    fun `off - the AI keeps no read-text, which is what it is refused today`() {
         val g = guard(PermissionMode.OFF, null)
         assertFalse(g.allows(ai, Permission.READ_TEXT))
-        assertFalse(g.allows(ai, Permission.GOAL_STOP))
         assertTrue(g.allows(human, Permission.READ_TEXT))
-        assertTrue(g.allows(human, Permission.GOAL_STOP))
     }
 
     @Test

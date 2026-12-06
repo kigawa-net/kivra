@@ -26,7 +26,7 @@ const val SCOPE_SELFDEV_REQUEUE = "kivra.selfdev.requeue"
  */
 const val SCOPE_SELFDEV_TASK_DECIDE = "kivra.selfdev.task.decide"
 
-/** The operator log of the autopilot, the same name as the REST task routes' (SelfDevGoalRoutes): fixed codes and IDs only. */
+/** The operator log of the autopilot, the same name as the REST task routes' (SelfDevAutopilotRoutes): fixed codes and IDs only. */
 private val taskOperatorLog = LoggerFactory.getLogger("net.kigawa.kivra.selfdev.autopilot.operator")
 private const val TASK_CHILD_LIMIT = 50
 private const val TITLE_MAX_CODE_POINTS = 200
@@ -39,11 +39,11 @@ private val BIDI_CONTROLS = setOf('؜', '‎', '‏', '‪', '‫', '‬', '‭'
 /**
  * The cycle tree tool of ADR 0019 (`kivra_task_list`): one cycle root (the former goal) and its child tasks, read only, on `/mcp`.
  *
- * It needs `kivra.runs.read` and is registered only while the autopilot is on and `KIVRA_MCP_GOAL_READ_ENABLED=true` ([McpSettings.goalReadEnabled]).
+ * It needs `kivra.runs.read` and is registered only while the autopilot is on and `KIVRA_MCP_TASK_READ_ENABLED=true` ([McpSettings.taskReadEnabled]).
  * A root of a project the caller may not read is the same not-found as a missing one (ADR 0022 PR-D3); its children share the root's project.
  *
  * The output carries ids, fixed codes, flags, versions and times. The body, the policy and the target paths are never returned (the target
- * paths are not stored on the task row, and the planner's copy is not read here). A title is returned only when `KIVRA_MCP_GOAL_TEXT_ENABLED=true`
+ * paths are not stored on the task row, and the planner's copy is not read here). A title is returned only when `KIVRA_MCP_TASK_TEXT_ENABLED=true`
  * ([textEnabled]; ADR 0019 amendment 2026-10-21), and never to the AI principal. A title is cut to 200 code points, and one with a control or
  * bidi character is replaced by a fixed marker. Titles come with `untrusted: true` and a fixed note.
  */
@@ -106,8 +106,8 @@ class McpTaskTools(
  *   It takes a task waiting for approval, including one the scope check stopped (`AUTO_SCOPE_EXCEEDED`). The scope is not checked again.
  * - `kivra_task_skip` (ADR 0015 amendment 2026-11-19): `POST /api/selfdev/tasks/{id}/reject`, which the UI's「見送る」button calls, through
  *   [SelfDevOperatorRepository.skipTask]. Scope `kivra.selfdev.task.decide`, shared with the approve.
- * - `kivra_task_replan` (ADR 0015 amendment 2026-11-19 §10): `POST /api/selfdev/goals/{id}/replan` (the UI's「再計画」button), through
- *   [replanAsOperator]. It takes a BLOCKED plan root back to TASK_SUBMITTED so the planner plans it again. Scope
+ * - `kivra_task_replan` (ADR 0015 amendment 2026-11-19 §10): a BLOCKED plan root back to TASK_SUBMITTED, through
+ *   [replanAsOperator]. There is no REST route for it any more (the goal page's replan button was deleted); `/mcp` is the only entrance. Scope
  *   `kivra.selfdev.task.decide`, shared with the approve and the skip (a replan is the same operator decision).
  *
  * The permission (GOAL_WRITE) is the dispatcher's, so the AI principal is refused before the handler runs. Registered only while the MCP

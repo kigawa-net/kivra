@@ -130,10 +130,10 @@ data class ApiProject(
 )
 
 /**
- * `GET /api/selfdev/goals` element = server `TaskSummaryResponse` (a goal is a task in the V40 model).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskSummaryResponse` (a task of the cycle tree; the former goal).
  */
 @Serializable
-data class ApiGoal(
+data class ApiTask(
     val taskId: String,
     val title: String,
     val state: String,
@@ -147,14 +147,15 @@ data class ApiGoal(
     val attempts: Int,
     val createdAt: String,
     val updatedAt: String,
+    val projectId: String? = null,
 )
 
 /**
- * `GET /api/selfdev/goals/{id}` = server `TaskDetailResponse`: the goal ([task]) and its body (the plan text, null when empty).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskDetailResponse`: the task ([task]) and its body (null when empty).
  */
 @Serializable
-data class ApiGoalDetail(
-    val task: ApiGoal,
+data class ApiTaskDetail(
+    val task: ApiTask,
     val body: String? = null,
 )
 

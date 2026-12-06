@@ -4,7 +4,7 @@ package net.kigawa.kivra.ui
  * 画面の項目(docs/design/16-site-structure.md §2〜3)。
  *
  * - 全体の項目([globalPages]): プロジェクトを持たない。ホーム、プロジェクト一覧、全体の予算・FX、自動化、全体の担当。
- * - プロジェクト配下の項目([projectPages]): `#/projects/<id>/<page>` で開く。ダッシュボード、タスク、開発目標、order、承認、記憶、担当、予算、設定、Operation。
+ * - プロジェクト配下の項目([projectPages]): `#/projects/<id>/<page>` で開く。ダッシュボード、タスク、order、承認、記憶、担当、予算、設定、Operation。
  *
  * 「担当」は全体(トークンと全プロジェクト横断の管理)とプロジェクト配下(そのプロジェクトのメンバー)の両方にある。
  * 同じ object を使い、どちらかは [Route] の projectId で決める。
@@ -19,7 +19,6 @@ sealed class NavDestination(val route: String, val label: String) {
 
     object Dashboard : NavDestination("dashboard", "ダッシュボード")
     object Tasks : NavDestination("tasks", "タスク")
-    object Goals : NavDestination("goals", "開発目標")
     object Orders : NavDestination("orders", "order")
     object Approvals : NavDestination("approvals", "承認")
     object Memory : NavDestination("memory", "記憶")
@@ -34,19 +33,19 @@ sealed class NavDestination(val route: String, val label: String) {
 
         /** プロジェクト配下の項目(`#/projects/<id>/<route>` で開く)。サイドナビの並び順でもある。 */
         val projectPages: List<NavDestination> by lazy {
-            listOf(Dashboard, Tasks, Goals, Orders, Approvals, Memory, Assignees, ProjectBudget, ProjectSettings, Operations)
+            listOf(Dashboard, Tasks, Orders, Approvals, Memory, Assignees, ProjectBudget, ProjectSettings, Operations)
         }
 
         /**
          * 旧 URL(`#/tasks` 等)でプロジェクトを持っていた一覧。プロジェクトが決まるまでの間だけ使う([resolveLegacy])。
          * 「タスク」は Run の一覧なので、`#/runs`(旧 Run の一覧)もこの一覧として扱う。
          */
-        val legacyProjectPages: List<NavDestination> by lazy { listOf(Tasks, Goals, Orders, Approvals, Memory) }
+        val legacyProjectPages: List<NavDestination> by lazy { listOf(Tasks, Orders, Approvals, Memory) }
 
         /**
          * 未分類(疑似プロジェクト)の項目。データの一覧だけ。ダッシュボード・担当・予算は、プロジェクトの実体が要るので出さない([pagesOf])。
          */
-        val unassignedPages: List<NavDestination> by lazy { listOf(Tasks, Goals, Orders, Approvals, Memory) }
+        val unassignedPages: List<NavDestination> by lazy { listOf(Tasks, Orders, Approvals, Memory) }
     }
 }
 

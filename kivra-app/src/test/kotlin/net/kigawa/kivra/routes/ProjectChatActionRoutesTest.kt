@@ -648,7 +648,7 @@ class ProjectChatActionRoutesTest {
     }
 
     @Test
-    fun `approve runs the goal page's approval once, the Task leaves PENDING_APPROVAL, and the other proposal is expired`() = testApplication {
+    fun `approve runs the task approval once, the Task leaves PENDING_APPROVAL, and the other proposal is expired`() = testApplication {
         val db = TestDb().also { openDbs += it }
         val orders = setUp(db)
         val repo = ProjectChatActionRepository(db.database)
@@ -731,7 +731,7 @@ class ProjectChatActionRoutesTest {
     }
 
     @Test
-    fun `a goal page's own approval moves the version, and both proposals expire as moved on the next read`() {
+    fun `an operator's own approval moves the version, and both proposals expire as moved on the next read`() {
         val db = TestDb().also { openDbs += it }
         val orders = SelfDevOrderRepository(db.database)
         val repo = ProjectChatActionRepository(db.database)
@@ -739,7 +739,7 @@ class ProjectChatActionRoutesTest {
         repo.refresh(waiting.project)
         val open = repo.proposed(waiting.project).associateBy { it.code }
 
-        // The Task leaves PENDING_APPROVAL on the goal page: its version moves.
+        // The Task leaves PENDING_APPROVAL under the operator's approval: its version moves.
         transaction(db.database) {
             execUpdate("UPDATE selfdev_tasks SET state = 'QUEUED', version = 3 WHERE task_id = ?", waiting.childId)
         }

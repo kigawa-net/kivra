@@ -90,8 +90,15 @@ class RealExecutorSettings(
     val claudeAccount: String? = null,
     allowedClaudeAccounts: Set<String> = emptySet(),
 ) {
-    /** Named Claude accounts this agent may use, including the configured fallback. */
-    val allowedClaudeAccounts: Set<String> = allowedClaudeAccounts + listOfNotNull(claudeAccount)
+    /**
+     * Named Claude accounts this agent may use, including the configured fallback. A [ClaudeAccountAllowlist] from the config is kept by
+     * reference so a refresh from kivra reaches the Job builders and the guards; any other set is folded in once, as before.
+     */
+    val allowedClaudeAccounts: ClaudeAccountAllowlist = if (allowedClaudeAccounts is ClaudeAccountAllowlist) {
+        allowedClaudeAccounts
+    } else {
+        ClaudeAccountAllowlist(fixed = allowedClaudeAccounts + listOfNotNull(claudeAccount))
+    }
 
     override fun toString(): String = "RealExecutorSettings(***)"
 }

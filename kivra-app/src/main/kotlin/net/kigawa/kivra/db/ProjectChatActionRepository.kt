@@ -330,7 +330,7 @@ class ProjectChatActionRepository(
             rootTaskId, "PENDING_APPROVAL",
         ) { rs -> ChatApprovalFact(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getInt(4) > 0) }
 
-    /** The cycle's root Task (the order's current goal) as the replan rule reads it, or null when the row is missing. */
+    /** The cycle's root Task (the order's `current_goal_id`) as the replan rule reads it, or null when the row is missing. */
     private fun Transaction.cycleTaskOf(rootTaskId: String): ChatCycleTaskFact? =
         execQuery("SELECT task_id, version, state, state_reason FROM selfdev_tasks WHERE task_id = ?", rootTaskId) { rs ->
             ChatCycleTaskFact(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4))

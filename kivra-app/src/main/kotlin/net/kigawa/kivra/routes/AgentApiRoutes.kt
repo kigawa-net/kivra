@@ -63,6 +63,11 @@ internal class AgentApiDeps(
      * screen (V68). Empty by default, so a kivra without the registry simply answers with none.
      */
     val claudeAccounts: () -> List<AgentClaudeAccountEntry> = { emptyList() },
+    /**
+     * The ids of every account an operator may select (registered plus the environment seed), as the agent's allowlist reads them
+     * (ADR 0010 追補 9). Ids only: the agent never needs the WIF settings, which [claudeAccounts] answers with for the proxy.
+     */
+    val claudeAccountIds: () -> List<String> = { emptyList() },
 )
 
 @Serializable
@@ -275,6 +280,17 @@ internal fun Route.configureAgentApiRoutes(deps: AgentApiDeps) {
         if (!call.refuseBrowserRequest()) return@get
         call.respond(AgentClaudeAccountListResponse(deps.claudeAccounts()))
     }
+
+    /**
+     * The ids the agent's allowlist may hold (ADR 0010 追補 9). The agent reads it on a timer and swaps its set, so an account
+     * registered on the settings screen is accepted without editing the deployment or restarting the agent. Ids only, never the
+     * WIF settings: this route is a subset of what [get] above answers for the proxy.
+     */
+    get("/api/agent/v1/claude-account-ids") {
+        deps.authenticate(call) ?: return@get
+        if (!call.refuseBrowserRequest()) return@get
+        call.respond(AgentClaudeAccountIdListResponse(deps.claudeAccountIds()))
+    }
 }
 
 /** One named account as the proxy needs it: the id it routes and the non-secret WIF settings. */
@@ -289,6 +305,10 @@ data class AgentClaudeAccountEntry(
 
 @Serializable
 data class AgentClaudeAccountListResponse(val accounts: List<AgentClaudeAccountEntry>)
+
+/** The allowlist answer: account ids only. */
+@Serializable
+data class AgentClaudeAccountIdListResponse(val ids: List<String>)
 
 /** Authenticates the request. Responds 401 or 403 and returns null otherwise. */
 private suspend fun AgentApiDeps.authenticate(call: ApplicationCall): String? = when (val auth = identity.authenticate(call.request.headers)) {

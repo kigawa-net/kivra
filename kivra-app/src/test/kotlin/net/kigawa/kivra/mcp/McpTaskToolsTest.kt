@@ -130,8 +130,8 @@ class McpTaskToolsTest {
         McpSettings.ENV_AUDIENCE to McpTestTokens.MCP_AUDIENCE,
         McpSettings.ENV_ALLOWED_HOSTS to McpTestTokens.HOST,
         McpSettings.ENV_ALLOWED_ORIGINS to McpTestTokens.ORIGIN,
-        McpSettings.ENV_GOAL_READ_ENABLED to goalRead.toString(),
-        McpSettings.ENV_GOAL_TEXT_ENABLED to goalText.toString(),
+        McpSettings.ENV_TASK_READ_ENABLED to goalRead.toString(),
+        McpSettings.ENV_TASK_TEXT_ENABLED to goalText.toString(),
         McpSettings.ENV_WRITE_ENABLED to writeEnabled.toString(),
         // The write rate (default 5 a minute) is raised here: one test makes more writes than that.
         McpSettings.ENV_WRITE_RATE_PER_MINUTE to "1000",

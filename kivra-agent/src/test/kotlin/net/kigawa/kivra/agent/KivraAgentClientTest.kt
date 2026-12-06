@@ -51,6 +51,24 @@ class KivraAgentClientTest {
     }
 
     @Test
+    fun claudeAccountIdsReadsTheIdList() = runBlocking {
+        val recorded = synchronizedList()
+        val ids = client(recorded) { Canned(200, """{"ids":["repo-a","repo-b"]}""") }.claudeAccountIds()
+        assertEquals(listOf("repo-a", "repo-b"), ids)
+        val request = recorded.single()
+        assertEquals("GET", request.method)
+        assertEquals("/api/agent/v1/claude-account-ids", request.path)
+    }
+
+    @Test
+    fun claudeAccountIdsWithAMissingFieldIsMalformed() = runBlocking {
+        val e = assertFailsWith<AgentApiException> {
+            client(synchronizedList()) { Canned(200, """{"accounts":[]}""") }.claudeAccountIds()
+        }
+        assertEquals(AgentApiErrorKind.MALFORMED_RESPONSE, e.kind)
+    }
+
+    @Test
     fun claimReadsTheMemoryBlockAsUntrustedData() = runBlocking {
         val block = "<<<KIVRA-REFERENCE-DATA b>>>\\n| use JDK 21\\n<<<END KIVRA-REFERENCE-DATA b>>>"
         val body = CLAIM_BODY.replaceFirst("\"task\":{", "\"memory\":\"${block.replace("\\", "\\\\").replace("\"", "\\\"")}\",\"task\":{")

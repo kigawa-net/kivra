@@ -121,13 +121,13 @@ client secret: `/etc/kivra-agent/client-secret`。
 名前付き経路が 403 を返す場合は、エージェント側の ID、プロキシ側の登録内容、両プロセスへの設定の反映を確認します。
 
 プロジェクト単位の設定に対応した kivra-app と kivra-agent を使う場合も、上と同じ JSON ファイルに ID ごとの WIF 設定を登録します。
-プロキシは起動時に登録ファイルを読むので、登録を追加したらプロキシを再起動します。その後、対象の
-`kivra-agent` の起動環境に `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b` のように許可する ID をカンマ区切りで設定し、エージェントを再起動します。
+プロキシは起動時に登録ファイルを読むので、登録を追加したらプロキシを再起動します(または `KIVRA_PROXY_KIVRA_URL` で kivra から定期的に読み、再起動不要にします)。
+`kivra-agent` の起動環境に `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b` を設定すると許可集合がそれに固定されます。**未設定なら、エージェントは 60 秒ごとに kivra の `GET /api/agent/v1/claude-account-ids` を読み、設定画面で登録した ID を自動で許可集合に加えます**(環境変数の編集も再起動も不要)。
 エージェントは claim の応答に `claudeAccount` があればその ID を使います。許可集合に無い ID を受け取った attempt は
 `fail` になり、既定のアカウントにはフォールバックしません。`KIVRA_AGENT_CLAUDE_ACCOUNT` は互換のため残します。
 なお、このフォールバック禁止は許可集合の外の ID を受け取った場合の規則で、claim にアカウントが無い場合は従来の既定アカウント(`/anthropic`)を使います。
 
-ID の包含関係は **プロキシの登録ファイル ⊇ エージェントの許可集合 ⊇ kivra-app の選択肢(`KIVRA_CLAUDE_ACCOUNTS`)** です。
+ID の包含関係は **プロキシの登録 ⊇ エージェントの許可集合(登録 ID ∪ 環境変数の固定分) ⊇ kivra-app の選択肢** です。
 設定がずれると実行時の失敗につながります。プロキシに未登録の ID で名前付き経路を呼ぶと HTTP 403 になり、
 エージェントの許可集合に無い ID はエージェント側で拒否されます。有効化の順序は [自己開発の運用手順](../docs/runbook-selfdev.md)の §6.6e を参照します。
 

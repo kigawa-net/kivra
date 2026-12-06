@@ -21,7 +21,7 @@ internal external fun formatClock(ms: Double): String
 internal external fun reloadPage()
 
 /*
- * 最後に選んだプロジェクトの id(この端末のブラウザだけの記憶)。旧い URL(`#/goals` など)を開くときの行き先に使う。
+ * 最後に選んだプロジェクトの id(この端末のブラウザだけの記憶)。未割り当ての URL を開いたときの行き先に使う。
  * 保存できない・読めない(プライベートウインドウ、サイトデータの無効化など)ときは空として扱い、何も壊さない。
  */
 @JsFun("(key) => { try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; } }")

@@ -3,6 +3,7 @@ package net.kigawa.kivra.agent.docker
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import net.kigawa.kivra.agent.ClaudeAccountAllowlist
 
 /**
  * A value is invalid. The message names the field only, never the value: a path, an id or a secret must not reach the journal
@@ -154,8 +155,13 @@ class DockerSettings(
     val allowedImages: Set<String> = checkImages(allowedImages)
     val allowedModels: Set<String> = checkModels(allowedModels)
 
-    /** Named Claude accounts allowed by the guard. */
-    val allowedAccounts: Set<String> = allowedAccounts.toSet().also { accounts ->
+    /**
+     * Named Claude accounts allowed by the guard. A [ClaudeAccountAllowlist] is kept by reference so an account registered on the
+     * settings screen reaches the guard without a restart; any other set is copied, as before.
+     */
+    val allowedAccounts: Set<String> = allowedAccounts.let { accounts ->
+        if (accounts is ClaudeAccountAllowlist) accounts else accounts.toSet()
+    }.also { accounts ->
         if (accounts.any { !DockerPatterns.ACCOUNT.matches(it) }) {
             throw DockerSpecException("allowedAccounts contains an invalid account id")
         }

@@ -129,7 +129,7 @@ private fun UnassignedCard(onNavigate: (Route) -> Unit) {
         Column(modifier = Modifier.padding(16.dp)) {
             SelectableText(UNASSIGNED_LABEL, style = MaterialTheme.typography.titleMedium)
             SelectableText(
-                "プロジェクトに属さない既存のデータ(Run・開発目標・order・記憶)。作成はできません。",
+                "プロジェクトに属さない既存のデータ(Run・order・記憶)。作成はできません。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

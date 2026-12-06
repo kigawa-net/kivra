@@ -19,22 +19,22 @@ import net.kigawa.kivra.auth.resolveTaskApiAuthMode
  * - `KIVRA_MCP_RATE_PER_MINUTE`: requests per principal per minute, 1 to 6000, default 60. Over the limit, 429.
  * - `KIVRA_AGENT_REQUIRED_ROLE`: optional, `<client>:<role>` of the agent token. When it is set, a token that carries it is refused
  *   (403). The audience check already rejects agent tokens, so this is a second layer.
- * - `KIVRA_MCP_WRITE_ENABLED`: `true` to register the write tools: `kivra_selfdev_start` (ADR 0013 section 5) and, while the orders are on,
- *   `kivra_order_request_stop` (ADR 0015 section 6). Off by default. It needs
- *   `KIVRA_MCP_ENABLED=true`: with the endpoint off, `true` refuses the start. The write and Goal switches are the only MCP variables read
+ * - `KIVRA_MCP_WRITE_ENABLED`: `true` to register the write tools: `kivra_selfdev_start` (ADR 0013 section 5), `kivra_task_stop` (ADR 0019 S1)
+ *   and, while the orders are on, `kivra_order_request_stop` (ADR 0015 section 6). Off by default. It needs
+ *   `KIVRA_MCP_ENABLED=true`: with the endpoint off, `true` refuses the start. The write and Task switches are the only MCP variables read
  *   while the endpoint is off, and only to refuse `true`.
  * - `KIVRA_MCP_WRITE_RATE_PER_MINUTE`: write calls per principal per minute, 1 to 6000, default 5. Over the limit, 429. Read only when
  *   the write tool is enabled.
- * - `KIVRA_MCP_GOAL_READ_ENABLED`: `true` to register `kivra_task_list` (the cycle root and its child tasks, read only; ADR 0019 addendum).
+ * - `KIVRA_MCP_TASK_READ_ENABLED`: `true` to register `kivra_task_list` (the cycle root and its child tasks, read only; ADR 0019 addendum).
  *   Off by default. Registered only while the autopilot is on, and needs `KIVRA_MCP_ENABLED=true`.
- * - `KIVRA_MCP_GOAL_STOP_ENABLED`: `true` to register `kivra_goal_stop` (ADR 0019 S1), an operator-only stop. Off by default. Needs
+ * - `KIVRA_MCP_TASK_STOP_ENABLED`: `true` to register `kivra_task_stop` (ADR 0019 S1), an operator-only stop. Off by default. Needs
  *   `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_WRITE_ENABLED=true`, and the autopilot must be on (checked at startup). The AI principal is refused.
- * - `KIVRA_MCP_GOAL_SUBMIT_ENABLED`: `true` to register `kivra_goal_submit` (ADR 0019 S2), the operator's Goal submission. Off by default. Needs
+ * - `KIVRA_MCP_TASK_SUBMIT_ENABLED`: `true` to register `kivra_task_submit` (ADR 0019 S2), the operator's Task submission. Off by default. Needs
  *   `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_WRITE_ENABLED=true`, and the autopilot must be on (checked at startup). The AI principal is refused.
- * - `KIVRA_MCP_GOAL_SUBMIT_DAILY_LIMIT`: goals one operator may submit over MCP per UTC day, 1 to 100, default 10. Read only when the submit
+ * - `KIVRA_MCP_TASK_SUBMIT_DAILY_LIMIT`: tasks one operator may submit over MCP per UTC day, 1 to 100, default 10. Read only when the submit
  *   tool is enabled. A replay does not count.
- * - `KIVRA_MCP_GOAL_TEXT_ENABLED`: `true` to return the titles in `kivra_task_list` (ADR 0019 amendment 2026-10-21), to the operator only (never
- *   to the AI principal). Off by default. Needs `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_GOAL_READ_ENABLED=true`, and the autopilot must be on.
+ * - `KIVRA_MCP_TASK_TEXT_ENABLED`: `true` to return the titles in `kivra_task_list` (ADR 0019 amendment 2026-10-21), to the operator only (never
+ *   to the AI principal). Off by default. Needs `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_TASK_READ_ENABLED=true`, and the autopilot must be on.
  *   The bodies and task instructions are never returned.
  */
 class McpSettings private constructor(
@@ -48,16 +48,16 @@ class McpSettings private constructor(
     val writeEnabled: Boolean = false,
     /** Write calls per principal per minute. Only meaningful when [writeEnabled]. */
     val writeRatePerMinute: Int = DEFAULT_WRITE_RATE_PER_MINUTE,
-    /** Whether the Goal read tools are registered (`KIVRA_MCP_GOAL_READ_ENABLED=true`). Never true when [enabled] is false. */
-    val goalReadEnabled: Boolean = false,
-    /** Whether the Goal stop tool is registered (`KIVRA_MCP_GOAL_STOP_ENABLED=true`). Never true unless [writeEnabled]. */
-    val goalStopEnabled: Boolean = false,
-    /** Whether the Goal submit tool is registered (`KIVRA_MCP_GOAL_SUBMIT_ENABLED=true`). Never true unless [writeEnabled]. */
-    val goalSubmitEnabled: Boolean = false,
-    /** Goals one operator may submit over MCP per UTC day. Only meaningful when [goalSubmitEnabled]. */
-    val goalSubmitDailyLimit: Int = DEFAULT_GOAL_SUBMIT_DAILY_LIMIT,
-    /** Whether the Goal title tool is registered (`KIVRA_MCP_GOAL_TEXT_ENABLED=true`). Never true unless [goalReadEnabled]. */
-    val goalTextEnabled: Boolean = false,
+    /** Whether the Task read tools are registered (`KIVRA_MCP_TASK_READ_ENABLED=true`). Never true when [enabled] is false. */
+    val taskReadEnabled: Boolean = false,
+    /** Whether the Task stop tool is registered (`KIVRA_MCP_TASK_STOP_ENABLED=true`). Never true unless [writeEnabled]. */
+    val taskStopEnabled: Boolean = false,
+    /** Whether the Task submit tool is registered (`KIVRA_MCP_TASK_SUBMIT_ENABLED=true`). Never true unless [writeEnabled]. */
+    val taskSubmitEnabled: Boolean = false,
+    /** Tasks one operator may submit over MCP per UTC day. Only meaningful when [taskSubmitEnabled]. */
+    val taskSubmitDailyLimit: Int = DEFAULT_TASK_SUBMIT_DAILY_LIMIT,
+    /** Whether the Task title tool is registered (`KIVRA_MCP_TASK_TEXT_ENABLED=true`). Never true unless [taskReadEnabled]. */
+    val taskTextEnabled: Boolean = false,
 ) {
     /** `https://<host>[:port]`, the origin of [audience]. Null when disabled. */
     val publicOrigin: String? get() = audience?.let { URI(it).let { u -> "${u.scheme}://${u.rawAuthority}" } }
@@ -74,33 +74,33 @@ class McpSettings private constructor(
         const val ENV_AGENT_ROLE = "KIVRA_AGENT_REQUIRED_ROLE"
         const val ENV_WRITE_ENABLED = "KIVRA_MCP_WRITE_ENABLED"
         const val ENV_WRITE_RATE_PER_MINUTE = "KIVRA_MCP_WRITE_RATE_PER_MINUTE"
-        const val ENV_GOAL_READ_ENABLED = "KIVRA_MCP_GOAL_READ_ENABLED"
-        const val ENV_GOAL_STOP_ENABLED = "KIVRA_MCP_GOAL_STOP_ENABLED"
-        const val ENV_GOAL_SUBMIT_ENABLED = "KIVRA_MCP_GOAL_SUBMIT_ENABLED"
-        const val ENV_GOAL_SUBMIT_DAILY_LIMIT = "KIVRA_MCP_GOAL_SUBMIT_DAILY_LIMIT"
-        const val ENV_GOAL_TEXT_ENABLED = "KIVRA_MCP_GOAL_TEXT_ENABLED"
+        const val ENV_TASK_READ_ENABLED = "KIVRA_MCP_TASK_READ_ENABLED"
+        const val ENV_TASK_STOP_ENABLED = "KIVRA_MCP_TASK_STOP_ENABLED"
+        const val ENV_TASK_SUBMIT_ENABLED = "KIVRA_MCP_TASK_SUBMIT_ENABLED"
+        const val ENV_TASK_SUBMIT_DAILY_LIMIT = "KIVRA_MCP_TASK_SUBMIT_DAILY_LIMIT"
+        const val ENV_TASK_TEXT_ENABLED = "KIVRA_MCP_TASK_TEXT_ENABLED"
 
         const val DEFAULT_RATE_PER_MINUTE = 60
         const val DEFAULT_WRITE_RATE_PER_MINUTE = 5
         private const val MAX_RATE_PER_MINUTE = 6_000
         private const val MAX_LIST_ENTRIES = 10
-        const val DEFAULT_GOAL_SUBMIT_DAILY_LIMIT = 10
-        private const val MAX_GOAL_SUBMIT_DAILY_LIMIT = 100
+        const val DEFAULT_TASK_SUBMIT_DAILY_LIMIT = 10
+        private const val MAX_TASK_SUBMIT_DAILY_LIMIT = 100
 
         /** The settings with the endpoint off. Nothing else is read. */
         val DISABLED = McpSettings(false, null, emptySet(), emptySet(), DEFAULT_RATE_PER_MINUTE, null)
 
         fun fromEnv(env: Map<String, String>): McpSettings {
             val writeFlag = switch(env, ENV_WRITE_ENABLED)
-            val goalReadFlag = switch(env, ENV_GOAL_READ_ENABLED)
-            val goalStopFlag = switch(env, ENV_GOAL_STOP_ENABLED)
-            val goalSubmitFlag = switch(env, ENV_GOAL_SUBMIT_ENABLED)
-            val goalTextFlag = switch(env, ENV_GOAL_TEXT_ENABLED)
+            val taskReadFlag = switch(env, ENV_TASK_READ_ENABLED)
+            val taskStopFlag = switch(env, ENV_TASK_STOP_ENABLED)
+            val taskSubmitFlag = switch(env, ENV_TASK_SUBMIT_ENABLED)
+            val taskTextFlag = switch(env, ENV_TASK_TEXT_ENABLED)
             when (val flag = env[ENV_ENABLED]?.trim()) {
                 null, "", "false" -> {
                     check(!writeFlag) { "$ENV_WRITE_ENABLED=true requires $ENV_ENABLED=true" }
-                    check(!goalReadFlag && !goalStopFlag && !goalSubmitFlag && !goalTextFlag) {
-                        "$ENV_GOAL_READ_ENABLED, $ENV_GOAL_STOP_ENABLED, $ENV_GOAL_SUBMIT_ENABLED and $ENV_GOAL_TEXT_ENABLED require $ENV_ENABLED=true"
+                    check(!taskReadFlag && !taskStopFlag && !taskSubmitFlag && !taskTextFlag) {
+                        "$ENV_TASK_READ_ENABLED, $ENV_TASK_STOP_ENABLED, $ENV_TASK_SUBMIT_ENABLED and $ENV_TASK_TEXT_ENABLED require $ENV_ENABLED=true"
                     }
                     return DISABLED
                 }
@@ -116,13 +116,13 @@ class McpSettings private constructor(
             val rate = rate(env)
             val agentRole = env[ENV_AGENT_ROLE]?.trim()?.takeIf { it.isNotEmpty() }?.let { RequiredRole.parse(it, ENV_AGENT_ROLE) }
             val writeRate = if (writeFlag) writeRate(env) else DEFAULT_WRITE_RATE_PER_MINUTE
-            check(!goalStopFlag || writeFlag) { "$ENV_GOAL_STOP_ENABLED=true requires $ENV_WRITE_ENABLED=true" }
-            check(!goalSubmitFlag || writeFlag) { "$ENV_GOAL_SUBMIT_ENABLED=true requires $ENV_WRITE_ENABLED=true" }
-            check(!goalTextFlag || goalReadFlag) { "$ENV_GOAL_TEXT_ENABLED=true requires $ENV_GOAL_READ_ENABLED=true" }
-            val submitLimit = if (goalSubmitFlag) goalSubmitDailyLimit(env) else DEFAULT_GOAL_SUBMIT_DAILY_LIMIT
+            check(!taskStopFlag || writeFlag) { "$ENV_TASK_STOP_ENABLED=true requires $ENV_WRITE_ENABLED=true" }
+            check(!taskSubmitFlag || writeFlag) { "$ENV_TASK_SUBMIT_ENABLED=true requires $ENV_WRITE_ENABLED=true" }
+            check(!taskTextFlag || taskReadFlag) { "$ENV_TASK_TEXT_ENABLED=true requires $ENV_TASK_READ_ENABLED=true" }
+            val submitLimit = if (taskSubmitFlag) taskSubmitDailyLimit(env) else DEFAULT_TASK_SUBMIT_DAILY_LIMIT
             return McpSettings(
-                true, audience, hosts, origins, rate, agentRole, writeFlag, writeRate, goalReadFlag, goalStopFlag,
-                goalSubmitFlag, submitLimit, goalTextFlag,
+                true, audience, hosts, origins, rate, agentRole, writeFlag, writeRate, taskReadFlag, taskStopFlag,
+                taskSubmitFlag, submitLimit, taskTextFlag,
             )
         }
 
@@ -140,10 +140,10 @@ class McpSettings private constructor(
             return value
         }
 
-        private fun goalSubmitDailyLimit(env: Map<String, String>): Int {
-            val raw = env[ENV_GOAL_SUBMIT_DAILY_LIMIT]?.trim()?.takeIf { it.isNotEmpty() } ?: return DEFAULT_GOAL_SUBMIT_DAILY_LIMIT
-            val value = raw.toIntOrNull() ?: throw IllegalStateException("$ENV_GOAL_SUBMIT_DAILY_LIMIT must be a whole number")
-            require(value in 1..MAX_GOAL_SUBMIT_DAILY_LIMIT) { "$ENV_GOAL_SUBMIT_DAILY_LIMIT must be 1 to $MAX_GOAL_SUBMIT_DAILY_LIMIT" }
+        private fun taskSubmitDailyLimit(env: Map<String, String>): Int {
+            val raw = env[ENV_TASK_SUBMIT_DAILY_LIMIT]?.trim()?.takeIf { it.isNotEmpty() } ?: return DEFAULT_TASK_SUBMIT_DAILY_LIMIT
+            val value = raw.toIntOrNull() ?: throw IllegalStateException("$ENV_TASK_SUBMIT_DAILY_LIMIT must be a whole number")
+            require(value in 1..MAX_TASK_SUBMIT_DAILY_LIMIT) { "$ENV_TASK_SUBMIT_DAILY_LIMIT must be 1 to $MAX_TASK_SUBMIT_DAILY_LIMIT" }
             return value
         }
 

@@ -171,7 +171,6 @@ private val GOAL_REASONS = mapOf(
     "OPERATOR_STOPPED" to "運用者が中止しました",
     "OPERATOR_APPROVED" to "運用者が承認しました",
     "OPERATOR_SKIPPED" to "運用者が見送りました",
-    "GOAL_STOPPED" to "Goal の中止により見送りました",
     "ALL_TASKS_COMPLETED" to "すべてのタスクが完了しました",
     "TASKS_INCOMPLETE" to "タスクが終わりましたが、すべては完了しませんでした（PR とタスクを確認してください）",
 )

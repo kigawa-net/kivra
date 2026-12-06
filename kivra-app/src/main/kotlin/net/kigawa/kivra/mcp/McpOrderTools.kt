@@ -93,7 +93,7 @@ class McpOrderDeps(
  * an unknown tool.
  *
  * - `kivra_order_list` and `kivra_order_get` need `kivra.runs.read`. They return fixed codes, IDs, dates and counts only: never a title, a
- *   policy, a goal's title or body, or a stop request's digest (the REST detail view returns the title and policy, and this tool does not).
+ *   policy, a task's title or body, or a stop request's digest (the REST detail view returns the title and policy, and this tool does not).
  * - `kivra_order_request_stop` needs `kivra.selfdev.stop`. It is listed and answered only while `KIVRA_MCP_WRITE_ENABLED=true` ([tools]).
  *   It calls the same repository request as `POST /api/selfdev/orders/{id}/stop-requests`, so the rules (the state machine, the version check,
  *   one pending request per tree) are the repository's and are not repeated here. Its input is strict: the order id, the version and one
@@ -190,7 +190,7 @@ class McpOrderTools(private val deps: McpOrderDeps, private val guard: Permissio
     private fun orderGet() = McpTool(
         name = "kivra_order_get",
         description = "Get one order by order_id: its parent id, depth, child count, state and reason code, budget and spent amounts in JPY, " +
-            "its cycles (goal ids and goal states), its pending stop request (if any) without the digest, and its child order proposals " +
+            "its cycles (task ids and task states), its pending stop request (if any) without the digest, and its child order proposals " +
             "(split_proposals: the Planner's suggestions, read only, with no title or instruction text). No title or policy text.",
         inputSchema = objectSchema(
             "order_id" to orderIdSchema(),

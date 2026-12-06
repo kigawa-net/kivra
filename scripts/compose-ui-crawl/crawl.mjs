@@ -5,7 +5,7 @@
 //   BASE         kivra-app の URL (既定 http://127.0.0.1:18080)
 //   KIVRA_LOCAL_DIR  run-local-server.sh の作業ディレクトリ(既定 $HOME/.cache/kivra-local)。鍵はその下の oidc/
 //   OUT          出力先(既定 ./crawl-out)
-//   ONLY         画面名のカンマ区切り(例: home,goals)。省略で全画面
+//   ONLY         画面名のカンマ区切り(例: home,autopilot)。省略で全画面
 //   CHROME       Chrome の実行ファイル(既定 /usr/bin/google-chrome)
 //   SETTLE_MS    画面を開いてから待つ最低時間(既定 5000)
 //
@@ -40,7 +40,6 @@ async function getJson(p) {
 // 詳細画面を開くための id を API から取る
 const projects = await getJson('/api/projects');
 const pid = projects[0]?.projectId;
-const goals = await getJson('/api/selfdev/goals');
 const orders = await getJson('/api/selfdev/orders');
 const runs = await getJson('/api/runs');
 // 未分類(project_id が NULL)の Run。seed-unassigned-local.sh で作る。
@@ -58,11 +57,9 @@ const screens = [
   ['assignees', '#/assignees'],
   // 旧 URL(プロジェクトを持たない一覧)。置き換えの結果を見る
   ['legacy-tasks', '#/tasks'],
-  ['legacy-goals', '#/goals'],
   ['legacy-approvals', '#/approvals'],
   // 未分類(疑似プロジェクト。データの一覧だけ。作成フォームは出さない)
   ['unassigned-tasks', '#/projects/unassigned/tasks'],
-  ['unassigned-goals', '#/projects/unassigned/goals'],
   ['unassigned-orders', '#/projects/unassigned/orders'],
   ['unassigned-approvals', '#/projects/unassigned/approvals'],
   ['unassigned-memory', '#/projects/unassigned/memory'],
@@ -72,19 +69,16 @@ const screens = [
   // プロジェクト配下
   ['proj-dashboard', pid && `#/projects/${pid}/dashboard`],
   ['proj-tasks', pid && `#/projects/${pid}/tasks`],
-  ['proj-goals', pid && `#/projects/${pid}/goals`],
   ['proj-orders', pid && `#/projects/${pid}/orders`],
   ['proj-approvals', pid && `#/projects/${pid}/approvals`],
   ['proj-memory', pid && `#/projects/${pid}/memory`],
   ['proj-assignees', pid && `#/projects/${pid}/assignees`],
   ['proj-budget', pid && `#/projects/${pid}/budget`],
   // プロジェクトの中の詳細
-  ['proj-goal-detail', pid && goals[0]?.taskId && `#/projects/${pid}/goals/${goals[0].taskId}`],
   ['proj-order-detail', pid && orders[0]?.orderId && `#/projects/${pid}/orders/${orders[0].orderId}`],
   ['proj-order-cycles', pid && orders[0]?.orderId && `#/projects/${pid}/orders/${orders[0].orderId}/cycles`],
   ['proj-run-detail', pid && runs[0]?.runId && `#/projects/${pid}/runs/${runs[0].runId}`],
   // 旧い詳細(プロジェクトを持たない URL は同じ画面を開く)
-  ['legacy-goal-detail', goals[0]?.taskId && `#/goals/${goals[0].taskId}`],
   ['legacy-run-detail', runs[0]?.runId && `#/runs/${runs[0].runId}`],
   // 壊れたリンク
   ['invalid', '#/projects/%ZZ/tasks'],

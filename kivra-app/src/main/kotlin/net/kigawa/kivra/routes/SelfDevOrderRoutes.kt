@@ -45,7 +45,6 @@ import net.kigawa.kivra.db.OrderConflict
 import net.kigawa.kivra.db.CurrentCycle
 import net.kigawa.kivra.db.OrderCycle
 import net.kigawa.kivra.db.OrderResult
-// SelfDevGoalRepository removed in V40
 import net.kigawa.kivra.db.ProjectChatActionRepository
 import net.kigawa.kivra.db.ProjectChatActionRow
 import net.kigawa.kivra.db.MemberPutResult
@@ -415,7 +414,7 @@ internal fun Route.configureSelfDevOrderRoutes(deps: SelfDevOrderRouteDeps) {
             return@get call.respond(HttpStatusCode.NotFound, OrderError(ORDER_NOT_FOUND))
         }
         val pending = deps.orders.pendingStopRequestOf(order.orderId)
-        // The title and the policy are the operators' text: returned here only, to every operator (the same as the goal detail).
+        // The title and the policy are the operators' text: returned here only, to every operator.
         call.respond(
             OrderDetailResponse(
                 order = order.summary(),
@@ -951,7 +950,7 @@ internal fun SelfDevOrderRouteDeps.abandonCycleAsOperator(orderId: String, expec
         OrderState.STOPPED -> return CycleAbandonOutcome.Refused(OrderConflict.TERMINAL)
     }
     val taskId = order.currentGoalId ?: return CycleAbandonOutcome.Refused(OrderConflict.NO_CYCLE_IN_PROGRESS)
-    // A Task that still runs is stopped first (the operator's stop, as POST /api/selfdev/goals/{id}/stop does); a missing or ended one is left.
+    // A Task that still runs is stopped first (by stopTask, the same transition the operator's stop uses); a missing or ended one is left.
     val task = operations.task(taskId)
     if (task != null && !orders.isCycleTaskEnded(task.state.name)) {
         when (val stopped = operations.stopTask(taskId, task.version)) {
@@ -983,7 +982,7 @@ data class ChatActionResolvedResponse(val actionId: String, val state: String, v
 
 /**
  * The permission an operator needs for an action of [this] code (ADR 0023 section 4). Each code names one REST operation, and that route's
- * permission is the one it needs: the order's cycle is ORDER_MANAGE, the Task's replan is GOAL_WRITE (as `POST /api/selfdev/goals/{id}/replan`).
+ * permission is the one it needs: the order's cycle is ORDER_MANAGE, the Task's replan is GOAL_WRITE (the same transition the MCP `kivra_task_replan` runs).
  * Exhaustive on purpose: a new code does not compile until it names its permission.
  */
 internal fun ChatActionCode.permission(): Permission = when (this) {
@@ -1095,7 +1094,7 @@ private fun SelfDevOrderRouteDeps.runChatAction(
             OrderResult.StaleVersion -> ChatActionState.EXPIRED to ChatResultCode.STALE_VERSION
             is OrderResult.Refused -> ChatActionState.FAILED to r.reason.name
         }
-        // The goal page's replan, on the Task the proposal names. Any refusal of the Task's transition is one fixed code: the operator
+        // The replan, on the Task the proposal names. Any refusal of the Task's transition is one fixed code: the operator
         // sees the Task is not in a replannable state, and nothing is retried.
         ChatActionCode.TASK_REPLAN -> when (val r = operations.replanAsOperator(targetId, expected, principal)) {
             is TaskTransition.Moved -> ChatActionState.EXECUTED to ChatResultCode.OK
@@ -1103,7 +1102,7 @@ private fun SelfDevOrderRouteDeps.runChatAction(
             TaskTransition.StaleVersion -> ChatActionState.EXPIRED to ChatResultCode.STALE_VERSION
             is TaskTransition.Refused -> ChatActionState.FAILED to ChatResultCode.TASK_NOT_REPLANNABLE
         }
-        // The goal page's approval and rejection of a waiting child Task (ADR 0023 stage 2). A refused transition is one fixed code per
+        // The approval and rejection of a waiting child Task (ADR 0023 stage 2). A refused transition is one fixed code per
         // operation; nothing is retried, and the sibling proposal of the same Task is expired by the repository's resolve.
         ChatActionCode.TASK_APPROVE -> when (val r = operations.approveAsOperator(targetId, expected, principal)) {
             is TaskTransition.Moved -> ChatActionState.EXECUTED to ChatResultCode.OK

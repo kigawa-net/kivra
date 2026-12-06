@@ -27,13 +27,13 @@ enum class ChatActionCode(
     /** The same operation as `POST /api/selfdev/orders/{id}/stop-request` (permission STOP_REQUEST), as the operator. Always a proposal. */
     ORDER_STOP_REQUEST("order の停止を要求する", ChatTargetKind.ORDER),
 
-    /** The same operation as the goal page's replan button (`POST /api/selfdev/goals/{id}/replan`), on the cycle's root Task. */
+    /** The same operation as the MCP replan (`kivra_task_replan`), on the cycle's root Task. */
     TASK_REPLAN("計画に失敗した周を再計画する", ChatTargetKind.TASK),
 
-    /** The goal page's approval (`POST /api/selfdev/tasks/{id}/approve`) of a child Task that waits for approval (ADR 0023 stage 2). */
+    /** The approval (`POST /api/selfdev/tasks/{id}/approve`) of a child Task that waits for approval (ADR 0023 stage 2). */
     TASK_APPROVE("承認待ちの Task を承認する", ChatTargetKind.TASK),
 
-    /** The goal page's rejection (`POST /api/selfdev/tasks/{id}/reject`: the Task is skipped) of a child Task that waits (ADR 0023 stage 2). */
+    /** The rejection (`POST /api/selfdev/tasks/{id}/reject`: the Task is skipped) of a child Task that waits (ADR 0023 stage 2). */
     TASK_REJECT("承認待ちの Task を見送る", ChatTargetKind.TASK),
 
     /**
@@ -120,8 +120,8 @@ data class ChatOrderFacts(
 data class ChatApprovalFact(val taskId: String, val version: Long, val state: String, val isPlanRoot: Boolean)
 
 /**
- * True when an operator may approve or reject the Task from the chat: PENDING_APPROVAL and not a plan root. The same condition as the goal
- * page's buttons (kivra-compose-ui DetailScreens: PENDING_APPROVAL and revision 0). The operation refuses a plan root anyway.
+ * True when an operator may approve or reject the Task from the chat: PENDING_APPROVAL and not a plan root. The operation refuses a plan
+ * root anyway.
  */
 fun isApprovable(task: ChatApprovalFact): Boolean = task.state == "PENDING_APPROVAL" && !task.isPlanRoot
 
@@ -130,7 +130,7 @@ data class ChatCycleTaskFact(val taskId: String, val version: Long, val state: S
 
 /**
  * The reasons a BLOCKED Task may be proposed for a replan: the planning-stage blocks ([PLAN_BLOCK_REASONS], stored as enum names). The same set
- * as the goal page's `canReplanGoal` (kivra-compose-ui GoalReplanRules.kt). The goal route itself accepts any BLOCKED Task; the chat does not.
+ * as the MCP replan's own set. The replan accepts any BLOCKED Task; the chat does not.
  */
 val REPLANNABLE_BLOCK_REASONS: Set<String> = PLAN_BLOCK_REASONS.map { it.name }.toSet()
 

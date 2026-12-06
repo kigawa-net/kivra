@@ -98,7 +98,7 @@ class ProjectScopedRoutesTest {
     private fun ApplicationTestBuilder.setUp(db: TestDb): ProjectRepository {
         val autopilot = enabledAutopilot()
         val projects = ProjectRepository(db.database, Clock.systemUTC())
-        val goals = SelfDevGoalRouteDeps(
+        val autopilotRoutes = SelfDevAutopilotRouteDeps(
             operators = StubAuth,
             autopilot = autopilot,
             targetRepo = TARGET,
@@ -138,7 +138,7 @@ class ProjectScopedRoutesTest {
         application {
             install(ContentNegotiation) { json() }
             routing {
-                configureSelfDevGoalRoutes(goals)
+                configureSelfDevAutopilotRoutes(autopilotRoutes)
                 configureSelfDevOrderRoutes(orders)
                 configureSelfDevMemoryRoutes(memory)
                 configureSelfDevAssigneeRoutes(assignees)
@@ -165,50 +165,33 @@ class ProjectScopedRoutesTest {
 
     private suspend fun HttpResponse.arr(): JsonArray = Json.parseToJsonElement(bodyAsText()).jsonArray
 
-    private fun goalBody(key: String, projectId: String? = null): String =
-        if (projectId == null) """{"title":"goal $key","idempotencyKey":"$key"}"""
-        else """{"title":"goal $key","idempotencyKey":"$key","projectId":"$projectId"}"""
+    private fun taskBody(key: String, projectId: String? = null): String =
+        if (projectId == null) """{"title":"task $key","idempotencyKey":"$key"}"""
+        else """{"title":"task $key","idempotencyKey":"$key","projectId":"$projectId"}"""
 
     private fun orderBody(title: String, projectId: String? = null): String =
         if (projectId == null) """{"title":"$title","policy":"do it"}"""
         else """{"title":"$title","policy":"do it","projectId":"$projectId"}"""
 
     @Test
-    fun `the project's goals are submitted and listed on its route, the same as the old route narrowed to the project`() = testApplication {
+    fun `the project's tasks are submitted and listed on its route`() = testApplication {
         val db = TestDb().also { openDbs += it }
         val projectId = setUp(db).create("Alpha", null).projectId
 
-        val created = send(HttpMethod.Post, "/api/projects/$projectId/tasks", goalBody("k1"))
+        val created = send(HttpMethod.Post, "/api/projects/$projectId/tasks", taskBody("k1"))
         assertEquals(HttpStatusCode.Accepted, created.status)
         val task = created.obj()
-        assertEquals(projectId, task["projectId"]?.jsonPrimitive?.content, "the path's project is the goal's project")
+        assertEquals(projectId, task["projectId"]?.jsonPrimitive?.content, "the path's project is the task's project")
         assertNull(created.headers["Deprecation"], "the alias announces nothing")
 
         val viaAlias = send(HttpMethod.Get, "/api/projects/$projectId/tasks").arr()
-        val viaOld = send(HttpMethod.Get, "/api/selfdev/goals?projectId=$projectId")
-        assertEquals(HttpStatusCode.OK, viaOld.status, "the old route answers as before")
-        val oldRows = viaOld.arr()
         assertEquals(listOf(task["taskId"]), viaAlias.map { it.jsonObject["taskId"] })
-        assertEquals(viaAlias, oldRows, "the alias gives the old route's answer for the project")
     }
 
     @Test
     fun `the old routes that take a projectId announce the alias with Deprecation and Link, and keep their answers`() = testApplication {
         val db = TestDb().also { openDbs += it }
         val projectId = setUp(db).create("Beta", null).projectId
-
-        val oldWithProject = send(HttpMethod.Get, "/api/selfdev/goals?projectId=$projectId")
-        assertEquals("true", oldWithProject.headers["Deprecation"])
-        assertEquals("</api/projects/$projectId/tasks>; rel=\"successor-version\"", oldWithProject.headers["Link"])
-
-        // Without a project (the whole list) there is no alias to move to: no Deprecation and no Link (ADR 0022 PR-I).
-        val oldWithout = send(HttpMethod.Get, "/api/selfdev/goals")
-        assertEquals(HttpStatusCode.OK, oldWithout.status)
-        assertNull(oldWithout.headers["Deprecation"])
-        assertNull(oldWithout.headers["Link"])
-        val oldUnassigned = send(HttpMethod.Get, "/api/selfdev/goals?projectId=unassigned")
-        assertNull(oldUnassigned.headers["Deprecation"])
-        assertNull(oldUnassigned.headers["Link"])
 
         val oldOrders = send(HttpMethod.Get, "/api/selfdev/orders?projectId=$projectId")
         assertEquals("</api/projects/$projectId/orders>; rel=\"successor-version\"", oldOrders.headers["Link"])
@@ -218,22 +201,12 @@ class ProjectScopedRoutesTest {
         assertEquals("</api/projects/$projectId/memory>; rel=\"successor-version\"", oldMemory.headers["Link"])
         val oldAssignees = send(HttpMethod.Get, "/api/selfdev/assignees?projectId=$projectId")
         assertEquals("</api/projects/$projectId/assignees>; rel=\"successor-version\"", oldAssignees.headers["Link"])
-        // The old route with a value that is not a project id: the same 400 as before, and no alias to announce.
-        val bad = send(HttpMethod.Get, "/api/selfdev/goals?projectId=nope")
-        assertEquals(HttpStatusCode.BadRequest, bad.status)
-        assertNull(bad.headers["Deprecation"])
     }
 
     @Test
-    fun `the old creations are retired (ADR 0022 PR-G) - 410 with the alias in Link, after the caller and the permission, and nothing is stored`() = testApplication {
+    fun `the old order creation is retired (ADR 0022 PR-G) - 410 with the alias in Link, after the caller and the permission, and nothing is stored`() = testApplication {
         val db = TestDb().also { openDbs += it }
         val projectId = setUp(db).create("Iota", null).projectId
-
-        val goal = send(HttpMethod.Post, "/api/selfdev/goals", goalBody("r1", projectId))
-        assertEquals(HttpStatusCode.Gone, goal.status)
-        assertEquals("true", goal.headers["Deprecation"])
-        assertEquals("</api/projects/%7BprojectId%7D/tasks>; rel=\"successor-version\"", goal.headers["Link"])
-        assertEquals(0, send(HttpMethod.Get, "/api/projects/$projectId/tasks").arr().size, "no goal is stored")
 
         val order = send(HttpMethod.Post, "/api/selfdev/orders", orderBody("r2", projectId))
         assertEquals(HttpStatusCode.Gone, order.status)
@@ -241,9 +214,7 @@ class ProjectScopedRoutesTest {
         assertEquals(0, send(HttpMethod.Get, "/api/projects/$projectId/orders").arr().size, "no order is stored")
 
         // The caller and the write permission are checked before the 410, as before: the AI principal is refused, no token is 401.
-        assertEquals(HttpStatusCode.Forbidden, send(HttpMethod.Post, "/api/selfdev/goals", goalBody("r3", projectId), principal = AI).status)
         assertEquals(HttpStatusCode.Forbidden, send(HttpMethod.Post, "/api/selfdev/orders", orderBody("r4", projectId), principal = AI).status)
-        assertEquals(HttpStatusCode.Unauthorized, send(HttpMethod.Post, "/api/selfdev/goals", goalBody("r5", projectId), principal = null).status)
         assertEquals(HttpStatusCode.Unauthorized, send(HttpMethod.Post, "/api/selfdev/orders", orderBody("r6", projectId), principal = null).status)
     }
 
@@ -254,10 +225,10 @@ class ProjectScopedRoutesTest {
         val mine = projects.create("Gamma", null).projectId
         val other = projects.create("Delta", null).projectId
 
-        val goal = send(HttpMethod.Post, "/api/projects/$mine/tasks", goalBody("m1", projectId = other))
-        assertEquals(HttpStatusCode.BadRequest, goal.status)
-        assertEquals("projectId must be the project in the path", goal.obj()["error"]?.jsonPrimitive?.content)
-        assertEquals(0, send(HttpMethod.Get, "/api/projects/$mine/tasks").arr().size, "no goal is stored")
+        val task = send(HttpMethod.Post, "/api/projects/$mine/tasks", taskBody("m1", projectId = other))
+        assertEquals(HttpStatusCode.BadRequest, task.status)
+        assertEquals("projectId must be the project in the path", task.obj()["error"]?.jsonPrimitive?.content)
+        assertEquals(0, send(HttpMethod.Get, "/api/projects/$mine/tasks").arr().size, "no task is stored")
 
         val order = send(HttpMethod.Post, "/api/projects/$mine/orders", orderBody("o1", projectId = other))
         assertEquals(HttpStatusCode.BadRequest, order.status)
@@ -268,7 +239,7 @@ class ProjectScopedRoutesTest {
         assertEquals(HttpStatusCode.BadRequest, send(HttpMethod.Get, "/api/projects/$mine/memory?projectId=unassigned").status)
 
         // The same project in the body is fine.
-        val same = send(HttpMethod.Post, "/api/projects/$mine/tasks", goalBody("m2", projectId = mine))
+        val same = send(HttpMethod.Post, "/api/projects/$mine/tasks", taskBody("m2", projectId = mine))
         assertEquals(HttpStatusCode.Accepted, same.status)
     }
 
@@ -278,7 +249,7 @@ class ProjectScopedRoutesTest {
         setUp(db)
         for (path in listOf("/api/projects/$UNKNOWN_PROJECT", "/api/projects/not-a-project")) {
             assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Get, "$path/tasks").status, "GET tasks of $path")
-            assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Post, "$path/tasks", goalBody("missing")).status, "POST tasks of $path")
+            assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Post, "$path/tasks", taskBody("missing")).status, "POST tasks of $path")
             assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Get, "$path/orders").status, "GET orders of $path")
             assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Post, "$path/orders", orderBody("x")).status, "POST orders of $path")
             assertEquals(HttpStatusCode.NotFound, send(HttpMethod.Get, "$path/approvals?state=PENDING").status, "approvals of $path")
@@ -312,8 +283,7 @@ class ProjectScopedRoutesTest {
         assertEquals(HttpStatusCode.Unauthorized, send(HttpMethod.Get, "/api/projects/$projectId/memory?limit=5", principal = null).status)
         // With the roles off the AI principal may read, and may not change anything (as on the old routes).
         assertEquals(HttpStatusCode.OK, send(HttpMethod.Get, "/api/projects/$projectId/tasks", principal = AI).status)
-        assertEquals(HttpStatusCode.Forbidden, send(HttpMethod.Post, "/api/projects/$projectId/tasks", goalBody("ai"), principal = AI).status)
-        assertEquals(HttpStatusCode.Forbidden, send(HttpMethod.Post, "/api/selfdev/goals", goalBody("ai2", projectId), principal = AI).status)
+        assertEquals(HttpStatusCode.Forbidden, send(HttpMethod.Post, "/api/projects/$projectId/tasks", taskBody("ai"), principal = AI).status)
     }
 
     @Test

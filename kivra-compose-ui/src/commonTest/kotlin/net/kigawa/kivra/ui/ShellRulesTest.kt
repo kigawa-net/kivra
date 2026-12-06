@@ -41,9 +41,6 @@ class ShellRulesTest {
     fun autopilotDependentItemsNeedTheAutopilotToBeOn() {
         val on = AutopilotAvailability.ENABLED
         val off = AutopilotAvailability.HIDDEN
-        assertTrue(navVisibleForSections(NavDestination.Goals, on, budgetVisible = false, approvalsPending = null))
-        assertFalse(navVisibleForSections(NavDestination.Goals, off, budgetVisible = true, approvalsPending = 0))
-        assertFalse(navVisibleForSections(NavDestination.Goals, AutopilotAvailability.LOADING, false, null))
         assertFalse(navVisibleForSections(NavDestination.Orders, off, false, null))
         assertTrue(navVisibleForSections(NavDestination.Orders, on, false, null))
     }
@@ -72,9 +69,8 @@ class ShellRulesTest {
     fun titleFollowsThePageAndTheRunDetailRule() {
         assertEquals("Kivra — タスク", documentTitleOf(Route.ProjectPage("p1", NavDestination.Tasks)))
         assertEquals("Kivra — 承認", documentTitleOf(Route.ProjectPage("p1", NavDestination.Approvals)))
-        assertEquals("Kivra — プロジェクト", documentTitleOf(Route.ProjectChooser(NavDestination.Goals)))
+        assertEquals("Kivra — プロジェクト", documentTitleOf(Route.ProjectChooser(NavDestination.Orders)))
         assertEquals("Kivra — Run の詳細", documentTitleOf(Route.RunDetail("01ARZ")))
-        assertEquals("Kivra — 開発目標", documentTitleOf(Route.GoalDetail("01ARZ", "p1")))
         assertEquals("Kivra — order", documentTitleOf(Route.OrderCycles("01ARZ")))
         assertEquals("Kivra", documentTitleOf(Route.Invalid("#/x/")))
     }

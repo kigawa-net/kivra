@@ -6,7 +6,7 @@ import net.kigawa.kivra.ui.api.ApiStopRequest
  * 緊急停止系の運用操作の純粋ロジック(画面に依存しない)。自律運転(一時停止・再開・ブレーカーの手動再開)と、
  * order の一時停止・再開・停止要求・取り消し。旧 UI(kivra-app/src/main/resources/ui/app.js の renderAutopilot /
  * onAutopilotToggle / onBreakerReset、ordRenderDetail / ordWrite / ordOpenStop / ordCancelStop)と、
- * サーバー(routes/SelfDevGoalRoutes.kt、routes/SelfDevOrderRoutes.kt、kivra-core の OrderStates.kt)の規則に合わせる。
+ * サーバー(routes/SelfDevAutopilotRoutes.kt、routes/SelfDevOrderRoutes.kt、kivra-core の OrderStates.kt)の規則に合わせる。
  */
 
 /** 自律運転の節(と、その項目のナビ)を出すかの状態。ENABLED は GET /api/selfdev/autopilot が 200 で enabled のとき。 */

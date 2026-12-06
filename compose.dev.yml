@@ -34,7 +34,9 @@ services:
       # Self-development is on by default; the dev stack has no GitHub / Anthropic credentials and no oidc-jwt, so it is pinned off.
       KIVRA_SELFDEV_ENABLED: "false"
     ports:
-      - "127.0.0.1:8080:8080"
+      # CI の dind は共有デーモンなので、並列ジョブごとにホスト側のポートを変える
+      # (KIVRA_HOST_PORT)。既定は 8080 のまま（ローカル開発の挙動を変えない）。
+      - "127.0.0.1:${KIVRA_HOST_PORT:-8080}:8080"
     depends_on:
       db:
         condition: service_healthy

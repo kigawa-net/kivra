@@ -208,6 +208,24 @@ class PrBranchRebaseTest {
     }
 
     @Test
+    fun aStaleMarkerRepairKeepsTheOtherBodyLines() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            val head = h.head()
+            val markerLine = Regex("(?m)^kivra-head-sha:[0-9a-f]{40}$")
+            val stale = h.pr().body.replace(markerLine, "kivra-head-sha:" + "c".repeat(40)) + "\na person's note\n"
+            h.github.setPullBody(h.pr().number, stale)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            // Only the marker line changes; a person's edit elsewhere in the body survives the repair.
+            assertEquals(stale.replace("c".repeat(40), head), h.pr().body)
+            assertEquals(head, h.binding(runId))
+        }
+    }
+
+    @Test
     fun aBodyWithoutAMarkerLineIsNotRewritten() = runBlocking {
         TestDb().use { db ->
             val h = Harness(db)

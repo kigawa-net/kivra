@@ -17,6 +17,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # Forgejo の CI は dind（共有 Docker デーモン）の上で動く。2 ジョブが同じ
+      # コンテナ名 / ボリューム / ホストポートを使うと衝突して必ず失敗する。
+      # GitHub はジョブごとに別 VM なので、こちらでは名前が変わっても問題ない。
+      - name: Isolate this job's stack on the shared daemon
+        run: |
+          echo "COMPOSE_PROJECT_NAME=kivra-smoke-${GITHUB_JOB}-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          echo "KIVRA_HOST_PORT=18080" >> "$GITHUB_ENV"
       - name: Validate Compose
         run: docker compose -f compose.dev.yml config --quiet
       - name: Build and start app
@@ -24,8 +31,17 @@ jobs:
       - name: Verify Kivra HTTP health
         run: |
           set -eu
+          # ホストに公開したポートは dind の loopback にあるので、ホストのネットワーク
+          # 名前空間を共有するコンテナ経由でしか届かない（ジョブ自身の curl は届かない）。
+          # アプリイメージは curl を入れているのでそれを使う。
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
           for i in $(seq 1 30); do
-            if curl --fail --silent --show-error http://127.0.0.1:8080/health; then
+            if hcurl --fail --silent --show-error "http://127.0.0.1:${KIVRA_HOST_PORT}/health"; then
               exit 0
             fi
             sleep 2
@@ -33,23 +49,43 @@ jobs:
           exit 1
       - name: Verify dev-only preview
         run: |
-          curl --fail --silent --show-error http://127.0.0.1:8080/api/dev/tasks | grep 'SIMULATED'
-          curl --fail --silent --show-error http://127.0.0.1:8080/api/dev/runs/preview | grep 'NOT_EXECUTED'
+          set -eu
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
+          base="http://127.0.0.1:${KIVRA_HOST_PORT}"
+          hcurl --fail --silent --show-error "$base/api/dev/tasks" | grep 'SIMULATED'
+          hcurl --fail --silent --show-error "$base/api/dev/runs/preview" | grep 'NOT_EXECUTED'
       - name: Verify simulated submit, replay and run lookup
         run: |
           set -eu
-          endpoint=http://127.0.0.1:8080/api/dev
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
+          endpoint="http://127.0.0.1:${KIVRA_HOST_PORT}/api/dev"
           request='{"title":"Smoke preview only","idempotencyKey":"local-boot-smoke"}'
-          first=$(curl --fail --silent --show-error -X POST -H 'Content-Type: application/json' -d "$request" "$endpoint/tasks")
+          first=$(hcurl --fail --silent --show-error -X POST -H 'Content-Type: application/json' -d "$request" "$endpoint/tasks")
           printf '%s\n' "$first" | jq -e '.state == "NOT_EXECUTED" and .mode == "SIMULATED" and (.runId | type == "string")'
           run_id=$(printf '%s\n' "$first" | jq -er '.runId')
-          again=$(curl --fail --silent --show-error -X POST -H 'Content-Type: application/json' -d "$request" "$endpoint/tasks")
+          again=$(hcurl --fail --silent --show-error -X POST -H 'Content-Type: application/json' -d "$request" "$endpoint/tasks")
           test "$(printf '%s\n' "$again" | jq -er '.runId')" = "$run_id"
-          curl --fail --silent --show-error "$endpoint/runs/$run_id" | jq -e '.state == "NOT_EXECUTED" and .mode == "SIMULATED"'
+          hcurl --fail --silent --show-error "$endpoint/runs/$run_id" | jq -e '.state == "NOT_EXECUTED" and .mode == "SIMULATED"'
       - name: Restart app keeps health and DB state
         run: |
           set -eu
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker compose -f compose.dev.yml ps || true; docker compose -f compose.dev.yml logs --tail=80 app || true; fi' EXIT
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
           db_count() {
             docker compose -f compose.dev.yml exec -T db mariadb -ukivra -pkivra_dev_only kivra -N -e 'select count(*) from flyway_schema_history'
           }
@@ -58,7 +94,7 @@ jobs:
           }
           wait_for_health() {
             for i in $(seq 1 30); do
-              if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health; then
+              if hcurl --fail --silent --show-error --max-time 3 "http://127.0.0.1:${KIVRA_HOST_PORT}/health"; then
                 echo
                 return 0
               fi
@@ -77,12 +113,18 @@ jobs:
         run: |
           set -eu
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker compose -f compose.dev.yml ps || true; docker compose -f compose.dev.yml logs --tail=80 app || true; fi' EXIT
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
           db_count() {
             docker compose -f compose.dev.yml exec -T db mariadb -ukivra -pkivra_dev_only kivra -N -e 'select count(*) from flyway_schema_history'
           }
           wait_for_health() {
             for i in $(seq 1 30); do
-              if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health; then
+              if hcurl --fail --silent --show-error --max-time 3 "http://127.0.0.1:${KIVRA_HOST_PORT}/health"; then
                 echo
                 return 0
               fi
@@ -101,13 +143,18 @@ jobs:
           docker compose -f compose.dev.yml logs --tail=160 || true
       - name: Stop
         if: always()
-        run: docker compose -f compose.dev.yml down
+        run: docker compose -f compose.dev.yml down -v --remove-orphans
 
   bad-credentials:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # boot と同時に走るため、コンテナ名 / ボリューム / ホストポートを分ける。
+      - name: Isolate this job's stack on the shared daemon
+        run: |
+          echo "COMPOSE_PROJECT_NAME=kivra-smoke-${GITHUB_JOB}-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          echo "KIVRA_HOST_PORT=18081" >> "$GITHUB_ENV"
       - name: Prepare invalid DB password override
         run: |
           set -eu
@@ -137,7 +184,11 @@ jobs:
         run: |
           set -eu
           rc=0
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/health || rc=$?
+          # アプリは起動していないので、公開ポートに誰も listen していないことが要点。
+          img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+          img=${img:-${COMPOSE_PROJECT_NAME}-app}
+          docker run --rm --network host --entrypoint curl "$img" \
+            --fail --silent --show-error --max-time 5 "http://127.0.0.1:${KIVRA_HOST_PORT}/health" || rc=$?
           echo "curl exit code (7 = connection refused): $rc"
           test "$rc" = 7
       - name: Verify app log has a DB failure and no password value
@@ -156,9 +207,15 @@ jobs:
         run: |
           set -eu
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker compose -f compose.dev.yml ps || true; docker compose -f compose.dev.yml logs --tail=80 app || true; fi' EXIT
+          hcurl() {
+            local img
+            img=$(docker compose -f compose.dev.yml images -q app 2>/dev/null | head -n1)
+            img=${img:-${COMPOSE_PROJECT_NAME}-app}
+            docker run --rm --network host --entrypoint curl "$img" "$@"
+          }
           docker compose -f compose.dev.yml up -d --force-recreate --wait --wait-timeout 240 app
           for i in $(seq 1 30); do
-            if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health; then
+            if hcurl --fail --silent --show-error --max-time 3 "http://127.0.0.1:${KIVRA_HOST_PORT}/health"; then
               echo
               exit 0
             fi
@@ -172,4 +229,4 @@ jobs:
           docker compose -f compose.dev.yml logs --tail=160 || true
       - name: Stop
         if: always()
-        run: docker compose -f compose.dev.yml down
+        run: docker compose -f compose.dev.yml down -v --remove-orphans

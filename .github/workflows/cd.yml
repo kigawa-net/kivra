@@ -97,9 +97,10 @@ jobs:
           # Forgejo の共有 dind は 5 分ごとに `docker builder prune` でローカル cache を消すため、
           # GitHub 専用の type=gha では cache が効かず毎回 Gradle を取り直して不安定になる。
           # Harbor(公開 project)の registry cache を使い、dind をまたいで cache を持ち運ぶ。
-          # PR では push しないので cache-to は空にする(読み取りだけ)。
+          # cache-to は**書かない**: `exporting cache to registry` が Ceph/Harbor の書き込み遅延で
+          # 数時間ハングし、イメージ push 済みなのに build が完了せず deploy to dev が走らなかった
+          # (2026-12-06)。読み取りだけにしてビルドを確実に完了させる。
           cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ env.name }}:buildcache
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=harbor.kigawa.net/library/kivra:buildcache,mode=max' || '' }}
 
   # kivra-agent 関連の 3 イメージ(エージェント本体、実行用、egress プロキシ)。build と同じ方式・同じ認証・同じ条件で
   # ビルドし、push する。deploy-dev には依存しない(dev のマニフェストへの反映は別の作業で行う)。
@@ -199,9 +200,9 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ env.dockerRepository }}/${{ matrix.name }}:${{ steps.tag.outputs.tag }}
           # イメージごとに cache の ref を分け、3 つのビルドが互いの cache を上書きしないようにする。
-          # dind の prune で消えないよう、Harbor の registry cache を使う(PR は読み取りのみ)。
+          # dind の prune で消えないよう、Harbor の registry cache を使う。
+          # cache-to は書かない(build のコメント参照。書き出しがハングするため)。
           cache-from: type=registry,ref=${{ env.dockerRepository }}/${{ matrix.name }}:buildcache
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=harbor.kigawa.net/library/{0}:buildcache,mode=max', matrix.name) || '' }}
 
   # main への push(または main での手動実行)で dev 環境へデプロイ。
   # 直接 push ではなく、manifest repo に更新 PR を作成・更新する(main は保護されているため。ai-scheduler の PR #12 と同じ形)。

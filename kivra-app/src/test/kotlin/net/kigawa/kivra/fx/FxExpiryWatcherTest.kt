@@ -33,6 +33,27 @@ class FxExpiryWatcherTest {
     }
 
     @Test
+    fun `check warns with no whole day left one millisecond before expiry`() {
+        val alert = assertNotNull(watcherAt("2026-10-14T23:59:59.999Z").check())
+        assertEquals(FxExpiryLevel.WARN, alert.level)
+        assertEquals("fx rate expires soon: asOf=2026-10-08 daysLeft=0", alert.message)
+    }
+
+    @Test
+    fun `check warns with no whole day left at the expiry instant`() {
+        val alert = assertNotNull(watcherAt("2026-10-15T00:00:00Z").check())
+        assertEquals(FxExpiryLevel.WARN, alert.level)
+        assertEquals("fx rate expires soon: asOf=2026-10-08 daysLeft=0", alert.message)
+    }
+
+    @Test
+    fun `check returns an error one millisecond after expiry`() {
+        val alert = assertNotNull(watcherAt("2026-10-15T00:00:00.001Z").check())
+        assertEquals(FxExpiryLevel.ERROR, alert.level)
+        assertEquals("fx rate expired: asOf=2026-10-08", alert.message)
+    }
+
+    @Test
     fun `check logs nothing with ample time left`() {
         assertNull(watcherAt("2026-10-09T00:00:00Z").check())
     }

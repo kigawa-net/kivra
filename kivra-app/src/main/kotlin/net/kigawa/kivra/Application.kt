@@ -752,6 +752,8 @@ internal fun Application.appModule(env: Map<String, String>) {
                     acct.accountId, acct.federationRuleId, acct.organizationId, acct.serviceAccountId, acct.workspaceId,
                 )
             } },
+            // The agent's allowlist: registered plus seed ids, so a newly registered account reaches the agent without a restart.
+            claudeAccountIds = { claudeAccountCatalog.ids() },
         )
     }
 

@@ -177,6 +177,8 @@ class RolesCoverageArchitectureTest {
             "GET /api/agent/v1/attempts/{attemptId}/status",
             // ADR 0010 追補 9: the proxy reads the named Claude accounts, authenticated by the agent token like the other agent routes.
             "GET /api/agent/v1/claude-accounts",
+            // The agent's allowlist refresh (ADR 0010 追補 9): the ids only, same token, same rules.
+            "GET /api/agent/v1/claude-account-ids",
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")

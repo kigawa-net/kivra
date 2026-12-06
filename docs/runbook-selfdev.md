@@ -1277,11 +1277,11 @@ curl -H "Authorization: Bearer <JWT>" "https://<kivra-host>/api/selfdev/runs"
 1. **プロキシに登録する**: [agent-runtime の README](../agent-runtime/README.md)の「リポジトリごとの Claude アカウント」にある書式で、選択肢に出す ID と WIF の設定を JSON ファイルに追加する。docker の `network/up-proxy.sh` を使う場合は、その起動環境にホスト上の絶対パスを `KIVRA_AGENT_PROXY_ACCOUNTS_FILE` で渡す。k8s ではプロキシの Deployment にファイルを読み取り専用でマウントし、コンテナ内のパスを `KIVRA_PROXY_WIF_ACCOUNTS_FILE` に指定する。
    - ローカル PC の systemd 構成では、`kivra-agent-proxy.service` の drop-in の `[Service]` に `Environment=KIVRA_AGENT_PROXY_ACCOUNTS_FILE=/path/to/accounts.json` を追加し、kivra-agent の user manager で `systemctl --user daemon-reload` を実行する(§6.11)。ファイルは kivra-agent ユーザーから読み取れる場所に置く。
 2. **プロキシを再起動する**: 登録ファイルは起動時に読み込まれる。ローカル PC の systemd 構成では、kivra-agent の user manager で `systemctl --user restart kivra-agent-proxy.service` を実行する。k8s ではプロキシの Deployment を更新または再起動し、起動を確認する。
-3. **エージェントの許可集合を設定する**: 対象プロジェクトの attempt を取得するエージェントの起動環境に、登録済み ID をカンマ区切りで設定する(例: `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b`)。ローカル PC では `/etc/kivra-agent/agent.env` を更新して `systemctl --user restart kivra-agent.service` を実行する(§6.11)。k8s ではエージェントの Deployment の環境変数を更新し、反映を確認する。`KIVRA_AGENT_CLAUDE_ACCOUNT` は互換のため残す。
-4. **kivra-app に選択肢を設定する**: `KIVRA_CLAUDE_ACCOUNTS` に `[{"id":"repo-a","label":"Repo A"},{"id":"repo-b","label":"Repo B"}]` のような JSON 配列を設定し、kivra-app を再起動して反映する。`id` は許可済みの ID、`label` は UI に表示する名前。
+3. **エージェントの許可集合を設定する(任意・固定したい場合のみ)**: エージェントの起動環境に `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b` のように許可する ID をカンマ区切りで設定すると、許可集合がそれに**固定**され、kivra からの自動更新は行われない。**未設定なら、エージェントは 60 秒ごとに kivra の `GET /api/agent/v1/claude-account-ids` を読み、設定画面で登録した ID を自動で許可集合に加える**(再起動や環境変数の編集は不要)。`KIVRA_AGENT_CLAUDE_ACCOUNT` は互換のため残す。
+4. **kivra-app に選択肢を設定する(環境変数を使う場合のみ)**: 画面から登録するならこの手順は不要。`KIVRA_CLAUDE_ACCOUNTS` に `[{"id":"repo-a","label":"Repo A"}]` のような JSON 配列を設定すると、UI の選択肢に現れる。`id` は許可済みの ID、`label` は UI に表示する名前。
 5. **UI でプロジェクトのアカウントを選ぶ**: 対象プロジェクトの設定を開き、Claude アカウントの選択肢から使用するアカウントを選んで保存する。設定を開き直し、選んだアカウントが保存されていることを確認する。
 
-- **ID の包含関係**: プロキシの登録ファイル ⊇ エージェントの許可集合 ⊇ kivra-app の選択肢。設定がずれると実行時に失敗する。プロキシに未登録の ID は名前付き経路で HTTP 403 になる。エージェントの許可集合に無い ID は `fail` になり、既定のアカウントにはフォールバックしない。
+- **ID の包含関係**: プロキシの登録 ⊇ エージェントの許可集合(登録 ID ∪ 環境変数の固定分) ⊇ kivra-app の選択肢。設定がずれると実行時に失敗する。プロキシに未登録の ID は名前付き経路で HTTP 403 になる。エージェントの許可集合に無い ID は `fail` になり、既定のアカウントにはフォールバックしない。
 
 **画面からアカウントを追加する(推奨、V68)**:
 
@@ -1291,7 +1291,7 @@ curl -H "Authorization: Bearer <JWT>" "https://<kivra-host>/api/selfdev/runs"
 2. kivra の「設定」ページの「アカウントの登録(運用者)」で、ID・表示名・WIF の 4 ID を入れて「登録する」。
 3. 同じ画面の一覧に出ることを確認する(削除もここから)。反映は最大 60 秒。
 4. プロジェクトの設定で、その ID を選ぶ。
-5. エージェントの `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS` に ID を足して再起動する(ここは画面からは変わらない)。
+5. エージェント側は**手順不要**: `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS` が未設定のエージェントは 60 秒ごとに kivra から ID を読み、新規登録を自動で許可集合に加える。この環境変数を設定している(固定運用の)エージェントだけ、ID を足して再起動する。
 
 - 環境変数 `KIVRA_CLAUDE_ACCOUNTS` のアカウントは、画面では「環境変数」と表示され、削除できない(デプロイ側で外す)。
 - 画面で消したアカウントを選んでいるプロジェクトは、次の実行から失敗する(既定へは落ちない)。

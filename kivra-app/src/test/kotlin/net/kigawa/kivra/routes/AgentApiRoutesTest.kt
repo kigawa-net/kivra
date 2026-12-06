@@ -309,6 +309,32 @@ class AgentApiRoutesTest {
     }
 
     @Test
+    fun `the allowlist route answers ids only, and refuses a browser request`() = TestDb().use { db ->
+        testApplication {
+            application {
+                install(ContentNegotiation) { json() }
+                routing {
+                    configureAgentApiRoutes(
+                        AgentApiDeps(
+                            Env(db).service,
+                            AgentIdentity(AgentTestTokens.config(), OidcTestTokens.jwks()),
+                            CodingMonitorEventRepository(db.database),
+                            claudeAccountIds = { listOf("repo-a", "repo-b") },
+                        ),
+                    )
+                }
+            }
+            val response = get("/api/agent/v1/claude-account-ids")
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals("""{"ids":["repo-a","repo-b"]}""", response.bodyAsText())
+            val browser = get("/api/agent/v1/claude-account-ids", extraHeaders = mapOf("Sec-Fetch-Site" to "same-origin"))
+            assertEquals(HttpStatusCode.Forbidden, browser.status)
+            val noToken = get("/api/agent/v1/claude-account-ids", token = null)
+            assertEquals(HttpStatusCode.Unauthorized, noToken.status)
+        }
+    }
+
+    @Test
     fun `two agents racing for one attempt - exactly one gets 200`() = TestDb().use { db ->
         testApplication {
             val env = Env(db)

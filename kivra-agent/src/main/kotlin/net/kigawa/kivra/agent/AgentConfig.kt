@@ -168,6 +168,13 @@ class AgentConfig private constructor(
             if (claudeAccount != null && !DockerPatterns.ACCOUNT.matches(claudeAccount)) {
                 throw ConfigException("$ENV_CLAUDE_ACCOUNT must be a valid Claude account id")
             }
+            // The accounts this agent may use. Pinned by the environment: exactly those (ADR 0010 追補 9), and kivra cannot add to them.
+            // Not pinned: the configured fallback only, plus whatever an operator registers on the settings screen, which the agent reads
+            // from kivra (see ClaudeAccountAllowlist) so a new account needs no edit of the deployment and no restart.
+            val claudeAccounts = ClaudeAccountAllowlist(
+                fixed = allowedClaudeAccounts + listOfNotNull(claudeAccount),
+                refreshable = allowedClaudeAccounts.isEmpty(),
+            )
             val budgetUsd = budgetUsd(env)
             val repoName = required(env, ENV_REPO)
             val parts = repoName.split('/')
@@ -188,7 +195,7 @@ class AgentConfig private constructor(
                     repo = repo,
                     model = model,
                     claudeAccount = claudeAccount,
-                    allowedClaudeAccounts = allowedClaudeAccounts,
+                    allowedClaudeAccounts = claudeAccounts,
                     budgetUsd = budgetUsd,
                     debugKeep = debugKeep(env),
                     newErrorCodes = newErrorCodes(env),
@@ -200,7 +207,7 @@ class AgentConfig private constructor(
                     repo = repo,
                     model = model,
                     claudeAccount = claudeAccount,
-                    allowedClaudeAccounts = allowedClaudeAccounts,
+                    allowedClaudeAccounts = claudeAccounts,
                     budgetUsd = budgetUsd,
                     debugKeep = debugKeep(env),
                     newErrorCodes = newErrorCodes(env),

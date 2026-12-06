@@ -172,7 +172,7 @@ internal fun buildSelfDev(
     when (settings.forge) {
         SelfDevForge.GITHUB -> {
             val auth = checkNotNull(settings.githubAuth) { "self-development GitHub authentication is missing" }
-            githubConfig = GitHubAdapterConfig()
+            githubConfig = GitHubAdapterConfig(requestTimeoutMillis = githubRequestTimeoutMillis(env))
             val client = githubHttpClient(CIO.create(), githubConfig)
             // The adapter asks for a token on every request; a GitHub App token is cached and refreshed inside the provider.
             val tokens = when (auth) {
@@ -193,7 +193,11 @@ internal fun buildSelfDev(
         SelfDevForge.FORGEJO -> {
             val forgejo = checkNotNull(settings.forgejo) { "self-development Forgejo settings are missing" }
             val host = java.net.URI(forgejo.apiBase).host.lowercase()
-            githubConfig = GitHubAdapterConfig(apiBase = forgejo.apiBase, trustedApiHosts = setOf(host))
+            githubConfig = GitHubAdapterConfig(
+                apiBase = forgejo.apiBase,
+                trustedApiHosts = setOf(host),
+                requestTimeoutMillis = githubRequestTimeoutMillis(env),
+            )
             val client = githubHttpClient(CIO.create(), githubConfig)
             val adapter = ForgejoAdapter(client, StaticTokenProvider(forgejo.token.reveal()), githubConfig)
             github = adapter
@@ -503,3 +507,26 @@ internal const val ENV_CHAT_REPO_PREFIXES = "KIVRA_CHAT_REPO_PREFIXES"
 
 internal fun chatRepoPrefixes(env: Map<String, String>): List<String>? =
     env[ENV_CHAT_REPO_PREFIXES]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+
+/**
+ * `KIVRA_GITHUB_REQUEST_TIMEOUT_MILLIS`: the total timeout of one GitHub API request. Unset or blank keeps [DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS].
+ *
+ * Why this exists: a squash merge is a slow write (the merge itself, then the branch update). On a loaded Forgejo it took 46 seconds and
+ * answered 200 OK, while the default 30s timeout had already given up: the caller saw `Unknown`, treated the merge as having an unknown
+ * outcome and halted the automatic merge, even though the pull request was merged. The timeout must cover the slowest legitimate write.
+ * A value that is not a positive integer is a startup failure, naming the variable only (fail-closed, like the other settings).
+ */
+internal const val ENV_GITHUB_REQUEST_TIMEOUT_MILLIS = "KIVRA_GITHUB_REQUEST_TIMEOUT_MILLIS"
+
+/** The default of [ENV_GITHUB_REQUEST_TIMEOUT_MILLIS]. */
+internal const val DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS = 30_000L
+
+internal fun githubRequestTimeoutMillis(env: Map<String, String>): Long {
+    val raw = env[ENV_GITHUB_REQUEST_TIMEOUT_MILLIS]?.trim()
+    if (raw.isNullOrEmpty()) return DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS
+    val parsed = raw.toLongOrNull()
+    if (parsed == null || parsed <= 0) {
+        throw IllegalStateException("$ENV_GITHUB_REQUEST_TIMEOUT_MILLIS must be a positive number of milliseconds")
+    }
+    return parsed
+}

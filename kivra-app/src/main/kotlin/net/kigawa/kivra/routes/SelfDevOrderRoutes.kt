@@ -45,7 +45,6 @@ import net.kigawa.kivra.db.OrderConflict
 import net.kigawa.kivra.db.CurrentCycle
 import net.kigawa.kivra.db.OrderCycle
 import net.kigawa.kivra.db.OrderResult
-// SelfDevGoalRepository removed in V40
 import net.kigawa.kivra.db.ProjectChatActionRepository
 import net.kigawa.kivra.db.ProjectChatActionRow
 import net.kigawa.kivra.db.MemberPutResult

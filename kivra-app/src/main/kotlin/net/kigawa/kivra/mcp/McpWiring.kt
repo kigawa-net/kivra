@@ -30,7 +30,7 @@ fun buildMcpRouteDeps(
     selfDevEnabled: Boolean = false,
     maxActiveSelfDev: Int = 1,
     orders: McpOrderDeps? = null,
-    /** The tasks of the cycle tree ([McpTaskTools], ADR 0019). Set only while the autopilot is on; registered with the Goal read flag. */
+    /** The tasks of the cycle tree ([McpTaskTools], ADR 0019). Set only while the autopilot is on; registered with the task read flag. */
     tasks: SelfDevOperatorRepository? = null,
     guard: PermissionGuard? = null,
     tokenAuth: McpTokenAuth? = null,

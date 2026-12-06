@@ -42,11 +42,9 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevAssigneeTokenRepository
 import net.kigawa.kivra.db.SelfDevAutopilotControlRepository
-// SelfDevGoalRepository removed in V40
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-// SelfDevPlanRepository removed in V40
 import net.kigawa.kivra.db.NoPrMergeAuthority
 import net.kigawa.kivra.db.OutboxRepository
 import net.kigawa.kivra.db.ProjectRepository
@@ -92,7 +90,6 @@ import net.kigawa.kivra.routes.configureSelfDevOrderRoutes
 import net.kigawa.kivra.routes.requiredAgentRole
 import net.kigawa.kivra.routes.configureSelfDevRoutes
 import net.kigawa.kivra.routes.configureOidcSessionRoutes
-// AutoStopDeps removed in V40
 import net.kigawa.kivra.selfdev.AutopilotDispatcher
 import net.kigawa.kivra.selfdev.OrderSettings
 import net.kigawa.kivra.selfdev.OrderWatch
@@ -113,7 +110,6 @@ import net.kigawa.kivra.selfdev.memory.SelfDevMemorySettings
 import net.kigawa.kivra.selfdev.memory.SuppressShadow
 import net.kigawa.kivra.selfdev.memory.SuppressShadowSettings
 import net.kigawa.kivra.mcp.McpSettings
-// McpGoalDeps and McpGoalSubmitDeps removed in V40
 import net.kigawa.kivra.mcp.McpOrderDeps
 import net.kigawa.kivra.mcp.McpTokenAuth
 import net.kigawa.kivra.mcp.buildMcpRouteDeps
@@ -169,7 +165,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     val memorySettings = SelfDevMemorySettings.fromStartupEnv(env, autopilotSettings)
     // The suppression shadow (ADR 0016 P3) is read only while the memory is on. It counts and never acts.
     val suppressShadowSettings = SuppressShadowSettings.fromStartupEnv(env, memorySettings)
-    // The AI principal (ADR 0015 section 4.6) is read whatever the order switch says, so the Goal refusals hold with the orders off (#311).
+    // The AI principal (ADR 0015 section 4.6) is read whatever the order switch says, so its refusals hold with the orders off (#311).
     // It is read only while the autopilot is on, as the orders are.
     val aiPrincipal = aiPrincipalFromEnv(env, autopilotSettings)
     // Fail-closed: when the orders are off (the default), nothing beyond the switch is read and nothing is wired (ADR 0015 stage 1).
@@ -363,7 +359,6 @@ internal fun Application.appModule(env: Map<String, String>) {
             aiPrincipal = aiPrincipal,
             targetRepo = selfDevSettings.config?.repo?.let { "${it.owner}/${it.repo}" },
             orders = orderRepo,
-            // Goals parameter temporarily removed pending Task model migration (V40).
             operations = SelfDevOperatorRepository(database),
             projects = projectRepo,
             guard = permissionGuard,
@@ -389,7 +384,6 @@ internal fun Application.appModule(env: Map<String, String>) {
             repo = selfDevParts?.chatRepo,
         )
     }
-    // Goal tools over MCP temporarily removed pending Task model migration (V40)
     val mcpDeps = buildMcpRouteDeps(
         mcpSettings, env, runs, selfDevSettings.config?.repo, guard = permissionGuard,
         // The assignee token entrance exists only while the roles are on (ADR 0020 addendum, T2); off creates and reads nothing.
@@ -407,7 +401,6 @@ internal fun Application.appModule(env: Map<String, String>) {
         },
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
-        // Goal tools temporarily removed pending Task model migration (V40)
     )
     selfDevParts?.worker?.start(this)
     selfDevParts?.planWorker?.start(this)

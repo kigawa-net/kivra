@@ -48,7 +48,7 @@ fun navVisibleForSections(
     budgetVisible: Boolean,
     approvalsPending: Int?,
 ): Boolean = when (destination) {
-    NavDestination.Goals, NavDestination.Orders -> autopilot == AutopilotAvailability.ENABLED
+    NavDestination.Orders -> autopilot == AutopilotAvailability.ENABLED
     NavDestination.Approvals -> autopilot == AutopilotAvailability.ENABLED && approvalsPending != null
     // 予算(全体の予算・FX と、プロジェクトの予算)は運用者だけが読める。
     NavDestination.Budget, NavDestination.ProjectBudget -> budgetVisible

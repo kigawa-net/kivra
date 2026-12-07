@@ -69,7 +69,7 @@ class SelfDevAppWiringTest {
                 ),
             )
         }
-        // Goal routes are not part of PR B (PR D); nothing is registered for them.
+        // The development goal routes were deleted; nothing is registered for them.
         assertEquals(HttpStatusCode.NotFound, client.post("/api/selfdev/goals").status)
         assertEquals(HttpStatusCode.NotFound, client.get("/api/selfdev/goals").status)
         assertEquals(HttpStatusCode.OK, client.get("/health").status)
@@ -91,10 +91,8 @@ class SelfDevAppWiringTest {
                 ),
             )
         }
-        // The autopilot routes (SelfDevGoalRoutes.kt) answer 401 without a token, before the disabled check.
+        // The autopilot routes answer 401 without a token, before the disabled check.
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/selfdev/autopilot").status)
-        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/selfdev/goals").status)
-        assertEquals(HttpStatusCode.Unauthorized, client.post("/api/selfdev/goals").status)
         // Self-development is off, so its routes are not registered, as before.
         assertEquals(HttpStatusCode.NotFound, client.post("/api/selfdev/tasks").status)
         assertEquals(HttpStatusCode.OK, client.get("/health").status)

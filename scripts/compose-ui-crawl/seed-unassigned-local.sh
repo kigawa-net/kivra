@@ -1,7 +1,7 @@
 #!/bin/bash
 # 未分類(project_id が NULL)のデータを作る。seed-local.sh の後、サーバを止めた状態で一度だけ実行する。
 #
-# 作るもの: 開発目標「監視を追加」(プロジェクト B の目標)と order「未分類に回る order(検証用)」の project_id を NULL にする。
+# 作るもの: タスク「監視を追加」(プロジェクト B のタスク)と order「未分類に回る order(検証用)」の project_id を NULL にする。
 # Run は seed-local.sh の「シミュレーション」の Run が最初から NULL(プロジェクトを持たない)。
 # 作成の API は project_id の無い作成を拒否する(ADR 0022 PR-C)ので、H2 の UPDATE で NULL にする。
 # 記憶(selfdev_memory_records)は API で作れないため、ここでは扱わない。

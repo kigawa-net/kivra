@@ -34,7 +34,7 @@ import net.kigawa.kivra.mcp.safeTaskTitle
 import net.kigawa.kivra.db.BackfillReport
 import net.kigawa.kivra.db.ProjectChatActionRepository
 import net.kigawa.kivra.config.ClaudeAccountOption
-import net.kigawa.kivra.config.ClaudeAccountSettings
+import net.kigawa.kivra.db.ClaudeAccountCatalog
 import net.kigawa.kivra.db.DbBudgetStore
 import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectBudgetStatus
@@ -114,7 +114,8 @@ internal fun Route.configureProjectRoutes(
     chatReply: ProjectChatReplier? = null,
     /** The tools of the chat's AI (ADR 0023 追補 5), run as the operator who sent the message. Null: the reply has no tool. */
     chatTools: ChatToolDeps? = null,
-    claudeAccounts: ClaudeAccountSettings = ClaudeAccountSettings.EMPTY,
+    /** The named Claude accounts a project may choose: the ones an operator registered (V68) plus the environment seed. */
+    claudeAccounts: ClaudeAccountCatalog = ClaudeAccountCatalog(),
 ) {
     /** The authenticated caller, or null after responding 401. */
     suspend fun ApplicationCall.principalOr401(): String? {
@@ -365,7 +366,7 @@ internal fun Route.configureProjectRoutes(
             if (projectRepo.get(projectId) == null || !mayReadProject(principal, projectId, "project_claude_account_get")) {
                 return@get call.respond(HttpStatusCode.NotFound)
             }
-            call.respond(ProjectClaudeAccountResponse(projectRepo.claudeAccount(projectId), claudeAccounts.available))
+            call.respond(ProjectClaudeAccountResponse(projectRepo.claudeAccount(projectId), claudeAccounts.available()))
         }
         put {
             val principal = call.principalOr401() ?: return@put

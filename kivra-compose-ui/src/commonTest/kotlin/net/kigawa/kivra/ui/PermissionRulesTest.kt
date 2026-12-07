@@ -10,10 +10,10 @@ class PermissionRulesTest {
 
     // サーバーの ROLE_PERMISSIONS(auth/Permissions.kt)と同じ組み立て。
     private val readOnly = listOf("READ")
-    private val approver = listOf("READ", "STOP_REQUEST", "STOP_DECIDE")
-    private val ai = listOf("READ", "STOP_REQUEST", "SPEND_START")
+    private val approver = listOf("READ", "STOP_REQUEST", "STOP_DECIDE", "REQUEST_DECIDE")
+    private val ai = listOf("READ", "STOP_REQUEST", "SPEND_START", "REQUEST_SUBMIT")
     private val operator = listOf(
-        "READ", "READ_TEXT", "GOAL_STOP", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
+        "READ", "READ_TEXT", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
         "REQUEST_SUBMIT",
     )
     // サーバーの ADMIN は OPERATOR に STOP_DECIDE / ASSIGNEE_MANAGE / REQUEST_DECIDE を足したもの。
@@ -64,7 +64,6 @@ class PermissionRulesTest {
         val viewer = enforced(readOnly)
         assertFalse(viewer.can(GatedOperation.DECIDE_STOP_REQUEST))
         assertFalse(viewer.can(GatedOperation.APPROVE_GOAL))
-        assertFalse(viewer.can(GatedOperation.STOP_GOAL))
         assertFalse(viewer.can(GatedOperation.RELEASE_RUN))
         assertFalse(viewer.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertFalse(viewer.can(GatedOperation.SUBMIT_TASK))
@@ -90,7 +89,6 @@ class PermissionRulesTest {
     fun aiCanSubmitButNotStopOrRelease() {
         val p = enforced(ai)
         assertTrue(p.can(GatedOperation.SUBMIT_TASK))
-        assertFalse(p.can(GatedOperation.STOP_GOAL))
         assertFalse(p.can(GatedOperation.RELEASE_RUN))
         assertFalse(p.can(GatedOperation.CREATE_PROJECT))
     }
@@ -99,7 +97,6 @@ class PermissionRulesTest {
     fun operatorHasEveryOperationButApprovals() {
         val p = enforced(operator)
         assertTrue(p.can(GatedOperation.APPROVE_GOAL))
-        assertTrue(p.can(GatedOperation.STOP_GOAL))
         assertTrue(p.can(GatedOperation.RELEASE_RUN))
         assertTrue(p.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertTrue(p.can(GatedOperation.SUBMIT_TASK))
@@ -136,7 +133,6 @@ class PermissionRulesTest {
         // 対応表: 同じ権限を要する操作が、app.js と サーバーの規則どおりに並ぶ。
         assertEquals(SelfDevPermission.STOP_DECIDE, GatedOperation.DECIDE_STOP_REQUEST.permission)
         assertEquals(SelfDevPermission.GOAL_WRITE, GatedOperation.APPROVE_GOAL.permission)
-        assertEquals(SelfDevPermission.GOAL_STOP, GatedOperation.STOP_GOAL.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.RELEASE_RUN.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.ACKNOWLEDGE_BUDGET.permission)
         assertEquals(SelfDevPermission.SPEND_START, GatedOperation.SUBMIT_TASK.permission)

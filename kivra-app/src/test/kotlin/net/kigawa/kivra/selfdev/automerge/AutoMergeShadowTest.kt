@@ -325,8 +325,17 @@ class AutoMergeShadowTest {
                 port.trees[HEAD] = GitHubResult.Success(RepoTree(HEAD, listOf(TreeEntry(IN_SCOPE, TreeEntryType.BLOB, "120000", 1L)), false))
             },
             Case("tree unreadable", "REFUSE", "MODE_NOT_REGULAR") { port.trees[HEAD] = failure() },
-            // ADR 0014 active addendum and issue #351 item 1 (option C): a re-bound Run is never ELIGIBLE, even with a matching marker.
-            Case("re-bound run", "REFUSE", "REBOUND_NOT_ELIGIBLE") { store.snapshots[RUN_ID] = snapshot().copy(rebound = true) },
+            // ADR 0014 addendum U-11 option A: the rebound flag alone no longer refuses; a marker left at an older head still does.
+            Case("re-bound run with a stale marker", "REFUSE", "HEAD_MISMATCH") {
+                store.snapshots[RUN_ID] = snapshot().copy(rebound = true)
+                port.pr = GitHubResult.Success(
+                    PrRebaseView(
+                        pullRequest(HEAD).copy(body = "kivra-run:RUN\nkivra-head-sha:" + "b".repeat(40)),
+                        mergeable = true,
+                        mergeableState = "clean",
+                    ),
+                )
+            },
             Case("incident fix", "REFUSE", "INCIDENT_FIX") { store.snapshots[RUN_ID] = snapshot().copy(incidentFix = true) },
             Case("policy revision differs", "REFUSE", "POLICY_VIOLATION") {
                 store.snapshots[RUN_ID] = snapshot().copy(policyRevision = "patchpolicy-v0")
@@ -617,7 +626,6 @@ class AutoMergeActiveTest {
                 base.port.pr = GitHubResult.Success(PrRebaseView(pullRequest(HEAD, labels = listOf("kivra:hold")), mergeableState = "clean", mergeable = true))
             },
             Case("operator approved task") { base.store.snapshots[RUN_ID] = snapshot(approval = AutoMergeTaskApproval.OPERATOR_APPROVED) },
-            Case("re-bound run") { base.store.snapshots[RUN_ID] = snapshot().copy(rebound = true) },
             Case("incident fix") { base.store.snapshots[RUN_ID] = snapshot().copy(incidentFix = true) },
             Case("policy revision missing") { base.store.snapshots[RUN_ID] = snapshot().copy(policyRevision = null) },
             Case("out of scope path") {

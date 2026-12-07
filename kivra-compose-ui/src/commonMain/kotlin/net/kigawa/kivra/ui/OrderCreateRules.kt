@@ -12,7 +12,7 @@ const val ORDER_POLICY_MAX = 8000
 const val ORDER_MAX_CYCLES_MIN = 1
 const val ORDER_MAX_CYCLES_MAX = 10
 
-/** 題名の検査。Goal の目的と同じ規則(trim、1〜200、制御文字と双方向の制御文字なし)。 */
+/** 題名の検査。タスクの題名と同じ規則(trim、1〜200、制御文字と双方向の制御文字なし)。 */
 fun validatedOrderTitle(raw: String): String? = validatedTaskTitle(raw)
 
 /**

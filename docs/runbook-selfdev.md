@@ -34,6 +34,21 @@
 
 `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` は、無効のときは読まれない。有効化には、k8s の設定にこの値(kivra-gh は 343288952)を入れてからデプロイする。未設定の Pod は自己開発が有効でも起動に失敗する。
 
+### 1.2.1 書き込み先の forge(`github` / `forgejo`)
+
+このデプロイの正本は Forgejo で、GitHub はミラーである(ADR 0035)。`KIVRA_SELFDEV_FORGE` で自己開発の書き込み先を選ぶ。
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| `KIVRA_SELFDEV_FORGE` | `github` | `github` または `forgejo`。それ以外は起動失敗(値は出ない) |
+| `KIVRA_SELFDEV_FORGEJO_TOKEN` | (なし) | `forgejo` のとき必須。対象リポジトリへの write 権限を持つトークン |
+| `KIVRA_SELFDEV_FORGEJO_API_BASE` | `https://git.kigawa.net/api/v1` | HTTPS のみ。認証情報・クエリ・フラグメントは付けない |
+| `KIVRA_SELFDEV_FORGEJO_BOT_USER_ID` | `KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID` | Forgejo の PR 作者の user id。未設定なら GitHub 時代の変数を共通値として使う |
+
+`forgejo` のときは GitHub の認証変数(App / PAT)を読まない。PR の作成・CI の読み取り・マージ・PR レビュー・
+インシデントの issue は、すべて同じ `ForgejoAdapter` を通る。ブランチ作成と複数ファイルのコミットは `git` を使うため、
+実行イメージに `git` が入っている必要がある(入っていないイメージは `commitFiles` が失敗する)。
+
 ### 1.2 任意の設定(既定値つき)
 
 | 名前 | 既定 | 内容 |
@@ -366,7 +381,7 @@ kivra は PR を閉じない(下の §4.3a を有効にしたときの期限切�
 
 ### 4.7 Web 画面(`/ui/compose`)で Run を見る
 
-`KIVRA_AUTH_MODE` が設定されているときに `https://<kivra-host>/ui/compose` で開ける(`/ui` と `/ui/` はここへ転送する。旧 vanilla UI は撤去済み)。認証は API と同じで、画面自体には秘密を含まない。画面は左のサイドナビで、タスク・開発目標・order・承認・予算・記憶のページを切り替える(API で使えない機能の項目は出ない。承認待ちの件数は、ナビとヘッダーに出る)。ヘッダーの「更新」は、いま開いているページのデータを読み直す。この画面からできるのは、Run の一覧と詳細の確認、Task の投入(種別の選択を含む)、自己開発の Run の解放、予算の確認と未確定の予約の解除(運用者向け。下の「予算」)である。
+`KIVRA_AUTH_MODE` が設定されているときに `https://<kivra-host>/ui/compose` で開ける(`/ui` と `/ui/` はここへ転送する。旧 vanilla UI は撤去済み)。認証は API と同じで、画面自体には秘密を含まない。画面は左のサイドナビで、タスク・order・承認・予算・記憶のページを切り替える(API で使えない機能の項目は出ない。承認待ちの件数は、ナビとヘッダーに出る)。ヘッダーの「更新」は、いま開いているページのデータを読み直す。この画面からできるのは、Run の一覧と詳細の確認、Task の投入(種別の選択を含む)、自己開発の Run の解放、予算の確認と未確定の予約の解除(運用者向け。下の「予算」)である。
 
 次の細目は、旧 vanilla UI の時代の記述を Compose 版へ移したもの。文言の多くは Compose 版にも残っているが、表示の細部(例: 「自己開発は無効です」「設定を取得できていません」)が Compose 版で一致するかは未確認。
 
@@ -379,7 +394,7 @@ kivra は PR を閉じない(下の §4.3a を有効にしたときの期限切�
   - 月の使用額(確定 + 予約中)の棒と、上限、残り。上限を超えたときは文字でも出す。経路別の内訳(API 経路 / CLI 経路)。
   - 為替: `GET /api/admin/budget/fx`。残り 2 日以下は黄色の注意、失効は赤のエラーで、どちらも文字で「失効」「残り N 日」と書く。
   - 未確定の予約の一覧(UNPRICED と期限切れの LAPSED)。予約キーは短く表示する(CLI は attempt ID と世代)。「解除…」は二段階: 入力の画面、次に確認の画面、そのあと「解除する」。実額は任意(空欄は実額不明)。`POST /api/admin/budget/acknowledge` と同じ。拒否の理由は固定の文言で出す(実額が計上額の 100 倍を超える、単位が合わない、など)。
-- **開発目標(Goal)の欄**: オートパイロット(ADR 0011)が有効のときだけ出る。Goal の入力、計画の承認、タスクの承認と見送り、中止、再計画、全体の一時停止とブレーカーの再開。手順は §7.4。
+- **自動化(全体)の欄**: オートパイロット(ADR 0011)が有効のときだけ出る。全体の一時停止と再開、ブレーカーの再開、投入待ちの依存の再投入。手順は §7.4。
 - **上部の注意書き**: `GET /api/selfdev/status` の `enabled` で出し分ける。有効なら「自己開発の Run は GitHub に PR を作成します(実際に実行されます)」、無効なら「自己開発は無効です」。状態を取れなければ「設定を取得できていません」と出す(有効・無効は推測しない)。
 - **実行の経過(自己開発の CLI 経路の Run の詳細にだけ出る節、ADR 0012 PR 4)**: `GET /api/admin/runs/{id}/execution` が 200 で試行(attempt)を返す Run にだけ出る。API 経路の Run、シミュレーションの Run、404・403、試行がまだ無い Run では、節ごと出ない。詳細の画面を開いたときに一度だけ判定する(出ない Run は、再読み込みで判定し直す)。
   - 表示: 試行の状態と世代、ターン数、ツール呼び出しの合計と種類別の件数(Read / Edit / Write / Bash / Grep / Glob / Task / TodoWrite / その他の固定の名前だけ)、ツール結果の失敗、権限の拒否、警告・取りこぼし・上限到達、費用、停止の段階。Run の本文・タイトル・パス・プロンプトは出さない。進み具合は割合にせず、「ターン N」と件数で示す。活動中の試行には「不確定」の棒を出す(上限が分からないため)。
@@ -439,9 +454,11 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 
 ### 4.8 為替(`KIVRA_FX_USD_JPY` / `KIVRA_FX_AS_OF`)の自動更新
 
-`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まるため、週 2 回の更新が要る。
+`KIVRA_FX_AS_OF` は基準日から 7 日(`KIVRA_FX_MAX_AGE_DAYS`)で失効する。失効すると USD の呼び出しが UNKNOWN_COST で止まる。2026-12-04 からは**アプリ自身が自動で更新する**(ADR 0034)。
 
-**仕組み(実装済み。実機の実行は未確認)**: `.github/workflows/fx-refresh.yml` が月・木 01:00 UTC と手動で走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
+**仕組み(第一の経路。実機で確認済み)**: `KIVRA_FX_REFRESH_ENABLED=true` のとき、kivra が起動時と `KIVRA_FX_REFRESH_INTERVAL_HOURS`(既定 24)ごとに Frankfurter から取得し、`fx_rate`(V69)に保存する。保存値の as-of が env の `KIVRA_FX_AS_OF` より新しいときだけ、その値を使う。env は種と手動上書きとして残る。失敗(通信・範囲外・未来・5 日超)は何もせず、env の値をそのまま使う。起動ログは `fx rate: stored asOf=... (USD/JPY accepted)`。
+
+**仕組み(手動のフォールバック)**: `.github/workflows/fx-refresh.yml` は `workflow_dispatch` でだけ走り、`scripts/fx-refresh.py` が kigawa-net-k8s の `kivra/dev/kivra.yaml` にある 2 つの value だけを書き換えた PR を作る。定期実行はしない(アプリの自動更新と重複し、失敗しても為替は自動で更新されるため)。cd.yml と同じ方式で、OIDC ブローカーから短命トークンを取る。
 
 - 取得元: Frankfurter(ECB の参照レート。キー不要)。現在値と、今日(UTC)から 364 日前までの日次レート。
 - 式: `rate = floor(max(現在値, 52 週最高値)) + 1`(整数、円)。費用を多めに見積もる方針は変えない。kivra がさらに余裕 10%(`KIVRA_FX_MARGIN_RATIO`)と税 10%(`KIVRA_TAX_MARGIN_RATIO`)を上乗せする。
@@ -451,7 +468,7 @@ kubectl --context prod -n harbor scale deploy harbor-helm-registry --replicas=1
 - 同じ値なら変更なし(PR は作らない)。`KIVRA_FX_AS_OF` は毎回更新されるので、レートが同じでも日付だけの PR が出ることがある。
 - 既存の PR: 接頭辞 `chore/kivra-dev-fx-` の open な PR があれば、新しく作らず、そのブランチを更新する。無ければ `chore/kivra-dev-fx-<日付>` を作る。
 
-**人がやること**: 大きな変動の警告が無い更新は、fx-refresh ワークフローが自動で squash マージする(人は何もしない)。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは自動マージされないので、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。マージされないまま 7 日を過ぎると、USD の呼び出しが止まる。
+**人がやること**: 通常は何もしない(アプリが 24 時間ごとに更新する)。§4.8b の WARN / ERROR が出たときだけ、`KIVRA_FX_REFRESH_ENABLED` が有効か、アプリから Frankfurter に到達できるかを確かめる。手動のフォールバックを実行した場合、大きな変動の警告が無い更新はワークフローが自動で squash マージする。警告が出た更新 PR(タイトル `chore(kivra-dev): 為替を更新 …`)だけは、本文と 2 行の差分で取得値を確かめてからマージする。マージで ArgoCD が dev に反映される。
 
 **失効時の症状**: USD を使う呼び出しが UNKNOWN_COST で止まる。JPY の呼び出しは影響を受けない。止まった Run の扱いは §4.1 を参照する。
 
@@ -806,7 +823,7 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 
 ### 4.17 プロジェクトで一覧を絞る・プロジェクト単位の権限を影で見る(ADR 0022 PR-D、運用者のみ)
 
-**一覧の絞り込み(設定なし)**: 画面(`/ui/compose`)で左のプロジェクトを選ぶと、Run・開発目標・order・承認待ち・記憶・担当の一覧が、そのプロジェクトの行だけになる。「未分類」は `project_id` が NULL の行(対応が付かず振り分けられなかった行)。「すべて」は従来どおり全件。API では各一覧に `?projectId=<ID>` または `?projectId=unassigned` を付ける(表は README)。絞り込みは人が見る一覧だけに入る。自律ループ(Planner、Dispatcher、周回、停止の確認、自動マージ、インシデントの修正)は絞らないので、NULL の行も従来どおり処理される。
+**一覧の絞り込み(設定なし)**: 画面(`/ui/compose`)で左のプロジェクトを選ぶと、Run・order・承認待ち・記憶・担当の一覧が、そのプロジェクトの行だけになる。「未分類」は `project_id` が NULL の行(対応が付かず振り分けられなかった行)。「すべて」は従来どおり全件。API では各一覧に `?projectId=<ID>` または `?projectId=unassigned` を付ける(表は README)。絞り込みは人が見る一覧だけに入る。自律ループ(Planner、Dispatcher、周回、停止の確認、自動マージ、インシデントの修正)は絞らないので、NULL の行も従来どおり処理される。
 
 **プロジェクト単位の権限(`KIVRA_SELFDEV_PROJECT_MODE`、既定 `off`)**: 変数は `KIVRA_SELFDEV_ROLES_MODE` が `shadow` か `enforce` のときだけ使える(ロールが off のまま設定すると起動に失敗する)。
 
@@ -816,7 +833,7 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 | `shadow` | 応答は現行のロール判定のまま。プロジェクトのメンバーでない操作(現行は許可)を、固定の code だけで構造化ログに出す（`project shadow: wouldDeny permission=... code=PROJECT_NOT_MEMBER ...`）。人の識別子とプロジェクト ID は出さない |
 | `enforce` | 現行の判定に加えて、プロジェクトのメンバーであり、そのプロジェクトのロールが権限を持つことを要求する。グローバル ADMIN は除く。拒否は 403 `forbidden` |
 
-対象の操作は、Task の投入（`POST /api/selfdev/tasks`、`POST /api/selfdev/goals`）、order の作成、停止要求の作成・承認・却下・取消、目標の承認・停止、Task の承認・却下。プロジェクトを特定できない行（NULL）は、どの値でも現行の判定だけ。
+対象の操作は、Task の投入（`POST /api/selfdev/tasks`）、タスクの投入（`POST /api/projects/{id}/tasks`）、order の作成、停止要求の作成・承認・却下・取消、Task の承認・却下・再投入・再計画。プロジェクトを特定できない行（NULL）は、どの値でも現行の判定だけ。
 
 **注意（enforce の前に必ず確認する）**
 
@@ -851,8 +868,8 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 
 | 読み取り | enforce の挙動 |
 |---|---|
-| 一覧（`GET /api/projects`、`/api/admin/runs`、`/api/runs`、`/api/selfdev/runs`、`/api/selfdev/goals`、`/api/selfdev/orders`、`/api/selfdev/stop-requests`、`/api/selfdev/memory`） | 所属のプロジェクトの行だけ。global ADMIN は全件（`project_id` が NULL の行を含む）。NULL の行は global ADMIN 以外に見えない |
-| 単体・alias（`GET /api/projects/{id}`、その `dashboard`・`repos`・`budget`・`members`・`tasks`・`orders`・`approvals`・`memory`、`/api/selfdev/goals/{id}`、`/api/selfdev/orders/{id}`、`/api/admin/runs/{id}`、`/api/runs/{id}`、`/api/selfdev/runs/{id}`、Run の実行の詳細） | 所属でなければ 404（未知のプロジェクト・行と同じ本文） |
+| 一覧（`GET /api/projects`、`/api/admin/runs`、`/api/runs`、`/api/selfdev/runs`、`/api/selfdev/orders`、`/api/selfdev/stop-requests`、`/api/selfdev/memory`） | 所属のプロジェクトの行だけ。global ADMIN は全件（`project_id` が NULL の行を含む）。NULL の行は global ADMIN 以外に見えない |
+| 単体・alias（`GET /api/projects/{id}`、その `dashboard`・`repos`・`budget`・`members`・`tasks`・`orders`・`approvals`・`memory`、`/api/selfdev/tasks/{id}`、`/api/selfdev/orders/{id}`、`/api/admin/runs/{id}`、`/api/runs/{id}`、`/api/selfdev/runs/{id}`、Run の実行の詳細） | 所属でなければ 404（未知のプロジェクト・行と同じ本文） |
 
 - **注意。** 所属のないプロジェクトは、global ADMIN 以外の一覧から消え、単体は 404 になる。global OPERATOR（ADMIN ではない運用者）も、所属で絞られる。`enforce` にする前に、画面を使う人が必要なプロジェクトに所属しているかを、手順 1、2 で確かめる。
 - **絞らないもの。** 担当の一覧（`ASSIGNEE_MANAGE` の画面。実質 global ADMIN だけが読める）。MCP の読み取り（`kivra_run_list` など）。集計の値（`/api/selfdev/status` の活動中の件数、記憶の `tombstones`・`deletionAudit` の件数）。これらは後続で扱う。
@@ -895,7 +912,7 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 
 | 新ルート | 旧ルート(同じ応答) | 注意 |
 |---|---|---|
-| `GET` / `POST /api/projects/{id}/tasks` | `GET` / `POST /api/selfdev/goals` | 開発目標の一覧・投入。投入の body の `projectId` は省略可。あれば path と一致が必要(不一致は 400)。旧 `POST` は 4.21 で廃止(410) |
+| `GET` / `POST /api/projects/{id}/tasks` | (旧ルートなし) | タスク(計画の根)の一覧・投入。投入の body の `projectId` は省略可。あれば path と一致が必要(不一致は 400) |
 | `GET` / `POST /api/projects/{id}/orders` | `GET` / `POST /api/selfdev/orders` | order の一覧・作成。同じ規則。旧 `POST` は 4.21 で廃止(410) |
 | `GET /api/projects/{id}/approvals?state=PENDING` | `GET /api/selfdev/stop-requests?state=PENDING` | 承認待ちの停止要求。`state` は必須(従来どおり) |
 | `GET /api/projects/{id}/memory` | `GET /api/selfdev/memory` | 検索の条件は旧ルートと同じ |
@@ -905,23 +922,22 @@ SELECT auto_merge_paused, paused, breaker_open FROM selfdev_autopilot_control WH
 - **path のプロジェクトが正。** 存在しない(または形式が違う)プロジェクトは 404。一覧の `?projectId=` は path と同じか省略のみ(違えば 400)。
 - **認可は path のプロジェクトで判定する。** 運用者の認証(トークン)は従来どおり必須(無ければ 401)。`KIVRA_SELFDEV_PROJECT_MODE` の shadow・enforce は path のプロジェクトに対して働く(4.17)。
 - **旧ルートの `Deprecation` と `Link`(PR-I で変更)。** `projectId` のクエリに ULID を指定したときだけ付く。`Link` の宛先は、その ID を入れたもの。projectId の指定がない一覧(全体)と `?projectId=unassigned` には、移行先がないので付かない。`projectId=<ULID 以外>` は従来どおり 400 で、ヘッダも付かない。廃止した旧 POST(4.21)は、body の指定によらず `/api/projects/%7BprojectId%7D/tasks` のようなテンプレートを返す。`%7BprojectId%7D` は `{projectId}` の置き換えであり、そのまま使わない。
-- **Run(PR のみ)の別名(PR-I)。** `GET /api/projects/{id}/runs` と `POST /api/projects/{id}/runs` は、`GET /api/selfdev/runs?projectId=` と `POST /api/selfdev/tasks` と同じ応答。`/api/projects/{id}/tasks` は開発目標(Task)の別名なので、Run の投入は `runs` を使う。画面の「タスク」は、従来どおり `GET /api/runs?projectId=`(Task API)を読む。自己開発の投入は、選んだプロジェクトの `POST /api/projects/{id}/runs` を使う(未分類には別名がないので、旧ルートのまま)。
+- **Run(PR のみ)の別名(PR-I)。** `GET /api/projects/{id}/runs` と `POST /api/projects/{id}/runs` は、`GET /api/selfdev/runs?projectId=` と `POST /api/selfdev/tasks` と同じ応答。`/api/projects/{id}/tasks` は計画の根のタスクの一覧・投入なので、Run の投入は `runs` を使う。画面の「タスク」は、従来どおり `GET /api/runs?projectId=`(Task API)を読む。自己開発の投入は、選んだプロジェクトの `POST /api/projects/{id}/runs` を使う(未分類には別名がないので、旧ルートのまま)。
 
 **画面(`/ui`)**
 
-- 入口はプロジェクト一覧(`#/projects`)。プロジェクトを選ぶと、そのプロジェクトのページの URL になる。`#/projects/<ID>/dashboard`、`…/tasks`、`…/goals`、`…/orders`、`…/approvals`、`…/memory`、`…/assignees`、`…/budget`(予算は運用者だけ)。Run・開発目標・order の詳細は `#/projects/<ID>/runs/<id>` などになる(改訂 2。docs/design/16-site-structure.md)。
+- 入口はプロジェクト一覧(`#/projects`)。プロジェクトを選ぶと、そのプロジェクトのページの URL になる。`#/projects/<ID>/dashboard`、`…/tasks`、`…/orders`、`…/approvals`、`…/memory`、`…/assignees`、`…/budget`(予算は運用者だけ)。Run・order の詳細は `#/projects/<ID>/runs/<id>` などになる(改訂 2。docs/design/16-site-structure.md)。
 - 左のナビは 2 層: プロジェクトを選んでいるときは、そのプロジェクトのページの節と、最後の「全体」の節(予算・FX、自動化、担当)。ヘッダのプロジェクトの切替は、今の画面と同じ種類の画面を別のプロジェクトで開く。
-- 旧 URL(`#/goals` など、プロジェクトを持たない一覧)は、最後に選んだプロジェクト(この端末の記憶)→ プロジェクトが 1 つだけならそれ → それ以外はプロジェクト一覧 の順で、プロジェクトの配下の URL に置き換わる。`#/budget`・`#/autopilot`・`#/assignees` は全体のまま。
-- 「未分類」は従来どおり `#/goals` などの旧ページを使い、旧ルートに `?projectId=unassigned` を付けて読む。「すべて」は旧ページのまま、絞り込みなし。
-- 旧ハッシュ(`#/goals` など)は、選択中のプロジェクトがあればそのプロジェクトの行を、なければ従来どおりの全件を表示する。ブックマークはそのまま開ける。
+- 旧 URL(`#/tasks` など、プロジェクトを持たない一覧)は、最後に選んだプロジェクト(この端末の記憶)→ プロジェクトが 1 つだけならそれ → それ以外はプロジェクト一覧 の順で、プロジェクトの配下の URL に置き換わる。`#/budget`・`#/autopilot`・`#/assignees` は全体のまま。削除した開発目標の旧 URL(`#/goals` 系)は置き換えず、解釈できないリンクとして扱う。
+- 旧ハッシュ(`#/tasks` など)は、選択中のプロジェクトがあればそのプロジェクトの行を、なければ従来どおりの全件を表示する。ブックマークはそのまま開ける。
 - 戻る・進むは、ブラウザの履歴のとおりに動く。
 
 **確認の手順**
 
-1. 旧ルートの応答に `Deprecation: true` と `Link` が付くことを確かめる: `curl -sI -H 'Authorization: Bearer <JWT>' '<BASE>/api/selfdev/goals?projectId=<ID>'`。
-2. 同じプロジェクトで `GET /api/projects/<ID>/tasks` と `GET /api/selfdev/goals?projectId=<ID>` の一覧が同じ。
+1. 旧ルートの応答に `Deprecation: true` と `Link` が付くことを確かめる: `curl -sI -H 'Authorization: Bearer <JWT>' '<BASE>/api/selfdev/orders?projectId=<ID>'`。
+2. 同じプロジェクトで `GET /api/projects/<ID>/orders` と `GET /api/selfdev/orders?projectId=<ID>` の一覧が同じ。
 3. `GET /api/projects/<存在しないID>/tasks` が 404。`POST /api/projects/<ID>/tasks` の body の `projectId` を別の ID にすると 400 で、何も作られない。
-4. 画面で左のプロジェクトを選び、タブが `#/projects/<ID>/...` になること、旧ハッシュ `#/goals` で同じプロジェクトの行が出ることを見る。
+4. 画面で左のプロジェクトを選び、タブが `#/projects/<ID>/...` になること、旧ハッシュ `#/orders` で同じプロジェクトの行が出ることを見る。
 5. `GET /api/selfdev/runs`(全体)と `GET /api/selfdev/runs?projectId=unassigned` の応答に `Deprecation` が付かないこと。`GET /api/projects/<ID>/runs` と `GET /api/selfdev/runs?projectId=<ID>` の一覧が同じ。
 
 **MCP**
@@ -970,21 +986,18 @@ API と MCP の投入は、従来どおり `projectId`(MCP は `project_id`)が�
 
 ### 4.21 旧ルートの廃止(ADR 0022 PR-G、運用者のみ)
 
-`POST /api/selfdev/goals` と `POST /api/selfdev/orders` は廃止した。応答は `410 Gone`(本文は固定の `{"error":"this route is retired; use the alias named in the Link header"}`)で、`Deprecation: true` と `Link: <…/api/projects/%7BprojectId%7D/tasks>`(または `/orders`)を付ける。何も作られない。移行先は `POST /api/projects/{id}/tasks`・`POST /api/projects/{id}/orders`(4.19)。認証と権限は従来どおり先に判定するので、トークンのない呼び出しは 401、AI や権限のない運用者は 403 のまま。
+`POST /api/selfdev/orders` は廃止した。応答は `410 Gone`(本文は固定の `{"error":"this route is retired; use the alias named in the Link header"}`)で、`Deprecation: true` と `Link: <…/api/projects/%7BprojectId%7D/orders>` を付ける。何も作られない。移行先は `POST /api/projects/{id}/orders`(4.19)。認証と権限は従来どおり先に判定するので、トークンのない呼び出しは 401、AI や権限のない運用者は 403 のまま。
 
-- 廃止の対象は、移行先の別名があり、リポジトリの中に呼び出し元が残っていない旧ルートだけ。Compose UI は作成を別名で行っている(`ProjectApi.goalSubmit`、`orderCreate`)。
-- **残した旧 GET。** `GET /api/selfdev/goals`、`GET /api/selfdev/orders`、`GET /api/selfdev/stop-requests?state=PENDING`、`GET /api/selfdev/memory`、`GET /api/selfdev/assignees` は廃止しない。Compose UI が「全体」(プロジェクトを選ばない)と「未分類」(`?projectId=unassigned`)の一覧でこれらを読む。別名は ULID の project を path で要求するので、この 2 つの表示に移せない。`scripts/compose-ui-crawl/crawl.mjs` と `scripts/selfdev-check.sh` も `GET /api/selfdev/orders`(と goals)を読む。`Deprecation` と `Link` は、projectId に ULID を指定したときだけ付く(PR-I)。全体と未分類の呼び出しには付かない。
-- **外部の呼び出し元は確認できない。** MCP(`kivra_*`)はサーバー内のリポジトリを直接呼ぶので HTTP の旧ルートを使わない。自律ループ、Planner、エージェント API も HTTP を使わない。他のシステムや手元のスクリプトが `POST /api/selfdev/goals` や `POST /api/selfdev/orders` を使っていれば、その呼び出しは 410 になる。
+- 開発目標(Goal)のページと REST API は削除した。`/api/selfdev/goals` と `/api/selfdev/goals/{id}`、`…/approve-plan`、`…/replan`、`…/stop` は登録されず、404 になる。タスクの一覧・投入は `/api/projects/{id}/tasks`、詳細は `GET /api/selfdev/tasks/{id}`、承認・見送り・再投入は `POST /api/selfdev/tasks/{id}/approve|reject|requeue` を使う(MCP の `kivra_task_*` も同じ遷移)。
+- **残した旧 GET。** `GET /api/selfdev/orders`、`GET /api/selfdev/stop-requests?state=PENDING`、`GET /api/selfdev/memory`、`GET /api/selfdev/assignees` は廃止しない。Compose UI が「全体」(プロジェクトを選ばない)と「未分類」(`?projectId=unassigned`)の一覧でこれらを読む。別名は ULID の project を path で要求するので、この 2 つの表示に移せない。`scripts/compose-ui-crawl/crawl.mjs` と `scripts/selfdev-check.sh` も `GET /api/selfdev/orders` を読む。`Deprecation` と `Link` は、projectId に ULID を指定したときだけ付く(PR-I)。全体と未分類の呼び出しには付かない。
+- **外部の呼び出し元は確認できない。** MCP(`kivra_*`)はサーバー内のリポジトリを直接呼ぶので HTTP の旧ルートを使わない。自律ループ、Planner、エージェント API も HTTP を使わない。他のシステムや手元のスクリプトが `POST /api/selfdev/orders` を使っていれば、その呼び出しは 410 になる。
 
 **廃止の確認**
 
-1. 旧 POST を一度送る: `curl -si -X POST -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{}' '<BASE>/api/selfdev/goals'` が `410` と `Link` を返し、何も作られない(`GET /api/projects/<ID>/tasks` の件数が変わらない)。
-2. 別名で投入が通る: `POST /api/projects/<ID>/tasks`(本文 `{"title":"…","idempotencyKey":"…"}`)が 202。
-3. ログ `net.kigawa.kivra.routes.retired` に `retired route called: method=POST path=/api/selfdev/goals` が出る。
-
-**いつ旧ルートの登録を削除するか**
-
-登録(と `RolesCoverageArchitectureTest` の表の行、README の行)を消すのは、次の両方を満たしてから: (a) 本番のログ `net.kigawa.kivra.routes.retired` に、廃止から 30 日の間、1 件も出ていない。(b) 運用者が、他のシステムや手元のスクリプトに旧 POST が残っていないことを確かめた。消すと応答は 404 に変わる。410 の段階を飛ばして直接消すのは避ける。
+1. 旧 POST を一度送る: `curl -si -X POST -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{}' '<BASE>/api/selfdev/orders'` が `410` と `Link` を返し、何も作られない(`GET /api/projects/<ID>/orders` の件数が変わらない)。
+2. 別名で投入が通る: `POST /api/projects/<ID>/orders`(本文 `{"title":"…","policy":"…"}`)が 201。
+3. ログ `net.kigawa.kivra.routes.retired` に `retired route called: method=POST path=/api/selfdev/orders` が出る。
+4. 削除した Goal の旧 URL(`/api/selfdev/goals`、`/api/selfdev/goals/{id}`、`…/replan`、`…/stop`)が 404 を返す。
 
 ### 4.22 プロジェクトを削除できないとき(ADR 0022、運用者のみ)
 
@@ -1071,7 +1084,7 @@ curl -H "Authorization: Bearer <JWT>" "https://<kivra-host>/api/selfdev/runs"
 応答:
 
 - 投入: 202 `Accepted`、同じ `idempotencyKey` での再送は 200、同じキーで別のタイトルや別のプロジェクトは 409、同時に進む上限(`KIVRA_SELFDEV_MAX_ACTIVE_RUNS`)を超えると 429、認証されないと 401、本文が不正だと 400。`projectId` が無い、または形式が正しくないと 400、存在しないプロジェクトは 404(ADR 0022)。
-- order の作成(`POST /api/selfdev/orders`)も同じ。根の order は `projectId` が必須で、子の order は親のプロジェクトを継ぐ。Goal の投入(`POST /api/selfdev/goals`)も `projectId` が必須。
+- order の作成(`POST /api/selfdev/orders`)も同じ。根の order は `projectId` が必須で、子の order は親のプロジェクトを継ぐ。タスクの投入(`POST /api/projects/{id}/tasks`)も `projectId` が必須。
 - MCP の `kivra_selfdev_start` は引数 `project_id` が必須(存在しないプロジェクトは `PROJECT_NOT_FOUND`)。
 - 応答の項目: `runId`、`state`、`mode`(`SELF_DEV`)、`note`、`reasonCode`、`pullRequestNumber`、`pullRequestUrl`。タスクのタイトル、パッチ、モデルの出力は返さない。
 - 状態の確認: 他の利用者の Run と存在しない Run は、どちらも 404。
@@ -1260,11 +1273,24 @@ curl -H "Authorization: Bearer <JWT>" "https://<kivra-host>/api/selfdev/runs"
 1. **プロキシに登録する**: [agent-runtime の README](../agent-runtime/README.md)の「リポジトリごとの Claude アカウント」にある書式で、選択肢に出す ID と WIF の設定を JSON ファイルに追加する。docker の `network/up-proxy.sh` を使う場合は、その起動環境にホスト上の絶対パスを `KIVRA_AGENT_PROXY_ACCOUNTS_FILE` で渡す。k8s ではプロキシの Deployment にファイルを読み取り専用でマウントし、コンテナ内のパスを `KIVRA_PROXY_WIF_ACCOUNTS_FILE` に指定する。
    - ローカル PC の systemd 構成では、`kivra-agent-proxy.service` の drop-in の `[Service]` に `Environment=KIVRA_AGENT_PROXY_ACCOUNTS_FILE=/path/to/accounts.json` を追加し、kivra-agent の user manager で `systemctl --user daemon-reload` を実行する(§6.11)。ファイルは kivra-agent ユーザーから読み取れる場所に置く。
 2. **プロキシを再起動する**: 登録ファイルは起動時に読み込まれる。ローカル PC の systemd 構成では、kivra-agent の user manager で `systemctl --user restart kivra-agent-proxy.service` を実行する。k8s ではプロキシの Deployment を更新または再起動し、起動を確認する。
-3. **エージェントの許可集合を設定する**: 対象プロジェクトの attempt を取得するエージェントの起動環境に、登録済み ID をカンマ区切りで設定する(例: `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b`)。ローカル PC では `/etc/kivra-agent/agent.env` を更新して `systemctl --user restart kivra-agent.service` を実行する(§6.11)。k8s ではエージェントの Deployment の環境変数を更新し、反映を確認する。`KIVRA_AGENT_CLAUDE_ACCOUNT` は互換のため残す。
-4. **kivra-app に選択肢を設定する**: `KIVRA_CLAUDE_ACCOUNTS` に `[{"id":"repo-a","label":"Repo A"},{"id":"repo-b","label":"Repo B"}]` のような JSON 配列を設定し、kivra-app を再起動して反映する。`id` は許可済みの ID、`label` は UI に表示する名前。
+3. **エージェントの許可集合を設定する(任意・固定したい場合のみ)**: エージェントの起動環境に `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS=repo-a,repo-b` のように許可する ID をカンマ区切りで設定すると、許可集合がそれに**固定**され、kivra からの自動更新は行われない。**未設定なら、エージェントは 60 秒ごとに kivra の `GET /api/agent/v1/claude-account-ids` を読み、設定画面で登録した ID を自動で許可集合に加える**(再起動や環境変数の編集は不要)。`KIVRA_AGENT_CLAUDE_ACCOUNT` は互換のため残す。
+4. **kivra-app に選択肢を設定する(環境変数を使う場合のみ)**: 画面から登録するならこの手順は不要。`KIVRA_CLAUDE_ACCOUNTS` に `[{"id":"repo-a","label":"Repo A"}]` のような JSON 配列を設定すると、UI の選択肢に現れる。`id` は許可済みの ID、`label` は UI に表示する名前。
 5. **UI でプロジェクトのアカウントを選ぶ**: 対象プロジェクトの設定を開き、Claude アカウントの選択肢から使用するアカウントを選んで保存する。設定を開き直し、選んだアカウントが保存されていることを確認する。
 
-- **ID の包含関係**: プロキシの登録ファイル ⊇ エージェントの許可集合 ⊇ kivra-app の選択肢。設定がずれると実行時に失敗する。プロキシに未登録の ID は名前付き経路で HTTP 403 になる。エージェントの許可集合に無い ID は `fail` になり、既定のアカウントにはフォールバックしない。
+- **ID の包含関係**: プロキシの登録 ⊇ エージェントの許可集合(登録 ID ∪ 環境変数の固定分) ⊇ kivra-app の選択肢。設定がずれると実行時に失敗する。プロキシに未登録の ID は名前付き経路で HTTP 403 になる。エージェントの許可集合に無い ID は `fail` になり、既定のアカウントにはフォールバックしない。
+
+**画面からアカウントを追加する(推奨、V68)**:
+
+上の 1 と 4 は、kivra の設定画面からでも行える。プロキシに `KIVRA_PROXY_KIVRA_URL`(例: `https://kivra-dev.kigawa.net`)を設定すると、プロキシが 60 秒ごとに kivra の `GET /api/agent/v1/claude-accounts` を読み、登録済みのアカウントを名前付き経路に加える。
+
+1. プロキシに `KIVRA_PROXY_KIVRA_URL` を設定して再起動する(1 回だけ)。
+2. kivra の「設定」ページの「アカウントの登録(運用者)」で、ID・表示名・WIF の 4 ID を入れて「登録する」。
+3. 同じ画面の一覧に出ることを確認する(削除もここから)。反映は最大 60 秒。
+4. プロジェクトの設定で、その ID を選ぶ。
+5. エージェント側は**手順不要**: `KIVRA_AGENT_ALLOWED_CLAUDE_ACCOUNTS` が未設定のエージェントは 60 秒ごとに kivra から ID を読み、新規登録を自動で許可集合に加える。この環境変数を設定している(固定運用の)エージェントだけ、ID を足して再起動する。
+
+- 環境変数 `KIVRA_CLAUDE_ACCOUNTS` のアカウントは、画面では「環境変数」と表示され、削除できない(デプロイ側で外す)。
+- 画面で消したアカウントを選んでいるプロジェクトは、次の実行から失敗する(既定へは落ちない)。
 
 ### 6.7 CLI の起動、task ファイル、stream-json の解析と分類(PR 7)
 
@@ -1945,7 +1971,7 @@ Keycloak の client の Regenerate は旧 secret を**即座に失効**させる
 `KIVRA_SELFDEV_AUTOPILOT_ENABLED=true` のときだけ動く。既定(無効)では何も起きない。
 Planner は、`GOAL_SUBMITTED` の Goal を claim して計画を作り、`PLAN_PROPOSED` に進める。承認された Plan のタスクは、Dispatcher が §5 のガードを確かめたうえで投入する。
 dev での有効化の手順は §7.5。
-運用手順は §7.4(Goal の入力、承認、中止、再計画、一時停止、ブレーカーの再開)。
+運用手順は §7.4(タスクの投入・承認・再投入、一時停止、ブレーカーの再開)。
 
 ### 7.1 設定項目
 
@@ -1958,6 +1984,9 @@ dev での有効化の手順は §7.5。
 | `KIVRA_SELFDEV_AUTOPILOT_MAX_RUNS_PER_DAY` | `5` | 1 日(UTC)に投入する Run の数。1〜100(この範囲も PR A で決めた値) |
 | `KIVRA_SELFDEV_AUTOPILOT_BUDGET_SHARE_PERCENT` | `50` | 月次予算のうち、オートパイロットに割り当てる割合(%)。1〜100 |
 | `KIVRA_SELFDEV_AUTOPILOT_PLAN_INTERVAL_SECONDS` | `30` | Planner が計画待ちの Goal を探す間隔(秒)。5〜3600 |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME` | `false` | `true` で、ブレーカーをクールダウン後に自動で再開する(ADR 0011 追補 2026-12-04)。`true` / `false` 以外は起動に失敗する。既定の `false` は従来どおり運用者が再開する |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES` | `30` | 自動再開までの待ち時間(分)。5〜1440。`BREAKER_AUTO_RESUME=true` のときだけ読む |
+| `KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY` | `3` | 1 日(UTC)に自動で再開する回数の上限。1〜10。上限に達した後は運用者が判断する。`BREAKER_AUTO_RESUME=true` のときだけ読む |
 | `KIVRA_AGENT_REQUIRED_ROLE` | (なし) | `<client>:<role>`(例 `kivra-agent:agent`)。**オートパイロットが有効のときは必須**(PR D)。このロールを持つトークンは、運用者の API で 403 になる。オートパイロットが無効のときは読まれない |
 
 数値が範囲外、または `APPROVAL` が `required` / `auto` 以外のときは、起動に失敗する。失敗のメッセージは変数の名前だけを示し、値は出さない。
@@ -1967,7 +1996,7 @@ dev での有効化の手順は §7.5。
 
 - `KIVRA_SELFDEV_AUTOPILOT_ENABLED` が未設定、空、または `false` のとき、ほかのオートパイロットの変数は読まれない。
 - 何も配線されず、`selfdev_autopilot_control` の行は読まれない。DB のテーブルは V18 で作られるが、使われない(既存の挙動は変わらない)。
-- 運用者の API(`/api/selfdev/goals`、`/api/selfdev/autopilot` など)は、Task API と同じ OIDC 認証(`KIVRA_AUTH_MODE=oidc-jwt`)のときだけ登録される。無効のときは、認証の後で 503 を返す(認証前には状態を漏らさない)。画面の自律運転の欄は、503 のとき隠れる。
+- 運用者の API(`/api/selfdev/tasks`、`/api/selfdev/autopilot` など)は、Task API と同じ OIDC 認証(`KIVRA_AUTH_MODE=oidc-jwt`)のときだけ登録される。無効のときは、認証の後で 503 を返す(認証前には状態を漏らさない)。画面の自律運転の欄は、503 のとき隠れる。
 
 ### 7.2b Planner(PR B)
 
@@ -1980,8 +2009,8 @@ dev での有効化の手順は §7.5。
   ゲートウェイの秘密検出(`SecretScan`、ADR 0011 追補 2026-11-19)が、依頼の文面のどこかを秘密らしいと判定して、呼び出しを送る前に拒否したことを表す。
   主な原因は、Planner のファイル一覧(§7.2c)の中のパス。一覧からは、同じ判定でゲートウェイが拒否するパスを外すので、この原因は起きない(除外数は
   `planner repo files: ... omittedUnsafe=` に出る)。それでも出るときは、題名か本文(運用者または MCP が書いた文面)、または再試行の文(Planner 自身の出力)の
-  どこかに、同じ判定に当たる文字列がある。その文字列を取り除いて、再計画(`REPLAN_REQUESTED`)する。パスや本文はログに出ないので、見るのは Goal の画面である。
-- `BLOCKED` の計画段階の Goal は、自動では再試行しない。運用者が再計画する(`BLOCKED → GOAL_SUBMITTED`、理由 `REPLAN_REQUESTED`)。入口は §7.4 の「再計画」(PR D)。
+  どこかに、同じ判定に当たる文字列がある。その文字列を取り除いて、再計画(`REPLAN_REQUESTED`)する。パスや本文はログに出ないので、見るのは `kivra_task_list` の出力である。
+- `BLOCKED` の計画段階の根は、自動では再試行しない。運用者が再計画する(`BLOCKED → GOAL_SUBMITTED`、理由 `REPLAN_REQUESTED`)。入口は MCP の `kivra_task_replan`(§8.8b)。
 - ログには Goal の本文、計画、パス、モデルの出力、例外の文を出さない。ID と固定の理由コード、件数、費用、出力のダイジェストの先頭 12 文字だけを出す。
 
 ### 7.2c Planner のリポジトリのファイル一覧(Issue #293)
@@ -2119,42 +2148,17 @@ dev での有効化の手順は §7.5。
 - 確認すること(P3 の次の段階へ進む前。ADR 0016 11 節): shadow の 2 週間で、「抑止したはずの計画」を運用者が 20 件サンプルで見て、
   誤った抑止が 0 件であること、抑止の件数が計画の 10% 以下であること。
 
-### 7.4 運用手順(PR D: 画面と HTTP)
+### 7.4 運用手順(画面と HTTP)
 
-画面は `/ui/compose` の「開発目標(Goal)」の欄。オートパイロットが無効のとき、この欄と「Goal の一覧と承認」の欄は出ない。
+開発目標(Goal)のページと、その投入・承認・中止・再計画の操作は削除した。タスク(計画の根)の投入は `/mcp` の `kivra_task_submit` か `POST /api/projects/{id}/tasks`、承認・見送り・再投入は REST と MCP の `kivra_task_*` で、再計画は MCP の `kivra_task_replan`(REST のルートは無い)で行う。画面で残っているのは、`/ui/compose` の「自動化」ページ(全体の一時停止・再開、ブレーカーの再開、投入待ちの依存の再投入)である。オートパイロットが無効のとき、このページは 503 で隠れる。
 
-**Goal の入力**: 目的(1〜200 文字、必須)と、背景・制約・受け入れ条件(0〜8000 文字、任意)を入れて「Goal を送る」。対象リポジトリは設定のもの(`KIVRA_SELFDEV_TARGET_REPO`)で、画面からは変えられない。
-同じ内容の再送は同じ Goal として扱われ、二重には作られない。受け付けられた Goal は `計画待ち` になり、Planner が計画を作る。
+**AI の主体の拒否**: AI の主体(`KIVRA_SELFDEV_AI_PRINCIPAL` の owner key)は、タスクの書き込み(投入、承認と見送り、再投入、再計画)と、オートパイロットの制御(一時停止 `pause`、再開 `resume`、ブレーカーのリセット `reset-breaker`、自動マージの一時停止 `auto-merge/pause`、`auto-merge/resume`)を 403 `forbidden` で拒否される(ADR 0019。拒否の前に本文は読まれず、何も保存されない)。読み取り(`GET`)は AI の主体にも許す。`KIVRA_SELFDEV_AI_PRINCIPAL` は order の有効化(`KIVRA_SELFDEV_ORDERS_ENABLED`)と独立に読まれる(#311)。未設定のときは、この拒否は効かない(従来どおり)。不正な形式は、order が無効でも起動に失敗する。
 
-- HTTP: `POST /api/selfdev/goals`(`{"title", "body"?, "idempotencyKey"}`。ほかの項目は 400)。202 は新規、200 は既に受け付け済み、409 は同じ投入キーで別の内容。
-- 本文は、一覧には出ない。詳細(`GET /api/selfdev/goals/{id}`)でだけ見える。
-- AI の主体(`KIVRA_SELFDEV_AI_PRINCIPAL` の owner key)は、Goal の書き込み(投入、計画の承認、replan、中止、タスクの承認と見送り)と、オートパイロットの制御(一時停止 `pause`、再開 `resume`、ブレーカーのリセット `reset-breaker`、自動マージの一時停止 `auto-merge/pause`、`auto-merge/resume`)を 403 `forbidden` で拒否される(ADR 0019。拒否の前に本文は読まれず、何も保存されない)。読み取り(`GET`)は AI の主体にも許す。`KIVRA_SELFDEV_AI_PRINCIPAL` は order の有効化(`KIVRA_SELFDEV_ORDERS_ENABLED`)と独立に読まれる(#311)。order を無効にしたままでも、Goal の REST と Goal の MCP ツールの拒否は効く。未設定のときは、この拒否は効かない(従来どおり)。不正な形式は、order が無効でも起動に失敗する。
-
-**計画の承認**: `計画の承認待ち` の Goal の詳細で、Plan(計画)と各タスクを確かめ、「この Plan を承認」を押す(`POST .../approve-plan`、`{"version": n}`)。
-承認すると、Goal は `承認済み` になる。計画の承認は、個々のタスクの承認を代わりに行わない(`requiresApproval` のタスクは、タスクごとの承認が要る)。`auto` のときは、段階 2 の条件に当たる低リスクのタスクだけが、計画の承認の後に投入の対象になる。
-
-**タスクの承認と見送り**: 各タスクは、既定では運用者が 1 件ずつ承認する。承認(`POST /api/selfdev/tasks/{planId}-{番号}/approve`)すると `承認済み（投入を待っています）`、見送り(`.../reject`)すると `見送り`。
+**タスクの承認と見送り**: 各タスクは、既定では運用者が 1 件ずつ承認する。承認(`POST /api/selfdev/tasks/{id}/approve`、`{"version": n}`)すると `承認済み（投入を待っています）`、見送り(`POST /api/selfdev/tasks/{id}/reject`)すると `見送り`。MCP の `kivra_task_approve` と `kivra_task_skip` も同じ遷移である。
 **変更範囲に承認が必要なパス(denylist。例: `.github/**`、`**/db/migration/**`)のタスクは、この承認でしか投入されない**(計画の承認では投入されない)。
-承認は、承認者(運用者)と時刻を保存する(`approved_by`、`approved_at`)。承認は、Plan の承認の後にだけできる。
+承認は、承認者(運用者)と時刻を保存する(`approved_by`、`approved_at`)。
 
-**中止**: 詳細の「中止…」で理由(1〜500 文字、必須)を入れる(`POST .../stop`、`{"version": n, "reason": "..."}`)。
-未投入のタスクは `見送り` になり、Goal は `中止` で終わる。**投入済みの Run と、作成済みの PR には触らない**(PR は閉じず、マージもしない。PR の扱いは人が決める)。理由は、今は保存もログにも出さない(ADR 0011 U-18)。
-
-**タスクの失敗で止まった Goal**: 投入したタスクが失敗(`FAILED`)し、残りが見送り(`SKIPPED`)になって、全タスクが終わると、Dispatcher が Goal を `中止` にする(理由は「タスクが完了せずに終わった」。ADR 0011 §2.8)。
-手で止めたのではないので、「中止」の表示を見たら、まず詳細のタスクの状態と、§4.5 の失敗の原因を確かめる。全タスクが `COMPLETED` で終わったときは `完了` になる。
-次のタスクは投入されない。やり直すときは、下の「再投入」で `FAILED` のタスクを戻すか、新しい Goal を出す。
-
-**失敗したタスクの再投入と、止まったタスクの見送り(ADR 0011 追補 2026-11-18)**: 計画の途中のタスクが失敗(`FAILED`)や解放(`CANCELLED`)で終わると、
-それに依存する後続のタスクは `投入待ち`(`QUEUED`)のまま止まり、Goal も終わらない(自動の再投入はしない。§2.8)。運用者が次のどちらかを選ぶ。
-
-- **再投入**: `POST /api/selfdev/tasks/{id}/requeue`(`{"version": n}`、権限は承認と同じ `GOAL_WRITE`。AI の主体は 403)。画面ではタスクの詳細の「再投入」。
-  `FAILED` / `CANCELLED` のタスクが `投入待ち`(理由 `OPERATOR_REQUEUED`)に戻り、次の投入で **新しい Run が 1 つ**作られる(**費用が発生する**)。
-  投入キーは `ap:<taskId>:a<回数>` に作り直すので、再投入のたびに別の Run になり、同じ再投入が二重に Run を作ることは無い。同じ `version` で 2 回送ると、2 回目は 409(何も書かない)。
-  前の Run との結び付き(`run_id`)は外れる(前の Run は Run の一覧に残る)。承認者(`approved_by`)は変えない(再投入は承認ではない)。
-  計画が決着済み(Goal が `完了` / `中止`)のときは 409。計画の親(Goal の行)も 409。原因(§4.5、`CODING_CLI_NONZERO` など)を直さずに再投入すると、同じ失敗を繰り返す。
-- **見送り**: `POST /api/selfdev/tasks/{id}/reject`(承認待ちの見送りと同じ操作)。遷移表が許す `承認待ち` / `投入待ち` / `FAILED` / `CANCELLED` のタスクを `見送り`(`OPERATOR_SKIPPED`)にする。
-  投入済み(`SUBMITTED`)などは 409。依存先を見送っても後続は投入されない(依存は `COMPLETED` だけを満たす)ので、後続も見送る。全タスクが終わると、Goal は `中止`(タスクが完了せずに終わった)で決着する。
-- ログ: `autopilot operator action: action=TASK_REQUEUED actor=<ダイジェスト> taskId=… result=QUEUED reason=OPERATOR_REQUEUED`(見送りは `TASK_REJECTED`)。
+**タスクの失敗で止まった計画**: 投入したタスクが失敗(`FAILED`)し、残りが見送り(`SKIPPED`)になって、全タスクが終わると、Dispatcher が計画の根を `中止` にする(理由は「タスクが完了せずに終わった」。ADR 0011 §2.8)。全タスクが `COMPLETED` で終わったときは `完了` になる。次のタスクは投入されない。やり直すときは、下の「再投入」で `FAILED` のタスクを戻す。
 
 **投入されずに待っているタスクの見え方(ログ)**: Dispatcher は 10 秒ごとに、ガードの手前で投入しなかった `投入待ち` のタスクを数え、件数が前回から変わったとき、または 10 分ごとに 1 行出す。
 `autopilot dispatch waiting: dependencyPending=<依存先が未完了> dependencyFailed=<依存先が FAILED / CANCELLED / SKIPPED / STOPPED> orderHeld=<order が ACTIVE でない> siblingInFlight=<同じ計画の別タスクが投入中> refused=<その他の拒否>`。
@@ -2162,8 +2166,7 @@ dev での有効化の手順は §7.5。
 起動時には `autopilot dispatcher started: intervalSeconds=10 batch=20 maxPendingPrs=… maxRunsPerDay=…` が 1 行出る。ガード(ブレーカー、PR 上限、予算、日次上限)に当たったタスクは、従来どおり `BLOCKED` になり、`autopilot dispatch blocked` が出る。
 投入の主体は、タスクを承認した運用者。承認が無い自動承認のタスクは、Goal を作った人の名で投入される(`approved_by` が無いとき)。
 
-**再計画**: Goal が `停止中` で、理由が計画段階(`PLAN_INVALID` / `PLAN_BUDGET_HOLD` / `PLAN_CALL_FAILED`)のときだけ、「再計画する」が出る(`POST .../replan`)。Planner が新しい計画を作る。計画の回数の上限は 3 回。
-ディスパッチ段階の停止(予算、日次上限、ブレーカーなど)は、この操作では再開しない。
+**再計画**: 計画の根が `BLOCKED` で、理由が計画段階(`PLAN_INVALID` / `PLAN_BUDGET_HOLD` / `PLAN_CALL_FAILED`)のときだけ、MCP の `kivra_task_replan` で `TASK_SUBMITTED` に戻せる(Plan の再計画は最大 3 回)。画面には再計画のボタンは無い(`kivra_task_replan` は `/mcp` でだけ使える)。ディスパッチ段階の停止(予算、日次上限、ブレーカーなど)は、この操作では再開しない。
 
 **全体の一時停止と再開**: 「自律運転を一時停止」(`POST /api/selfdev/autopilot/pause`)で、新しい投入と計画の作成を止める。実行中の Run は止めない。「再開」で戻す。
 
@@ -2171,6 +2174,10 @@ dev での有効化の手順は §7.5。
 
 **サーキットブレーカーの再開**: 連続して失敗すると、自律運転は止まり、画面に「サーキットブレーカーを手動で再開」が出る(`POST /api/selfdev/autopilot/reset-breaker`)。
 押す前に、失敗の原因(UNKNOWN の Run、PR_ABANDONED、POLICY_REJECTED など)を §4 で確かめる。原因が直っていないまま再開すると、また同じ数の失敗で止まる。
+
+`KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME=true` のときは、開いてから 30 分(設定可)経つと自動で再開する。1 日の自動再開は 3 回(設定可)までで、
+それを超えると従来どおり運用者が判断する。V70 より前に開いたブレーカーは `breaker_opened_at` が無いため自動再開の対象外で、デプロイ後に一度だけ
+`reset-breaker` を実行する。ログは `autopilot breaker resumed automatically: cooldownMinutes=... maxPerDay=...`。
 
 **見るもの**: `GET /api/selfdev/autopilot`(稼働中か一時停止か、自動マージの一時停止 `autoMergePaused`、ブレーカー、今日の Run 数、対象リポジトリ、承認の方式)。
 ログは、操作の ID と固定の理由コード、操作した運用者の短いダイジェスト(SHA-256 の先頭 12 文字)だけを出す。本文、理由、運用者の ID は出ない。
@@ -2184,7 +2191,7 @@ dev での有効化の手順は §7.5。
 範囲の外なら、PR は作られず、Run は `POLICY_REJECTED` で終わり、タスクは承認待ち(`PENDING_APPROVAL`、理由 `AUTO_SCOPE_EXCEEDED`)に戻り、Goal は `BLOCKED`(`AUTO_SCOPE_EXCEEDED`)になる。
 
 **運用者の見方**:
-- 画面で Goal の理由が「変更範囲が計画を超えました（運用者の確認が必要）」(`AUTO_SCOPE_EXCEEDED`)なら、この再検査で止まっている。
+- タスクの理由が「変更範囲が計画を超えました（運用者の確認が必要）」(`AUTO_SCOPE_EXCEEDED`)なら、この再検査で止まっている(`kivra_task_list` の `state_reason`)。
 - 失敗としては数えない。サーキットブレーカーは動かない。
 - ログには `autopilot scope exceeded: runId=... state=PENDING_APPROVAL reason=AUTO_SCOPE_EXCEEDED cause=<理由> paths=<件数> lines=<行数>` が出る。`cause` は `PATH_COUNT`(パス数が 3 を超えた)、`PATH_SCOPE`(許可リストの外)、`DENYLIST`(denylist に触れた)、`LINE_COUNT`(変更行が 200 を超えた)のどれか。`lines` が 201 のときは、差分が 200 を超えたことだけが分かる(正確な件数は出ない)。パスと内容は出ない。差分の中身は、ログからは分からない。
 - 範囲外の差分は、kivra に保存されない(作業ブランチも作られない)。内容を確かめられるのは、coding attempt の出力の保持(§6.12。既定は無効)が有効なときだけである。
@@ -2213,7 +2220,7 @@ dev での有効化の手順は §7.5。
 
 ### 7.4c 段階 1 → 2 の昇格条件の見方(ADR 0011 §6.3、Issue #233)
 
-- 画面: 「Goal の一覧と承認」の中の「段階 1 → 2 の昇格条件」。読み取り API は `GET /api/selfdev/autopilot/promotion`(運用者だけ。無効時は 503)。DB の SELECT だけで、マイグレーションも書き込みもない。
+- 画面: 「自動化」ページの中の「段階 1 → 2 の昇格条件」。読み取り API は `GET /api/selfdev/autopilot/promotion`(運用者だけ。無効時は 503)。DB の SELECT だけで、マイグレーションも書き込みもない。
 - 条件と集計:
   - `APPROVED_COMPLETED`: 運用者が承認した(`approved_by` がある)タスクのうち `COMPLETED` の数。必要は 10 件以上(ADR の暫定値、U-8)。
   - `POLICY_REJECTED`: 承認したタスクのうち、タスクの理由、または Run の `state_reason` が `POLICY_REJECTED` のもの。必要はゼロ。
@@ -2258,19 +2265,19 @@ dev での有効化の手順は §7.5。
 
 1. §7.5.1 の前提を確かめる。特に、エージェントのロールと、モデルの registry。
 2. §7.5.2 の env を入れた k8s の PR を出し、レビューしてマージする(ArgoCD が反映する)。
-3. 反映後、`GET /api/selfdev/autopilot` が 200 で `enabled: true` を返すことを確かめる(無効なら 503)。画面の「開発目標（Goal）」の欄が出ることでも確かめられる。
-4. 下の「有効化後の最初の確認」を、Goal 1 件で行う。
+3. 反映後、`GET /api/selfdev/autopilot` が 200 で `enabled: true` を返すことを確かめる(無効なら 503)。画面の「自動化」ページが出ることでも確かめられる。
+4. 下の「有効化後の最初の確認」を、小さなタスク 1 件で行う。
 
 #### 7.5.4 有効化後の最初の確認(画面)
 
-1. `/ui/compose` を運用者で開く。「開発目標（Goal）」の欄が出ていること。
-2. 目的(1 行)を入れる。小さな docs の変更で足りる(例: `docs/ の用語の表記を揃える`)。背景は任意。「Goal を送る」。Goal は「計画待ち」になる。
-3. 30 秒の周期の後、Goal が「計画の承認待ち」になる。Plan の要約と各タスク(対象パス、サイズ、依存、承認が要るもの)を読む。`docs/`、`kivra-*/src/test/`、`README.md` 以外のパスがあれば、承認しない。
-4. 「この Plan を承認」を押し、次に、承認するタスクを 1 件ずつ承認する(段階 1 は全件)。
+1. `/ui/compose` を運用者で開く。「自動化」ページが出ていること(オートパイロットが無効なら 503 で隠れる)。
+2. 小さな docs の変更をタスクとして投入する(例: `docs/ の用語の表記を揃える`)。`/mcp` の `kivra_task_submit`、または `POST /api/projects/{id}/tasks`(`{"title","idempotencyKey","projectId"}`)。根のタスクは `TASK_SUBMITTED`(計画待ち)になる。
+3. 30 秒の周期の後、根が `PENDING_APPROVAL`(計画の承認待ち)になる。`kivra_task_list` かタスクの詳細で、計画と各タスク(対象パス、サイズ、依存、承認が要るもの)を読む。`docs/`、`kivra-*/src/test/`、`README.md` 以外のパスがあれば、承認しない。
+4. 承認するタスクを 1 件ずつ承認する(段階 1 は全件。`kivra_task_approve` か `POST /api/selfdev/tasks/{id}/approve`)。
 5. 次の周期で、最初のタスクが投入される(Run ができる)。同時に進むのは 1 件だけ。Run は既存の経路で PR まで進む。
 6. PR ができたら、人がレビューしてマージする。kivra はマージしない。マージされると、Run は COMPLETED になり、次のタスクが投入される。
 
-**合格の基準**: 最初のタスクの PR ができ、人がマージした後、タスクが COMPLETED になり、次のタスクが 1 件だけ投入される。Goal は、全タスクが COMPLETED になると DONE になる。
+**合格の基準**: 最初のタスクの PR ができ、人がマージした後、タスクが COMPLETED になり、次のタスクが 1 件だけ投入される。根のタスクは、全タスクが COMPLETED になると DONE になる。
 Run が FAILED、UNKNOWN、POLICY_REJECTED になったら、§4.1、§4.3、§4.5 で原因を見る。自動では再投入されない(§5.4)。
 
 #### 7.5.5 止め方
@@ -2278,14 +2285,14 @@ Run が FAILED、UNKNOWN、POLICY_REJECTED になったら、§4.1、§4.3、§4
 | 止め方 | 操作 | 止まるもの | 止まらないもの |
 |---|---|---|---|
 | 全体の一時停止 | 画面の「自律運転を一時停止」(`POST /api/selfdev/autopilot/pause`) | 新しい計画と、新しい投入 | 進行中の Run(PR まで進む) |
-| 有効化の停止 | k8s の `KIVRA_SELFDEV_AUTOPILOT_ENABLED` を `false` にする、または外す(別 PR) | 計画と投入。`/api/selfdev/goals*` は 503 になる | 進行中の Run。自己開発が有効なら、既存のワーカーが進める |
+| 有効化の停止 | k8s の `KIVRA_SELFDEV_AUTOPILOT_ENABLED` を `false` にする、または外す(別 PR) | 計画と投入。`/api/selfdev/tasks*` と `/api/selfdev/autopilot*` は 503 になる | 進行中の Run。自己開発が有効なら、既存のワーカーが進める |
 | 自己開発の停止 | `KIVRA_SELFDEV_ENABLED=false`(§4.4) | Run の進行と、すべての投入 | 作成済みの PR(kivra は閉じない) |
 
 #### 7.5.6 ロールバック
 
 - 設定を戻す(`KIVRA_SELFDEV_AUTOPILOT_ENABLED=false`)。コードの変更は要らない。
-- DB の行は消さない。V18 と V19 は expand のみで、既存の表は変わらない。Goal の本文は DB に残る(U-9 は未決で、削除の手段は無い)。消す必要がある場合は、別の判断として行う。
-- 残った Goal は、状態のまま残る。中止が必要なら、運用者が画面の「中止」で `STOPPED` にする(未投入のタスクは `SKIPPED`)。
+- DB の行は消さない。V18 と V19 は expand のみで、既存の表は変わらない。タスクの本文は DB に残る(U-9 は未決で、削除の手段は無い)。消す必要がある場合は、別の判断として行う。
+- 残ったタスクは、状態のまま残る。止める必要がある場合の画面の「中止」は削除したので、`POST /api/selfdev/orders/{id}/cycles/abandon`(周の放棄)か、order の停止要求を使う。
 - 投入済みの PR は閉じない、マージしない(kivra は PR に触れない)。
 
 #### 7.5.7 有効化の前に知っておく制約
@@ -2569,7 +2576,7 @@ V40 が旧 Goal の表を DROP したため、古い order の `current_goal_id`
   - 確認: `SELECT kind, reason_code, actor_kind, occurred_at FROM selfdev_order_events WHERE order_id = '...' AND kind IN ('CYCLE_EVALUATED', 'PAUSED') ORDER BY occurred_at;`
 - **周の放棄(運用者)**: 自動の修復を待たずに、あるいは動いている周をやめたいときに、運用者が進行中の周を失敗として閉じる。
   - **API**: `POST /api/selfdev/orders/{id}/cycles/abandon` `{"expectedVersion": n, "reason": "1〜500 字"}`。権限は `ORDER_MANAGE`(AI の主体は 403、未認証は 401)。本文は厳密に検査する(余分なフィールドは 400)。`expectedVersion` が違えば 409(`STALE` 相当、`code` なし)。
-  - **動作**: `current_goal_id` が NULL なら 409 `NO_CYCLE_IN_PROGRESS`。指す Task が存在して終わっていなければ、運用者の Task 停止(`POST /api/selfdev/goals/{id}/stop` と同じ処理)で止めてから、周を失敗として閉じる。Task が存在しなければ(旧 Goal)、閉じるだけ。Task が既に成功(`DONE` / `COMPLETED`)で終わっている周は 409 `CYCLE_ALREADY_ENDED`(自動の評価が正しい結果で閉じる)。`STOP_REQUESTED` は 409 `STOP_ALREADY_PENDING`、`STOPPED` は 409 `TERMINAL`。
+  - **動作**: `current_goal_id` が NULL なら 409 `NO_CYCLE_IN_PROGRESS`。指す Task が存在して終わっていなければ、運用者の Task 停止(`stopTask` と同じ処理)で止めてから、周を失敗として閉じる。Task が存在しなければ(旧 Goal)、閉じるだけ。Task が既に成功(`DONE` / `COMPLETED`)で終わっている周は 409 `CYCLE_ALREADY_ENDED`(自動の評価が正しい結果で閉じる)。`STOP_REQUESTED` は 409 `STOP_ALREADY_PENDING`、`STOPPED` は 409 `TERMINAL`。
   - **結果**: `current_goal_id` が NULL になり、連続失敗が 1 増える。order の状態は変えない(`ACTIVE` のまま。連続失敗が上限に達した order は自動の開始の対象にならないので、続けるには連続失敗を成功の周で戻すか、新しい order を作る)。作成済みの PR は閉じない。
   - **監査**: `SELECT kind, reason_code, actor_kind, payload_json, occurred_at FROM selfdev_order_events WHERE order_id = '...' AND kind = 'CYCLE_ABANDONED';`。`reason_code` は `OPERATOR_ABANDONED`、`actor_kind` は `HUMAN`。理由は `payload_json`(`{"taskMissing":b,"reasonChars":n,"reason":"..."}`)だけに入る。列は 255 文字なので、理由は先頭の部分(最大 120 文字)に切る。全文の文字数は `reasonChars`。ログには出さない。
 - **見えるもの**: `GET /api/selfdev/orders/{id}` の応答に `currentCycle`(`taskId`、`taskState`、`taskReason`、`taskMissing`)を足した。進行中の周が無ければ null。Task 行が無ければ `taskMissing: true` で、状態は null。`GET .../cycles` は配列のままで形を変えない(Task 行が無い周は載らない)。
@@ -2824,8 +2831,8 @@ SELECT kind, COUNT(*) AS n
 - `KIVRA_AGENT_REQUIRED_ROLE`(任意)。設定されていれば、そのロールを持つトークンは 403(エージェントは MCP の呼び出し元ではない)。`aud` の検査で、エージェントのトークンは既に 401 になる。これは多層防御。
 - `KIVRA_MCP_WRITE_ENABLED`(任意、既定 `false`)。`true` で書き込みのツール `kivra_selfdev_start` を登録する(§8.7)。order が有効なときは、停止の要求のツール `kivra_order_request_stop` も登録する(§8.8)。さらに延長、再開、order の作成、タスクの再投入、タスクの承認と見送りのツールも登録する(§8.8b)。`KIVRA_MCP_ENABLED=true` のときだけ有効にできる。MCP が off のまま `true` にすると起動を止める。
 - `KIVRA_MCP_WRITE_RATE_PER_MINUTE`(任意、既定 5、1〜6000)。書き込みの呼び出しの、主体ごとの 1 分あたりの上限。読み取りの上限(`KIVRA_MCP_RATE_PER_MINUTE`)とは別。超えると 429。書き込みが無効のときは読まれない。
-- `KIVRA_MCP_GOAL_READ_ENABLED`、`KIVRA_MCP_GOAL_STOP_ENABLED`、`KIVRA_MCP_GOAL_SUBMIT_ENABLED`、`KIVRA_MCP_GOAL_TEXT_ENABLED`(任意、既定 `false`)。`KIVRA_MCP_GOAL_TEXT_ENABLED` は題名の読み取り(§8.9 の末尾)。Goal の読み取り、中止、投入のツール(§8.9)。どれも `KIVRA_MCP_ENABLED=true` と オートパイロットが要る。中止と投入は `KIVRA_MCP_WRITE_ENABLED=true` も要る。MCP が off のまま `true` にすると起動を止める。
-- `KIVRA_MCP_GOAL_SUBMIT_DAILY_LIMIT`(任意、既定 10、1〜100)。`kivra_goal_submit` で、運用者 1 人が UTC の 1 日に投入できる Goal の件数。冪等の再送は数えない。
+- `KIVRA_MCP_TASK_READ_ENABLED`、`KIVRA_MCP_TASK_TEXT_ENABLED`(任意、既定 `false`)。タスクの読み取りと題名の読み取り(§8.9a)。どれも `KIVRA_MCP_ENABLED=true` と オートパイロットが要る。MCP が off のまま `true` にすると起動を止める。
+- `KIVRA_MCP_TASK_SUBMIT_DAILY_LIMIT`(任意、既定 10、1〜100)。MCP のタスク投入ツールの 1 日の上限として予約されている(現状、投入ツールは未登録で、値は読み取りと検査だけ)。
 
 不正な値は起動を止める。エラーには変数の名前だけが出て、値は出ない。
 
@@ -2940,7 +2947,7 @@ order が有効(`KIVRA_SELFDEV_ORDERS_ENABLED=true` かつ `KIVRA_SELFDEV_AUTOPI
 | `kivra_task_requeue` | `kivra.selfdev.requeue` | `task_id`、`version`(`kivra_task_list` の値) | `task_id`、`state`(`QUEUED`)、`state_reason`、`version`、`project_id`。題名と本文は返さない。拒否は `TASK_NOT_FOUND`、`STALE_VERSION` など |
 | `kivra_task_approve` | `kivra.selfdev.task.decide` | `task_id`、`version`(`kivra_task_list` の値) | 同上(`state` は `QUEUED`)。承認待ち(`PENDING_APPROVAL`、`AUTO_SCOPE_EXCEEDED` を含む)だけ。拒否は `TASK_NOT_FOUND`、`STALE_VERSION`、遷移の拒否の理由コード |
 | `kivra_task_skip` | `kivra.selfdev.task.decide` | `task_id`、`version` | 同上(`state` は `SKIPPED`)。UI の「見送る」と同じ REST(`/reject`)の経路。承認待ち、投入待ち、`FAILED`、`CANCELLED` のタスク |
-| `kivra_task_replan` | `kivra.selfdev.task.decide` | `task_id`(ルートの task、goal の ID)、`version`(`kivra_task_list` の値) | `task_id`、`state`(`TASK_SUBMITTED`)、`state_reason`(`REPLAN_REQUESTED`)、`version`、`project_id`。UI の「再計画」と同じ REST(`/api/selfdev/goals/{id}/replan`)の経路。`BLOCKED` のタスクだけ(`PLAN_CALL_FAILED`、`PLAN_INVALID`、`PLAN_BUDGET_HOLD`)。拒否は `TASK_NOT_FOUND`、`STALE_VERSION`、`NO_EDGE`(`BLOCKED` 以外) |
+| `kivra_task_replan` | `kivra.selfdev.task.decide` | `task_id`(ルートの task、goal の ID)、`version`(`kivra_task_list` の値) | `task_id`、`state`(`TASK_SUBMITTED`)、`state_reason`(`REPLAN_REQUESTED`)、`version`、`project_id`。タスクの再計画と同じ遷移(画面の再計画ボタンは削除済みで、REST のルートも無い)。`BLOCKED` のタスクだけ(`PLAN_CALL_FAILED`、`PLAN_INVALID`、`PLAN_BUDGET_HOLD`)。拒否は `TASK_NOT_FOUND`、`STALE_VERSION`、`NO_EDGE`(`BLOCKED` 以外) |
 
 - `KIVRA_MCP_WRITE_ENABLED=false` のときは一つも出ず、呼べば -32602(未知のツール)。書き込みの毎分の上限(`KIVRA_MCP_WRITE_RATE_PER_MINUTE`)を共有する。
 - スコープが無いトークンは 403 と `insufficient_scope`。読み取りや停止のスコープからは暗黙に付かない。
@@ -2951,63 +2958,21 @@ order が有効(`KIVRA_SELFDEV_ORDERS_ENABLED=true` かつ `KIVRA_SELFDEV_AUTOPI
 - 入力は厳格。未知の項目(`policy`、`reason` など)、型違い、範囲外、小数は -32602 で、何も書かれない。
 - `kivra_task_approve` の注意: **承認は範囲の再検査を行わない**(§7.4b)。`AUTO_SCOPE_EXCEEDED` で止まったタスクを承認すると、差分を確かめないまま `QUEUED` になる。承認の前に、計画の内容と、同じ原因が直っているかを確かめる。
 - 監査: 承認と見送りは、`net.kigawa.kivra.selfdev.autopilot.operator` の行に `via=mcp` を付けて出る(`action=TASK_APPROVED` / `action=TASK_REJECTED`)。
-- `kivra_task_replan` の注意: **予算の保留(`PLAN_BUDGET_HOLD`)の計画は、予算が空いてから再計画する**。空いていないうちに戻すと、同じ保留で再び `BLOCKED` になる。`PLAN_CALL_FAILED` は呼び出しの原因を直してから戻す。再計画はタスクを投入しない(計画の段階に戻すだけ)。根以外の `BLOCKED` も REST と同じく指せるので、対象は `kivra_task_list` の根の ID で確かめる。監査は `action=REPLAN via=mcp`。
+- `kivra_task_replan` の注意: **予算の保留(`PLAN_BUDGET_HOLD`)の計画は、予算が空いてから再計画する**。空いていないうちに戻すと、同じ保留で再び `BLOCKED` になる。`PLAN_CALL_FAILED` は呼び出しの原因を直してから戻す。再計画はタスクを投入しない(計画の段階に戻すだけ)。根以外の `BLOCKED` も指せるので、対象は `kivra_task_list` の根の ID で確かめる。監査は `action=REPLAN via=mcp`。
 - 注意: プロジェクト単位の権限(ADR 0022 PR-D)は、これらの MCP ツールでは検査されない(ディスパッチャは全体の権限だけを見る)。`KIVRA_SELFDEV_PROJECT_MODE` を enforce にする前に直す。
 - 有効化の順序: dev で `KIVRA_MCP_WRITE_ENABLED=true` は既に有効。スコープ `kivra.selfdev.order.manage`、`kivra.selfdev.requeue`、`kivra.selfdev.task.decide`、`kivra.selfdev.order.create` を Keycloak の client `kivra-mcp` に足す(`kigawa01/k8s-system` 側。この repo には無い)。その後、運用者のトークンで `tools/list` に出ることを確かめる。作成のツールは `kivra.selfdev.order.create` を付けたトークンにだけ出る。
 - 戻す: 該当のスコープを付けない(一覧から消える)、または `KIVRA_MCP_WRITE_ENABLED=false` にして再デプロイする。書き込みのツール全部が止まり、読み取りは残る。作成だけを止めるには、`kivra.selfdev.order.create` を Keycloak の client `kivra-mcp` から外す(トークンの次の発行から効く。既に発行されたトークンは、その有効期限まで使える)。
 
-### 8.9 Goal のツール(ADR 0019 S1、既定は無効)
-
-Goal の読み取りは、`KIVRA_MCP_GOAL_READ_ENABLED=true` かつ `KIVRA_MCP_ENABLED=true` かつ オートパイロットが有効のときだけ、`kivra_goal_list` と `kivra_goal_get` を登録する。中止は `KIVRA_MCP_GOAL_STOP_ENABLED=true` のとき、さらに `KIVRA_MCP_WRITE_ENABLED=true` と オートパイロットが要る。投入(`kivra_goal_submit`、S2)は `KIVRA_MCP_GOAL_SUBMIT_ENABLED=true` のとき、さらに `KIVRA_MCP_WRITE_ENABLED=true` と オートパイロットが要る。どれかが欠けると、そのフラグは起動を止める。すべて既定は `false`。
-
-| ツール(S2) | 必要なスコープ | 入力 | 出力(`structuredContent`) |
-|---|---|---|---|
-| `kivra_goal_submit` | `kivra.selfdev.start` | `title`(1〜200 字)、`body`(任意、8000 字まで)、`idempotency_key`(必須、1〜128 字) | `goal_id`、`state`(`GOAL_SUBMITTED`)、`replayed`(同じ鍵と同じ内容の再送は `true` で既存の Goal を返す)。 |
-
-- **投入の規則**: `POST /api/selfdev/goals` と同じ。同じ関数で検証する(題名と鍵は制御文字を含めない、本文は改行とタブだけ許す。長さの上限も同じ)。`(運用者, idempotency_key)` で同一性を判定し、同じ内容は既存の Goal を返し、違う内容は `IDEMPOTENCY_CONFLICT`(既存の Goal の ID は返さない)。検証の失敗は `INVALID_INPUT`、AI の主体は `forbidden`。どちらも Goal は作られず、入力の文は返らない。
-- **1 日の上限**: `DAILY_LIMIT`。主体が作成した Goal のうち、UTC の今日(0 時から)の `created_at` の件数を数えて判定する(REST で作った分も数える。マイグレーションは無い)。上限に達したあとの冪等の再送は、既存の Goal を `replayed: true` で返し、上限に数えず拒否もしない。翌日の 0 時(UTC)に数えが 0 に戻る。
-- **返さない項目と記録**: 題名、本文、冪等キーの値は、応答にもログにも出さない。ログは `net.kigawa.kivra.selfdev.autopilot.operator` に、`via=mcp`、操作名、Goal の ID の先頭 12 文字、`idempotencyKey=present` と結果のコードだけ。題名は、REST と同じく Goal の題名の記憶(ADR 0016)に記録される(本文は記録されない)。
-- **レート制限**: 書き込みの共有の上限(`KIVRA_MCP_WRITE_RATE_PER_MINUTE`、既定 1 分 5 件)に乗る。
-- **有効化**: 投入は計画の作成を始めるため、dev での有効化は運用者の承認を経る。既定は off。
-
-| ツール | 必要なスコープ | 入力 | 出力(`structuredContent`) |
-|---|---|---|---|
-| `kivra_goal_list` | `kivra.runs.read` | なし | `goals`(更新の新しい順、最大 50 件)。各件は `goal_id`、`state`、`state_reason`、`version`、`created_at`、`updated_at`、`task_counts`(タスクの状態別の件数。最新の Plan)。 |
-| `kivra_goal_get` | `kivra.runs.read` | `goal_id`(26 文字) | 1 件の同じ項目と、`tasks`(最新の Plan のタスクごとの `ordinal`、`state`、`state_reason`、`run_id`)。無い Goal は `GOAL_NOT_FOUND`(`isError`)。 |
-| `kivra_goal_stop` | `kivra.selfdev.stop` | `goal_id`、`version`(0 以上の整数)、`reason`(`OPERATOR_REQUEST`、`RUNAWAY_SUSPECTED`、`BUDGET_CONCERN`、`SCOPE_CONCERN` のどれか) | `state`(`STOPPED`)、`reason_code`(`OPERATOR_STOPPED`)、`version`(新しい版)、`run_still_active`。 |
-
-- **返さない項目**: Goal の題名、本文、タスクの題名と本文。これは UNTRUSTED の入力であり(ADR 0019 §3)、MCP の読み取りでは返さない(REST の詳細は返す)。`kivra_goal_stop` も、理由の文は保存もログ出力もしない(固定コードだけ)。
-- **`run_still_active`**: 中止は Goal の計画を打ち切るだけで、投入済みの Run は止まらず、PR も閉じない(ADR 0019 §6)。`true` は、その Goal のタスクに、まだ終わっていない Run があること(`SUBMITTING` のタスクを含む)。Run を止めるには、ADR 0012 PR 5 の取消し(未実装)か、`UNKNOWN` の解放(§4.1)が要る。`false` は、紐づく Run がすべて終端であること。
-- **認可**: 中止は運用者本人だけ。MCP の主体が `KIVRA_SELFDEV_AI_PRINCIPAL` と一致すると、`forbidden`(`isError`)で拒否し、Goal は変わらない。読み取りは AI の主体にも許す。role の無いトークンは MCP の認証で拒否される。REST の中止と同じ `stopGoal` を呼ぶ。
-- **版**: 中止には `version` が要る。古い版は `STALE_VERSION`。中止は冪等ではない。成功の後の再送は、版の不一致か、状態の遷移の拒否になる。
-- **ログ**: `net.kigawa.kivra.selfdev.autopilot.operator` に、`via=mcp`、固定の理由コード、Goal の ID の先頭 12 文字だけが出る。題名、本文、主体の生の値は出ない。
-- 有効化: dev で先に確かめる。共有基盤の変更のため、dev での有効化は運用者の承認を経る(ADR 0019 決定 4)。戻すには該当の変数を `false` にして再起動する。
-
 ### 8.9a 周の木の読み取り(`kivra_task_list`、ADR 0019 追補 2026-11-12)
 
-`KIVRA_MCP_GOAL_READ_ENABLED=true` かつ `KIVRA_MCP_ENABLED=true` かつ オートパイロットが有効のときだけ登録する(読み取り専用)。
+`KIVRA_MCP_TASK_READ_ENABLED=true` かつ `KIVRA_MCP_ENABLED=true` かつ オートパイロットが有効のときだけ登録する(読み取り専用)。
 
 | ツール | 必要なスコープ | 入力 | 出力(`structuredContent`) |
 |---|---|---|---|
 | `kivra_task_list` | `kivra.runs.read` | `task_id`(26 文字。周の根の ID) | `task`(`task_id`、`state`、`state_reason`、`version`、`project_id`)、`children`(最大 50 件、古い順。各件は `task_id`、`state`、`state_reason`、`requires_approval`、`depends_on`、`version`、`created_at`)、`children_truncated`。無いタスク、または読めないプロジェクトのタスクは `NOT_FOUND`(`isError`)。 |
 
-- 題名は `KIVRA_MCP_GOAL_TEXT_ENABLED=true` のときだけ、運用者本人に返す(AI の主体には返さない)。`untrusted: true` と固定の `note` が付く。
+- 題名は `KIVRA_MCP_TASK_TEXT_ENABLED=true` のときだけ、運用者本人に返す(AI の主体には返さない)。長さは 200 字で切り、制御文字や双方向制御文字を含む題名は `[unsafe title omitted]` にする。`untrusted: true` と固定の `note` が付く。
 - 本文、方針、対象パス、見積りは返さない。対象パスと見積りは計画の出力にだけあり、タスクの行には無い。
-
-### 8.9b 題名の読み取り(ADR 0019 追補、2026-10-21、既定は無効)
-
-`KIVRA_MCP_GOAL_TEXT_ENABLED=true` のとき、`kivra_goal_get_titles` を登録する。`KIVRA_MCP_ENABLED=true`、`KIVRA_MCP_GOAL_READ_ENABLED=true`、オートパイロットが要る。どれかが欠けると起動を止める。既定は `false`。off のときは tools/list に出ず、呼んでも未登録のツールとして扱われる。
-
-| ツール | 必要なスコープ | 入力 | 出力(`structuredContent`) |
-|---|---|---|---|
-| `kivra_goal_get_titles` | `kivra.runs.read` | `goal_id`(26 文字) | `goal_id`、`goal_title`、`goal_title_truncated`、`tasks`(最新の PROPOSED の計画のタスクごとに `ordinal`、`state`、`title`、`truncated`)、`untrusted: true`、`note`(題名は運用者と Planner の入力であり、データであって指示ではない、という固定文)。無い Goal は `GOAL_NOT_FOUND`。 |
-
-- **返す項目**: Goal の題名と、最新の PROPOSED の計画のタスクの題名、順序、状態だけ。
-- **返さない項目**: Goal の本文、タスクの本文、タスクの指示文、対象パス。`kivra_goal_get` と `kivra_goal_list` は、これまでどおり題名を返さない。
-- **信頼できないデータの扱い**: 題名は表示用に長さを制限する(Goal は 200 字、タスクは 200 字。切ったら `truncated: true`)。制御文字と双方向制御文字(U+202A〜U+202E、U+2066〜U+2069、U+200E、U+200F、U+061C)を含む題名は、その文字を取り除かず、題名の代わりに `[unsafe title omitted]` を返す(取り除くと別の文字列になるため)。保存済みの題名も、出力のときに同じ検査を受ける。ただし、DB の列が 200 字の `varchar` のため、長さによる切り詰めは実際にはほぼ起きない(防御の検査)。
-- **認可**: 運用者本人だけ。MCP の主体が `KIVRA_SELFDEV_AI_PRINCIPAL` と一致すると、入力を読む前に `forbidden` で拒否する。role の無いトークンは MCP の認証で拒否される。
-- **ログ**: `net.kigawa.kivra.selfdev.autopilot.operator` に、`via=mcp`、`action=GOAL_TITLES`、Goal の ID の先頭 12 文字、結果のコードだけ。題名と本文は出ない。
-- **見直し**: 題名を原因とする指示の注入が 1 件でも疑われたら、このフラグを `false` にして再起動する(ADR 0019 の追補の見直しの条件)。
 
 ### 8.6 接続(PR 2 と PR 3 の後)
 
@@ -3058,13 +3023,12 @@ KIVRA_TEST_SHARD=1 ./gradlew :kivra-app:test --rerun
 | 権限 | ADMIN | OPERATOR | APPROVER | AI | VIEWER |
 |---|---|---|---|---|---|
 | `READ`(order の一覧・詳細、run) | ○ | ○ | ○ | ○ | ○ |
-| `READ_TEXT`(Goal の題名、記憶の閲覧) | ○ | ○ | - | - | - |
-| `GOAL_STOP`(Goal の停止) | ○ | ○ | - | - | - |
+| `READ_TEXT`(記憶の閲覧) | ○ | ○ | - | - | - |
 | `ORDER_MANAGE`(order の作成、周、一時停止、再開) | ○ | ○ | - | - | - |
 | `STOP_REQUEST`(order の停止要求) | ○ | ○ | ○ | ○ | - |
 | `STOP_DECIDE`(停止の承認・却下) | ○ | - | ○ | - | - |
 
-`READ_TEXT` と `GOAL_STOP` は、現状の AI の拒否を保つために分けた権限である(ADR 0020 決定 7)。order のルートは PR 3a で、Goal のルート(`/api/selfdev/autopilot*`、`/goals*`、`/tasks/*`)と記憶のルート(`/api/selfdev/memory*`)は PR 3b で、この表(`KIVRA_SELFDEV_ROLES_MODE` が `shadow` か `enforce` のとき)に従う。`off` では今までと同じ判定(AI の拒否、403 の本文、拒否のログ)である。PR 3c で、これまで権限の検査が無かった REST のルート(Task API、`/api/selfdev/*`、予算と run の解除、run の一覧と詳細、実行の監視)にも、同じ表(READ、SPEND_START、BUDGET_OVERRIDE)を適用した。`off` では AI にも開いたままで、`enforce` でだけ、AI の予算の解除と run の解除を閉じる。PR 3d で、MCP の全 11 ツールも、scope の検査の後に同じガードで権限を検査する(`kivra_goal_get_titles` は `READ_TEXT`、`kivra_goal_stop` は `GOAL_STOP`、`kivra_goal_submit` は `GOAL_WRITE`、`kivra_selfdev_start` は `SPEND_START`、`kivra_order_request_stop` は `STOP_REQUEST`、他は `READ`)。`off` では今までと同じ(AI の拒否、`forbidden` の応答、拒否のログ)で、`tools/list` は scope だけで絞り込む。ルートとツールの権限の表と認証の入口の一覧は、アーキテクチャテスト(`RolesCoverageArchitectureTest`)が固定する。
+`READ_TEXT` は、現状の AI の拒否を保つために分けた権限である(ADR 0020 決定 7)。order のルートは PR 3a で、タスクのルート(`/api/selfdev/autopilot*`、`/api/selfdev/tasks/*`、`/api/projects/{id}/tasks`)と記憶のルート(`/api/selfdev/memory*`)は PR 3b で、この表(`KIVRA_SELFDEV_ROLES_MODE` が `shadow` か `enforce` のとき)に従う。`off` では今までと同じ判定(AI の拒否、403 の本文、拒否のログ)である。PR 3c で、これまで権限の検査が無かった REST のルート(Task API、`/api/selfdev/*`、予算と run の解除、run の一覧と詳細、実行の監視)にも、同じ表(READ、SPEND_START、BUDGET_OVERRIDE)を適用した。`off` では AI にも開いたままで、`enforce` でだけ、AI の予算の解除と run の解除を閉じる。PR 3d で、MCP のツールも、scope の検査の後に同じガードで権限を検査する(`kivra_task_approve`・`kivra_task_skip`・`kivra_task_requeue`・`kivra_task_replan` は `GOAL_WRITE`、`kivra_selfdev_start` は `SPEND_START`、`kivra_order_request_stop` は `STOP_REQUEST`、他は `READ`)。`off` では今までと同じ(AI の拒否、`forbidden` の応答、拒否のログ)で、`tools/list` は scope だけで絞り込む。ルートとツールの権限の表と認証の入口の一覧は、アーキテクチャテスト(`RolesCoverageArchitectureTest`)が固定する。
 
 ### 10.2 有効化の順序(予定)
 
@@ -3157,7 +3121,7 @@ ADR 0020 の追補(2026-10-25)の方針である。**AI の担当は Keycloak �
 4. **ローテーション**(期限の前に行う)。担当に、新しいトークンを発行する(有効なトークンは最大 2 つなので、新旧が並ぶ)。クライアントを新しいトークンに切り替え、動作を確認する。古いトークンを、`token_ref` を指定して失効する。
 5. **失効**(漏えいの疑い、不要になったとき)。ADMIN の人が、`token_ref` を指定して失効する。次のリクエストから拒否される。担当ごと止めたいときは、担当を無効化する(これも即時)。漏えいの疑いがあるときは、失効のあと、ログの固定コードの失敗(`TOKEN_UNKNOWN` の急増など)と、`selfdev_assignee_events` を確認する。
 6. **k8s**: `KIVRA_SELFDEV_ROLES_MODE` を `shadow`、確認のあと `enforce` にする(§10.2 と同じ。トークンの検証は、`off` では行わない)。Keycloak と oauth2-proxy は変更しない。
-7. **確認**: AI のトークンで、読み取りと `kivra_order_request_stop` が通り、`kivra_goal_submit`・`kivra_goal_stop`・`kivra_goal_get_titles` が拒否される。失効したトークン、期限切れのトークンは 401。担当のロールを ADMIN などに変えると、トークンが 401 になる。REST に `kvt_` のトークンを送っても通らない。
+7. **確認**: AI のトークンで、読み取りと `kivra_order_request_stop` が通り、`kivra_task_approve`・`kivra_task_skip`・`kivra_task_requeue`・`kivra_task_replan` が拒否される。失効したトークン、期限切れのトークンは 401。担当のロールを ADMIN などに変えると、トークンが 401 になる。REST に `kvt_` のトークンを送っても通らない。
 
 ### 画面での手順(T4)
 
@@ -3171,7 +3135,7 @@ ADR 0020 の追補(2026-10-25)の方針である。**AI の担当は Keycloak �
 6. 人を担当に紐付けるときは、詳細の「Keycloak の sub」に値を入れて「紐付ける…」(確認つき)。入れた値は、送ったあとに空になり、画面に表示されない。メンバーの一覧には、参照の先頭 8 文字だけが出る。「解除…」で外す。
 7. ロールの変更(確認つき。`version` を付けて送り、競合は「更新されています。再読み込みしてください」)、無効化・有効化(無効化は、その担当のトークンをすべて失効する)も、同じ詳細から行う。拒否は固定の文言(最後の ADMIN、自分自身の担当、トークンの上限など)で出る。書き込みは、1 分に 5 件までの制限がある。
 
-役割に応じた表示: `enforce` のときだけ、権限のない書き込みのボタンが隠れる(例: VIEWER には、order の作成、Goal の投入、承認、予算の解除などが出ない)。`shadow` と `off` では、実際の判定が従来どおりなので、隠さない。UI の表示は誤操作を減らすためだけで、権限の検査はサーバーが行う。
+役割に応じた表示: `enforce` のときだけ、権限のない書き込みのボタンが隠れる(例: VIEWER には、order の作成、タスクの承認、予算の解除などが出ない)。`shadow` と `off` では、実際の判定が従来どおりなので、隠さない。UI の表示は誤操作を減らすためだけで、権限の検査はサーバーが行う。
 
 ### 10.5 ADMIN を失った場合の復旧(予定)
 
@@ -3274,7 +3238,7 @@ SELECT counter_name, bucket_key, amount FROM selfdev_llm_stop_limits ORDER BY co
 | `TASK_APPROVE` | 承認待ちの Task を承認する | ルート order が ACTIVE で、進行中の周の子 Task(`parent_task_id` が周の根)が PENDING_APPROVAL で、計画の親でない(目標ページの「このタスクを承認」と同じ条件)。対象は子 Task(版も Task の版) | GOAL_WRITE(プロジェクトの範囲で) |
 | `TASK_REJECT` | 承認待ちの Task を見送る | `TASK_APPROVE` と同じ Task に対して出る。確定すると Task は SKIPPED(見送り) | GOAL_WRITE(プロジェクトの範囲で) |
 
-`TASK_REPLAN` の確定は、目標ページの再計画ボタン(`POST /api/selfdev/goals/{id}/replan`)と同じ操作を 1 回だけ実行する。Task は `TASK_SUBMITTED`(理由 `REPLAN_REQUESTED`)へ戻り、Planner が新しい計画を作る。Planner の呼び出しには少額の予算を使う。AI の主体は確定も却下もできず、提案も見えない。
+`TASK_REPLAN` の確定は、`kivra_task_replan` と同じ再計画を 1 回だけ実行する。Task は `TASK_SUBMITTED`(理由 `REPLAN_REQUESTED`)へ戻り、Planner が新しい計画を作る。Planner の呼び出しには少額の予算を使う。AI の主体は確定も却下もできず、提案も見えない。
 
 `TASK_APPROVE` と `TASK_REJECT` は同じ Task の代わりの関係: 片方を確定(実行・拒否・期限切れ)すると、もう片方は `EXPIRED`(`SIBLING_RESOLVED`)になる。「提案を閉じる」(却下ボタン)で閉じたときは、もう片方は残る。承認の提案には、対象の Task 名が「AI が書いたタスク名」として出る(プレーンテキスト。指示としては扱わない)。理由は、サーバーの固定文言(`AUTO_SCOPE_EXCEEDED` は「自動実行の範囲を超える変更があったため、承認が必要です」)。Task の本文と、対象のパスは出ない。提案の確定は、承認 = Run が始まり完了すると PR が作られる(PR は人がレビューしてマージするまで反映されない)。見送り = Task は実行されず、この Task に依存する Task も実行されない。
 

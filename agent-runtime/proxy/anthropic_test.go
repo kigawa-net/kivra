@@ -57,10 +57,10 @@ func TestAnthropicRoutesNamedAccounts(t *testing.T) {
 	defer up.Close()
 	var logs []string
 	srv := newAnthropicTestServer(t, StaticAuth{Key: "fake-default"}, up.URL, &logs)
-	srv.anthropic.accounts = map[string]Authorizer{
+	srv.anthropic.accounts = newAccountRegistry(map[string]Authorizer{
 		"repo-a": StaticAuth{Key: "fake-alpha"},
 		"repo-b": StaticAuth{Key: "fake-beta"},
-	}
+	})
 	for _, tc := range []struct {
 		path string
 		want call
@@ -139,7 +139,7 @@ func TestAnthropicDefaultRouteWithAccountRegistries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs []string
 			srv := newAnthropicTestServer(t, StaticAuth{Key: "fake-default"}, up.URL, &logs)
-			srv.anthropic.accounts = tc.accounts
+			srv.anthropic.accounts = newAccountRegistry(tc.accounts)
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, nil))
 			if rec.Code != tc.status {

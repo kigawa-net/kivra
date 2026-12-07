@@ -9,6 +9,7 @@ import net.kigawa.kivra.db.SELF_DEV_TASK_PREFIX
 import net.kigawa.kivra.db.execQuery
 import net.kigawa.kivra.db.execUpdate
 import net.kigawa.kivra.db.utcNow
+import net.kigawa.kivra.modelgateway.FxConfig
 import net.kigawa.kivra.selfdev.llmwiring.isDuplicateKey
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -44,6 +45,12 @@ interface IncidentSource {
 
     /** How many automatic merges turned `main` red with `merged_at` at or after [since], and the newest merge commit (ADR 0030). */
     fun mainCiRed(since: Instant): MainCiRed
+
+    /**
+     * Whether the USD/JPY rate is past its maximum age (design 13 B2): USD calls are refused as UNKNOWN_COST and
+     * self-development stops. False when USD is not configured (no rate or as-of): then nothing is refused for age.
+     */
+    fun fxExpired(): Boolean
 }
 
 /** [count] red merges in the window; [latestSha] is the newest of them (40 hex), or null when the count is 0. */
@@ -64,6 +71,18 @@ class DbIncidentStore(
 
     override fun claim(fingerprint: String, incident: Incident, cutoff: Instant): Boolean {
         val now = utcNow(clock)
+        // Fast path: a row that already exists and is still inside its window means this cause was reported
+        // already. Returning early keeps the 60s tick from attempting a duplicate INSERT each time (whose
+        // retries would log a WARN with a stack trace every minute). The comparison runs in the DB so no
+        // timezone conversion is involved. The race below still falls back to the INSERT + compare-and-set,
+        // so two Pods still agree on exactly one claim.
+        val claimedInWindow = transaction(database) {
+            execQuery(
+                "SELECT 1 FROM selfdev_incident_issues WHERE fingerprint = ? AND created_at >= ?",
+                fingerprint, LocalDateTime.ofInstant(cutoff, ZoneOffset.UTC),
+            ) { it.getInt(1) }.isNotEmpty()
+        }
+        if (claimedInWindow) return false
         val inserted = try {
             transaction(database) {
                 execUpdate(
@@ -102,6 +121,11 @@ class DbIncidentStore(
 class DbIncidentSource(
     private val database: Database,
     private val control: SelfDevAutopilotControlRepository,
+    /** The FX settings for the expiry incident. Null when USD is not configured; then age never refuses a call. */
+    private val fx: FxConfig? = null,
+    private val clock: Clock = Clock.systemUTC(),
+    /** The settings in force, so the incident follows the automatic refresher. Null keeps [fx]. */
+    private val fxProvider: (() -> FxConfig?)? = null,
 ) : IncidentSource {
 
     override fun failedRunCounts(since: Instant): List<RunFailureCount> = transaction(database) {
@@ -126,4 +150,6 @@ class DbIncidentSource(
         ) { it.getString(1) }.firstOrNull()
         MainCiRed(count, sha)
     }
+
+    override fun fxExpired(): Boolean = (fxProvider?.invoke() ?: fx)?.expiry(clock)?.expired == true
 }

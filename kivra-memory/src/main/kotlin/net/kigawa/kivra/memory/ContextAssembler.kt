@@ -89,6 +89,10 @@ class ContextAssembler(
         if (kept.any { it.entry.provenance == MemoryProvenance.AGENT_INFERRED }) warnings += ContextWarning.STALE_UNVERIFIED
         if (hasUnresolvedConflict(kept)) warnings += ContextWarning.CONFLICT_UNRESOLVED
 
+        // Pinned entries were explicitly requested: they take their section slots first (in score order)
+        // so the budget never silently drops them in favour of search hits. They still consume budget;
+        // if pinned alone exceed the room, the excess is BUDGET-omitted like everything else.
+        val pinnedIds = pinned.map { it.id }.toSet()
         val bySection = kept.groupBy { sectionOf(it.entry.kind) }
             .toSortedMap(compareBy { SECTION_ORDER.indexOf(it) })
 
@@ -100,8 +104,9 @@ class ContextAssembler(
                 continue
             }
             val sorted = group.sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.entry.id.value })
+            val (pinnedFirst, rest) = sorted.partition { it.entry.id in pinnedIds }
             val room = minOf(limits.maxItemsPerSection, remaining)
-            val taken = sorted.take(room)
+            val taken = (pinnedFirst + rest).take(room)
             if (taken.size < sorted.size) omitted.merge(OmitReason.BUDGET, sorted.size - taken.size, Int::plus)
             remaining -= taken.size
             sections += ContextSection(name, taken.map { ContextItem.from(it.entry) })

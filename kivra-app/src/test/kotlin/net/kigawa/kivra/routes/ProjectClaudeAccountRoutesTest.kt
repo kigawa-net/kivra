@@ -29,6 +29,7 @@ import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.config.ClaudeAccountSettings
+import net.kigawa.kivra.db.ClaudeAccountCatalog
 import net.kigawa.kivra.db.ProjectBackfillRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.ProjectMemberRepository
@@ -59,7 +60,7 @@ class ProjectClaudeAccountRoutesTest {
                     members = ProjectMemberRepository(db.database, clock),
                     budgets = budgets,
                     drain = ProjectDrainRepository(db.database, budgets),
-                    claudeAccounts = ClaudeAccountSettings.fromEnv(mapOf(ClaudeAccountSettings.ENV_ACCOUNTS to options)),
+                    claudeAccounts = ClaudeAccountCatalog(seed = ClaudeAccountSettings.fromEnv(mapOf(ClaudeAccountSettings.ENV_ACCOUNTS to options)).available),
                 )
             }
         }

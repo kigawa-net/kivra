@@ -95,14 +95,23 @@ class DbPrReviewStore(
 
     override fun claim(repo: RepoRef, number: Int, headSha: String, runId: RunId): Boolean = try {
         transaction(database) {
-            val now = utcNow(clock)
-            execUpdate(
-                "INSERT INTO selfdev_pr_reviews (repo_key, pr_number, head_sha, run_id, state, finding_count, created_at, updated_at) " +
-                    "VALUES (?, ?, ?, ?, 'CLAIMED', 0, ?, ?)",
-                repo.toString(), number.toLong(), headSha, runId.value, now, now,
-            )
+            // Read first. A repeated INSERT would raise a duplicate key that Exposed logs and retries as a failed transaction on every pass.
+            val exists = execQuery(
+                "SELECT 1 FROM selfdev_pr_reviews WHERE repo_key = ? AND pr_number = ? AND head_sha = ?",
+                repo.toString(), number.toLong(), headSha,
+            ) { true }.isNotEmpty()
+            if (exists) {
+                false
+            } else {
+                val now = utcNow(clock)
+                execUpdate(
+                    "INSERT INTO selfdev_pr_reviews (repo_key, pr_number, head_sha, run_id, state, finding_count, created_at, updated_at) " +
+                        "VALUES (?, ?, ?, ?, 'CLAIMED', 0, ?, ?)",
+                    repo.toString(), number.toLong(), headSha, runId.value, now, now,
+                )
+                true
+            }
         }
-        true
     } catch (e: Exception) {
         if (!e.isDuplicateKey()) throw e
         false

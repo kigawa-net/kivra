@@ -53,7 +53,8 @@ RUN ./gradlew :kivra-app:installDist --no-daemon
 # 実行ステージ
 FROM eclipse-temurin:21-jre-jammy
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# git: the Forgejo adapter commits a run's change set with the git binary (the Gitea API has no multi-file commit).
+RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # UID/GID 1000 は固定する: kigawa-net-k8s の Deployment が runAsUser: 1000 を指定している

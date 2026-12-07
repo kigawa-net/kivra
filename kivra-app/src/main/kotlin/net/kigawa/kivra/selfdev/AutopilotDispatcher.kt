@@ -113,6 +113,9 @@ class AutopilotDispatcher(
         // Bookkeeping, not dispatch: it runs while paused too, so a plan whose tasks all ended is never left waiting.
         step("finished plans") { operations.settleFinishedPlans(BATCH) }
         if (control.read().paused) return
+        // ADR 0011 addendum 2026-12-04: the automatic resume runs before the dispatch blocks, so the tasks blocked by CIRCUIT_OPEN
+        // are cleared in the same pass. Off by default; the daily cap keeps a persistent failure from resetting it forever.
+        step("breaker auto-resume") { autoResumeBreaker() }
         step("dispatch blocks") { clearDispatchBlocks() }
         step("interrupted submissions") { resubmitInterrupted() }
         step("dispatch") { dispatchQueued() }
@@ -189,6 +192,18 @@ class AutopilotDispatcher(
             }
         } catch (e: Exception) {
             logger.warn("autopilot auto-requeue failed: taskId={} exception={}", dependencyId, e.javaClass.simpleName)
+        }
+    }
+
+    private fun autoResumeBreaker() {
+        if (!config.breakerAutoResume) return
+        val cooldown = java.time.Duration.ofMinutes(config.breakerAutoResumeCooldownMinutes)
+        val resumed = control.autoResumeBreakerIfDue(cooldown, config.breakerAutoResumeMaxPerDay)
+        if (resumed) {
+            logger.warn(
+                "autopilot breaker resumed automatically: cooldownMinutes={} maxPerDay={}",
+                config.breakerAutoResumeCooldownMinutes, config.breakerAutoResumeMaxPerDay,
+            )
         }
     }
 

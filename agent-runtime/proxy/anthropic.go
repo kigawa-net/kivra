@@ -34,7 +34,7 @@ var hopByHop = map[string]bool{
 type anthropicHandler struct {
 	upstream string // base URL, e.g. https://api.anthropic.com
 	auth     Authorizer
-	accounts map[string]Authorizer
+	accounts *accountRegistry
 	client   *http.Client
 	logf     func(format string, args ...any)
 }
@@ -46,7 +46,7 @@ func (h *anthropicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !anthropicPaths[path] {
 		id, suffix, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 		if r.URL.RawPath == "" && validAccountID(id) && anthropicPaths["/"+suffix] {
-			accountID, path, auth = id, "/"+suffix, h.accounts[id]
+			accountID, path, auth = id, "/"+suffix, h.accounts.get(id)
 		}
 	}
 	if r.Method != http.MethodPost || !anthropicPaths[path] {

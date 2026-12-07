@@ -42,16 +42,19 @@ func run() error {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	var auth Authorizer
-	accounts := make(map[string]Authorizer, len(cfg.Accounts))
+	baseAccounts := make(map[string]Authorizer, len(cfg.Accounts))
+	var wifAuth *WIFAuth
+	var wifClient *http.Client
 	switch cfg.AuthMode {
 	case "wif":
-		wifClient, err := newWIFHTTPClient(cfg.WIF, client)
+		wifClient, err = newWIFHTTPClient(cfg.WIF, client)
 		if err != nil {
 			return err
 		}
-		auth = NewWIFAuth(cfg.WIF, wifClient, nil)
+		wifAuth = NewWIFAuth(cfg.WIF, wifClient, nil)
+		auth = wifAuth
 		for _, account := range cfg.Accounts {
-			accounts[account.ID] = NewWIFAuth(cfg.WIF.forAccount(account), wifClient, nil)
+			baseAccounts[account.ID] = NewWIFAuth(cfg.WIF.forAccount(account), wifClient, nil)
 		}
 		logf("auth=wif upstream_host=%s", hostOf(cfg.Upstream))
 		if cfg.WIF.KeycloakAllowedIP != nil {
@@ -60,10 +63,11 @@ func run() error {
 	case "static-test":
 		auth = StaticAuth{Key: cfg.StaticKey}
 		for _, account := range cfg.Accounts {
-			accounts[account.ID] = StaticAuth{Key: cfg.StaticKey}
+			baseAccounts[account.ID] = StaticAuth{Key: cfg.StaticKey}
 		}
 		logf("WARNING auth=static-test (test use only; not for production)")
 	}
+	accounts := newAccountRegistry(baseAccounts)
 
 	srv := &proxyServer{
 		connect:   newConnectHandler(allow, logf),
@@ -78,6 +82,22 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+
+	// The operator-registered accounts (ADR 0010 追補 9): read from kivra on a timer and merged with the file's accounts.
+	stopPoller := func() {}
+	if cfg.KivraURL != "" && wifAuth != nil {
+		ingressClient, err := newIngressHTTPClient(hostOf(cfg.KivraURL), cfg.WIF.KeycloakAllowedIP, client)
+		if err != nil {
+			return err
+		}
+		stopPoller = startAccountPoller(
+			ctx, cfg.KivraURL, ingressClient, wifAuth.KeycloakAssertion,
+			func(a WIFAccount) Authorizer { return NewWIFAuth(cfg.WIF.forAccount(a), wifClient, nil) },
+			accounts, baseAccounts, logf,
+		)
+	}
+	defer stopPoller()
+
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

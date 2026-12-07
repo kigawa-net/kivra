@@ -9,7 +9,6 @@ class ProjectApiPathTest {
 
     @Test
     fun withoutAProjectTheOldRoutesAreUsed() {
-        assertEquals("/api/selfdev/goals", ProjectApi.goals(null))
         assertEquals("/api/selfdev/orders", ProjectApi.orders(null))
         assertEquals("/api/selfdev/stop-requests?state=PENDING", ProjectApi.approvals(null))
         assertEquals("/api/selfdev/assignees", ProjectApi.assignees(null))
@@ -18,7 +17,6 @@ class ProjectApiPathTest {
 
     @Test
     fun withAProjectTheAliasesAreUsed() {
-        assertEquals("/api/projects/p1/tasks", ProjectApi.goals("p1"))
         assertEquals("/api/projects/p1/orders", ProjectApi.orders("p1"))
         assertEquals("/api/projects/p1/approvals?state=PENDING", ProjectApi.approvals("p1"))
         assertEquals("/api/projects/p1/assignees", ProjectApi.assignees("p1"))
@@ -27,7 +25,6 @@ class ProjectApiPathTest {
 
     @Test
     fun creationsGoToTheProjectInTheirPath() {
-        assertEquals("/api/projects/p1/tasks", ProjectApi.goalSubmit("p1"))
         assertEquals("/api/projects/p1/orders", ProjectApi.orderCreate("p1"))
     }
 
@@ -39,7 +36,6 @@ class ProjectApiPathTest {
 
     @Test
     fun unassignedListsUseTheOldRoutesWithTheProjectIdQuery() {
-        assertEquals("/api/selfdev/goals?projectId=unassigned", ProjectApi.goals("unassigned"))
         assertEquals("/api/selfdev/orders?projectId=unassigned", ProjectApi.orders("unassigned"))
         assertEquals("/api/selfdev/stop-requests?state=PENDING&projectId=unassigned", ProjectApi.approvals("unassigned"))
         assertEquals("/api/selfdev/memory?projectId=unassigned", ProjectApi.memory("unassigned"))
@@ -54,13 +50,12 @@ class ProjectApiPathTest {
 
     @Test
     fun creationsNeverGoToTheUnassignedPseudoProject() {
-        assertFailsWith<IllegalArgumentException> { ProjectApi.goalSubmit("unassigned") }
         assertFailsWith<IllegalArgumentException> { ProjectApi.orderCreate("unassigned") }
     }
 
     @Test
     fun theProjectIdIsEncodedInThePath() {
-        assertEquals("/api/projects/a%20b%2Fc/tasks", ProjectApi.goals("a b/c"))
+        assertEquals("/api/projects/a%20b%2Fc/orders", ProjectApi.orders("a b/c"))
     }
 
     @Test

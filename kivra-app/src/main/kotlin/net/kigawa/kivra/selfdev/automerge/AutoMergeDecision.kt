@@ -52,7 +52,7 @@ enum class AutoMergeReason {
 
     // C4: head
     HEAD_MISMATCH,
-    /** The Run's head was re-bound (issue #351, item 1, option C): its body marker is the old head, so it is never merged automatically. */
+    /** Kept for the audit trail: true when the Run's head was moved by a re-bind (`PR_REBASE_REBOUND`). It no longer refuses the merge. */
     REBOUND_NOT_ELIGIBLE,
 
     // AI review of the head (ADR 0014 active addendum)
@@ -361,11 +361,11 @@ private fun diff(files: List<AutoMergeFileFact>, settings: AutoMergeSettings): A
 }
 
 /**
- * C4: the head SHA of the PR, the binding, and the body marker are the same SHA. A re-bound Run is refused with its own code first
- * (issue #351, item 1, option C): its marker is the old head, so the comparison would only say HEAD_MISMATCH without the cause.
+ * C4: the head SHA of the PR, the binding, and the body marker are the same SHA. A re-bound Run is no longer refused as a class (ADR 0014
+ * addendum U-11, option A): the re-bind moves the marker to the new head, so the three-way match holds. A Run whose marker still names an
+ * older head (a rebind before the marker write, or a marker update that failed) fails this same check as `HEAD_MISMATCH`.
  */
 private fun head(input: AutoMergeInput): AutoMergeDecision? {
-    if (input.run.rebound) return AutoMergeDecision.Refuse(AutoMergeReason.REBOUND_NOT_ELIGIBLE)
     val sha = input.pr.headSha
     val same = input.run.markerHeadSha == sha && input.run.binding?.headSha == sha
     return if (same) null else AutoMergeDecision.Refuse(AutoMergeReason.HEAD_MISMATCH)

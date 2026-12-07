@@ -21,7 +21,7 @@ internal fun CounterText(count: Int, max: Int) {
 @Composable
 internal fun UnassignedCreateNote() {
     SelectableText(
-        "未分類は、プロジェクトに属さない既存のデータの一覧です。開発目標・order・タスクの作成はプロジェクトの中で行うため、ここには作成フォームを出しません。",
+        "未分類は、プロジェクトに属さない既存のデータの一覧です。order・タスクの作成はプロジェクトの中で行うため、ここには作成フォームを出しません。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

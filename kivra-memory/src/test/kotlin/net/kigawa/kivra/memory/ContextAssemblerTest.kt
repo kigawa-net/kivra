@@ -146,6 +146,40 @@ class ContextAssemblerTest {
     }
 
     @Test
+    fun `a pinned entry is kept ahead of higher scoring hits under budget pressure`() {
+        val stalePin = entry(
+            id = "pin", title = "p", pinned = true, provenance = MemoryProvenance.AGENT_OBSERVED,
+            importance = 0.0, updatedAt = now.minusSeconds(365L * 86400),
+        )
+        val bundle = assembler.assemble(
+            ctx,
+            hits = listOf(hit(entry(id = "a", title = "a"), score = 0.9)),
+            pinned = listOf(stalePin),
+            limits = ContextLimits(maxItems = 1),
+        )
+        assertEquals(listOf("pin"), bundle.sections.single().items.map { it.citationId.memoryId.value })
+        assertEquals(listOf(Omitted(OmitReason.BUDGET, 1)), bundle.omitted)
+    }
+
+    @Test
+    fun `pinned entries share the section room in score order`() {
+        val bundle = assembler.assemble(
+            ctx,
+            hits = listOf(hit(entry(id = "a", title = "a"), score = 0.9)),
+            pinned = listOf(
+                entry(id = "pin1", title = "p1", pinned = true, provenance = MemoryProvenance.USER_STATED),
+                entry(id = "pin2", title = "p2", pinned = true, provenance = MemoryProvenance.USER_STATED),
+            ),
+            limits = ContextLimits(maxItems = 2),
+        )
+        assertEquals(
+            setOf("pin1", "pin2"),
+            bundle.sections.flatMap { s -> s.items.map { it.citationId.memoryId.value } }.toSet(),
+        )
+        assertEquals(listOf(Omitted(OmitReason.BUDGET, 1)), bundle.omitted)
+    }
+
+    @Test
     fun `the newest version of a duplicated entry wins`() {
         val bundle = assembler.assemble(
             ctx,

@@ -112,7 +112,7 @@ data class MemoryDeletedResponse(val recordId: String, val deleted: Boolean)
 private data class MemoryError(val error: String, val matched: Int? = null)
 
 private val memoryJson = Json { ignoreUnknownKeys = false }
-/** A ULID: a record id and a goal id. */
+/** A ULID: a record id and a task id. */
 private val MEMORY_ID_SHAPE = Regex("[0-9A-Z]{26}")
 private val MEMORY_CONTROL_CHARS = Regex("[\\u0000-\\u001f\\u007f-\\u009f]")
 private const val MEMORY_REASON_MAX = 500

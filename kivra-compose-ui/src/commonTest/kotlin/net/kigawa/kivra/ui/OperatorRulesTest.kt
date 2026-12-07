@@ -77,15 +77,6 @@ class OperatorRulesTest {
     }
 
     @Test
-    fun goalCanBeStoppedOnlyWhileNotTerminal() {
-        assertTrue(canStopGoal("PENDING_APPROVAL"))
-        assertTrue(canStopGoal("QUEUED"))
-        assertFalse(canStopGoal("COMPLETED"))
-        assertFalse(canStopGoal("SKIPPED"))
-        assertFalse(canStopGoal("STOPPED"))
-    }
-
-    @Test
     fun actualAmountShape() {
         assertTrue(isValidBudgetActual(""))
         assertTrue(isValidBudgetActual("  "))
@@ -104,13 +95,6 @@ class OperatorRulesTest {
         assertTrue(operatorWriteFailureText(OperatorAction.RELEASE_RUN, WriteFailure.BAD_REQUEST).contains("500"))
         assertTrue(operatorWriteFailureText(OperatorAction.RELEASE_RUN, WriteFailure.STALE).contains("解放できる状態"))
         assertEquals(writeFailureText(WriteFailure.FORBIDDEN), operatorWriteFailureText(OperatorAction.RELEASE_RUN, WriteFailure.FORBIDDEN))
-    }
-
-    @Test
-    fun goalStopFailureTextsAreOperationSpecific() {
-        assertTrue(operatorWriteFailureText(OperatorAction.STOP_GOAL, WriteFailure.DISABLED).contains("無効"))
-        assertTrue(operatorWriteFailureText(OperatorAction.STOP_GOAL, WriteFailure.BAD_REQUEST).contains("制御文字"))
-        assertEquals(writeFailureText(WriteFailure.STALE), operatorWriteFailureText(OperatorAction.STOP_GOAL, WriteFailure.STALE))
     }
 
     @Test
@@ -151,10 +135,5 @@ class OperatorRulesTest {
         assertFalse(canRequeueTask("QUEUED", 0))
         assertFalse(canRequeueTask("COMPLETED", 0))
         assertFalse(canRequeueTask("FAILED", 1))
-        assertTrue(canSkipStuckTask("QUEUED", 0))
-        assertTrue(canSkipStuckTask("FAILED", 0))
-        assertFalse(canSkipStuckTask("SUBMITTED", 0))
-        assertFalse(canSkipStuckTask("PENDING_APPROVAL", 0))
-        assertFalse(canSkipStuckTask("QUEUED", 2))
     }
 }

@@ -5,7 +5,6 @@ import java.text.Normalizer
 import net.kigawa.kivra.core.autopilot.AutopilotReason
 import net.kigawa.kivra.db.MemorySaveResult
 import net.kigawa.kivra.db.SelfDevMemoryRepository
-// SelfDevPlanTask removed in V40
 import org.slf4j.LoggerFactory
 
 /**

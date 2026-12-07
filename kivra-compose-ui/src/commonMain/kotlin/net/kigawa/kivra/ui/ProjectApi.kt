@@ -5,7 +5,7 @@ package net.kigawa.kivra.ui
  * 全体(null)のときは旧ルートのまま。別名ルートの応答は旧ルートに projectId を付けたものと同じ(実体は同じ関数)。
  *
  * 未分類([UNASSIGNED_PROJECT_ID])は別名ルートが ULID 専用なので、一覧だけ旧ルートに `?projectId=unassigned` を付ける
- * (サーバーは project_id IS NULL の行だけを返す)。未分類への作成は無い([goalSubmit] と [orderCreate] は未分類で呼べない)。
+ * (サーバーは project_id IS NULL の行だけを返す)。未分類への作成は無い([orderCreate] は未分類で呼べない)。
  *
  * Run の投入(`POST`)は、プロジェクトが選ばれていれば別名 `POST /api/projects/{id}/runs`(ADR 0022 PR-I)。未分類は別名が ULID 専用なので旧ルート。
  *
@@ -13,15 +13,6 @@ package net.kigawa.kivra.ui
  * 担当・トークンの操作。
  */
 object ProjectApi {
-    /** 開発目標の一覧。 */
-    fun goals(projectId: String?): String = under(projectId, "/api/selfdev/goals", "tasks")
-
-    /** 開発目標の投入(`POST`)。projectId は必須なので、path は常に別名。 */
-    fun goalSubmit(projectId: String): String {
-        require(!isUnassigned(projectId)) { "goals are not created under the unassigned pseudo project" }
-        return under(projectId, "/api/selfdev/goals", "tasks")
-    }
-
     /** order の一覧。 */
     fun orders(projectId: String?): String = under(projectId, "/api/selfdev/orders", "orders")
 

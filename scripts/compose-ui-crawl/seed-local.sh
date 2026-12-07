@@ -18,7 +18,7 @@ PA="$(post /api/projects '{"name":"サンプルA(開発)","description":"ロー�
 PB="$(post /api/projects '{"name":"サンプルB(運用)","description":"二つ目"}' | id_of)"
 echo "A=$PA B=$PB"
 
-echo "--- 開発目標"
+echo "--- タスク"
 post "/api/projects/$PA/tasks" "{\"title\":\"ログイン画面を直す\",\"body\":\"本文のサンプル\",\"idempotencyKey\":\"seed-goal-a-1\",\"projectId\":\"$PA\"}" >/dev/null
 post "/api/projects/$PA/tasks" "{\"title\":\"README を整える\",\"body\":null,\"idempotencyKey\":\"seed-goal-a-2\",\"projectId\":\"$PA\"}" >/dev/null
 post "/api/projects/$PB/tasks" "{\"title\":\"監視を追加\",\"body\":\"\",\"idempotencyKey\":\"seed-goal-b-1\",\"projectId\":\"$PB\"}" >/dev/null

@@ -289,6 +289,17 @@ class AgentConfigTest {
     }
 
     @Test
+    fun allowedClaudeAccountsArePinnedWhenTheEnvironmentSetsThem() {
+        val pinned = AgentConfig.fromEnv(realEnv(AgentConfig.ENV_ALLOWED_CLAUDE_ACCOUNTS to "repo-a")).realExecutor!!
+        assertFalse(pinned.allowedClaudeAccounts.isRefreshable)
+        val notPinned = AgentConfig.fromEnv(realEnv()).realExecutor!!
+        assertTrue(notPinned.allowedClaudeAccounts.isRefreshable)
+        val fallback = AgentConfig.fromEnv(realEnv(AgentConfig.ENV_CLAUDE_ACCOUNT to "repo-a")).realExecutor!!
+        assertTrue(fallback.allowedClaudeAccounts.isRefreshable)
+        assertTrue("repo-a" in fallback.allowedClaudeAccounts)
+    }
+
+    @Test
     fun invalidAllowedClaudeAccountsFailAtStartupWithoutEchoingTheInput() {
         val key = AgentConfig.ENV_ALLOWED_CLAUDE_ACCOUNTS
         for (id in listOf("Repo-a", "-repo", "repo/a", "repo b", "a".repeat(64), "sk-ant-example")) {

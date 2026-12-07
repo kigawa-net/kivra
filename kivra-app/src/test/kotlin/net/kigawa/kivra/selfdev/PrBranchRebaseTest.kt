@@ -70,6 +70,8 @@ class PrBranchRebaseTest {
             settings = PrRebaseSettings(maxReadsPerTick = limit),
             clock = clock,
             pause = {},
+            // The production wiring moves the body marker on a re-bind (ADR 0014 addendum U-11 option A).
+            markers = github,
         )
 
         private var rebaser = rebaserWith(maxReads)
@@ -159,6 +161,103 @@ class PrBranchRebaseTest {
             .where { AuditEventsTable.runId eq runId.value }
             .mapNotNull { it[AuditEventsTable.payload] }
             .joinToString("\n")
+    }
+
+    @Test
+    fun aRebindMovesTheBodyMarkerToTheNewHeadAndKeepsTheRestOfTheBody() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            h.mainMoves()
+            h.registerMerge(MERGE, "blob-new")
+            h.port.onUpdate = { number, _ -> h.github.setPullHead(number, MERGE) }
+            val bodyBefore = h.pr().body
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW, "PR_REBASE_VERIFIED"), h.runner().advance(runId))
+
+            // ADR 0014 addendum U-11 option A: the marker follows the head, so C4's three-way match holds for the auto-merge.
+            val marker = Regex("(?m)^kivra-head-sha:([0-9a-f]{40})$")
+            assertEquals(MERGE, marker.find(h.pr().body)?.groupValues?.get(1))
+            // Every other line is untouched (a person's edits survive the marker update).
+            assertEquals(bodyBefore.replace(marker.find(bodyBefore)!!.groupValues[1], MERGE), h.pr().body)
+            // Exactly one marker write, for this pull request.
+            assertEquals(listOf(h.pr().number), h.github.markerCalls)
+        }
+    }
+
+    @Test
+    fun aStaleMarkerIsMovedToTheRecordedHeadWithoutARebind() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            val head = h.head()
+            // A Run bound before the marker write existed: the recorded head is the pull request head, but the marker is an older one.
+            val markerLine = Regex("(?m)^kivra-head-sha:[0-9a-f]{40}$")
+            val stale = h.pr().body.replace(markerLine, "kivra-head-sha:" + "c".repeat(40))
+            h.github.setPullBody(h.pr().number, stale)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            // The marker follows the recorded head, and no rebind ran (the head never changed).
+            assertEquals(listOf(h.pr().number), h.github.markerCalls)
+            assertEquals(head, markerLine.find(h.pr().body)!!.value.removePrefix("kivra-head-sha:"))
+            assertEquals(head, h.binding(runId))
+            assertEquals(0, h.port.updateCalls)
+            assertFalse(db.rebaseRows(runId).any { it.first == PR_REBASE_REBOUND })
+        }
+    }
+
+    @Test
+    fun aStaleMarkerRepairKeepsTheOtherBodyLines() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            val head = h.head()
+            val markerLine = Regex("(?m)^kivra-head-sha:[0-9a-f]{40}$")
+            val stale = h.pr().body.replace(markerLine, "kivra-head-sha:" + "c".repeat(40)) + "\na person's note\n"
+            h.github.setPullBody(h.pr().number, stale)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            // Only the marker line changes; a person's edit elsewhere in the body survives the repair.
+            assertEquals(stale.replace("c".repeat(40), head), h.pr().body)
+            assertEquals(head, h.binding(runId))
+        }
+    }
+
+    @Test
+    fun aBodyWithoutAMarkerLineIsNotRewritten() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            // The run's own marker is kept (that is how the runner finds the pull request); only the head marker is missing.
+            val body = "a body a person rewrote\n\n${net.kigawa.kivra.github.RunBranch.marker(runId.value)}"
+            h.github.setPullBody(h.pr().number, body)
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW), h.runner().advance(runId))
+
+            assertEquals(body, h.pr().body)
+            assertEquals(emptyList<Int>(), h.github.markerCalls)
+        }
+    }
+
+    @Test
+    fun aMarkerUpdateThatFailsLeavesTheRecordedHeadUnchanged() = runBlocking {
+        TestDb().use { db ->
+            val h = Harness(db)
+            val runId = h.openedRun()
+            val old = h.head()
+            h.mainMoves()
+            h.registerMerge(MERGE, "blob-new")
+            h.port.onUpdate = { number, _ -> h.github.setPullHead(number, MERGE) }
+            h.github.markerFailure = GitHubFailureKind.PERMISSION
+
+            assertEquals(Waiting(WaitReason.AWAITING_HUMAN_REVIEW, "PR_REBASE_MARKER_${GitHubFailureKind.PERMISSION.code}"), h.runner().advance(runId))
+
+            // The recorded head stays at the old head, so the pair (binding, marker) never disagrees.
+            assertEquals(old, h.binding(runId))
+            assertFalse(db.rebaseRows(runId).any { it.first == PR_REBASE_REBOUND })
+        }
     }
 
     @Test

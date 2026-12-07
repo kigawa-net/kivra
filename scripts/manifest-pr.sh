@@ -135,7 +135,27 @@ else
 fi
 
 # dev 限定なので人の承認を待たずに squash マージする（ArgoCD が反映する）。ブランチも消す。
-curl -sf -X POST -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" \
-    -d '{"Do":"squash","delete_branch_after_merge":true}' \
-    "${api}/pulls/${number}/merge" >/dev/null
+# push 直後は Forgejo の mergeable 判定がまだで 422 になることがあるし、その隙に base が進むこともある。
+# mergeable になるまで待ってから最大 3 回試す（base が進んでいたら取り込み直して push し直す）。
+merged=""
+for i in 1 2 3 4 5 6; do
+    sleep 10
+    mergeable=$(curl -sf -H "Authorization: token ${GIT_TOKEN}" "${api}/pulls/${number}" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin).get("mergeable", False))' 2>/dev/null || true)
+    if [ "$mergeable" = "True" ]; then
+        if curl -sf -X POST -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" \
+            -d '{"Do":"squash","delete_branch_after_merge":true}' \
+            "${api}/pulls/${number}/merge" >/dev/null 2>&1; then
+            merged="yes"
+            break
+        fi
+    fi
+    git fetch --depth=1 origin "$base" >/dev/null 2>&1 || true
+    git merge --no-edit FETCH_HEAD >/dev/null 2>&1 || { git checkout --ours -- . >/dev/null 2>&1 || true; git add -A; git commit -m "merge $base into $branch" >/dev/null || true; }
+    git push --force origin "$branch" >/dev/null 2>&1 || true
+done
+if [ -z "$merged" ]; then
+    echo "merge of pull request #${number} failed after retries" >&2
+    exit 1
+fi
 echo "merged pull request #${number}"

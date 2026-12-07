@@ -125,3 +125,9 @@
 - 作成の出し分けは `needsOrderManage = true`(運用者のみ) + `serves()` の `REQUEST_SUBMIT` 判定(REST と同じ権限)。一覧は読み取り権限があれば出る。どちらも依頼の repository が無い(Task API が無効)ときは出ない。
 - 引数は `title`(200 文字、1 行)と `idempotency_key`(1〜128 文字、モデルが毎回新しく作る)のみ。`ChatToolArguments` の厳密な検査に従い、余計なキーは拒否される。
 - `ChatToolDeps.requests` を `Application.kt` で `taskApiIdentity?.let { TaskRequestRepository(database) }` と配線した(REST の依頼ルートと同じ条件)。
+
+## 追補 2026-12-08: `request:` 予約の拡大(未決事項の解消)
+
+- 未決事項「`request:` の予約を、ほかの投入口にも広げるか」を解消した。予約の接頭辞を持つ冪等キーは、Run を作る全ての投入口で 400 / -32602 になる。
+- 対象は `runs.submitTask` にキーを渡す全ての経路: Task API(`POST /api/tasks`、従来どおり)、自己開発の投入(`POST /api/selfdev/tasks`)、MCP の `kivra_selfdev_start`、autopilot のタスク投入(`POST /api/projects/{id}/tasks`)。後者は dispatcher がタスクのキーを Run のキーに流用するため、タスクの時点で拒否する。
+- 対象外: チャットの `request_submit` と MCP の `kivra_task_request_submit` は `task_requests` 表の名前空間で、Run のキーと衝突しない。承認自体は予約キーで Run を作る(作る側であり、拒否しない)。

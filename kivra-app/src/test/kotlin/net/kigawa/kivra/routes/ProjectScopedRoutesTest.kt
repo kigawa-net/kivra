@@ -189,6 +189,16 @@ class ProjectScopedRoutesTest {
     }
 
     @Test
+    fun `a task key with the reserved request prefix is refused, so no key can collide with a request's run`() = testApplication {
+        val db = TestDb().also { openDbs += it }
+        val projectId = setUp(db).create("Gamma", null).projectId
+
+        val refused = send(HttpMethod.Post, "/api/projects/$projectId/tasks", taskBody("request:01ABC"))
+        assertEquals(HttpStatusCode.BadRequest, refused.status)
+        assertEquals(0, send(HttpMethod.Get, "/api/projects/$projectId/tasks").arr().size)
+    }
+
+    @Test
     fun `the old routes that take a projectId announce the alias with Deprecation and Link, and keep their answers`() = testApplication {
         val db = TestDb().also { openDbs += it }
         val projectId = setUp(db).create("Beta", null).projectId

@@ -99,11 +99,14 @@ git commit -m "${COMMIT_MESSAGE:-$title}"
 # merge できない（405 "Please try again later"）。base を取り込んでから push する。
 if git fetch --depth=1 origin "$base" >/dev/null 2>&1; then
     if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+        # clone もブランチも shallow のため、共通の履歴が無ければ merge は "unrelated histories" で拒否される。
+        # そのまま進むと後の commit が「nothing to commit」で無言に落ちるので、先に履歴を深くする。
+        git fetch --unshallow origin >/dev/null 2>&1 || true
         if ! git merge --no-edit FETCH_HEAD >/dev/null 2>&1; then
             # イメージ行の衝突は、今回デプロイする値（このブランチ側）を採る。
             git checkout --ours -- . >/dev/null 2>&1 || true
             git add -A
-            git commit -m "merge $base into $branch" >/dev/null
+            git commit -m "merge $base into $branch" >/dev/null || { echo "merge of $base failed" >&2; exit 1; }
         fi
     fi
 fi

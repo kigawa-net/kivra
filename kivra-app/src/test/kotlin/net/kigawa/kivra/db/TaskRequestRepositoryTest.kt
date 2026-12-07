@@ -152,6 +152,19 @@ class TaskRequestRepositoryTest {
         val decider = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
         // the approver is neither requester, so both PENDING requests (alice's and bob's second) are decidable; bob's rejected one is not
         assertEquals(setOf(mine.requestId, pendingOfBob.requestId), decider)
+        // A stuck approval (APPROVED with no run, as a crash would leave it) is visible to a decider, but a linked one is not.
+        val stuck = requests.pending(project, requester = bob, key = "b-3")
+        requests.decide(project, stuck.requestId, approver, approve = true, note = null)
+        val withStuck = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
+        assertEquals(setOf(mine.requestId, pendingOfBob.requestId, stuck.requestId), withStuck)
+        val linked = requests.pending(project, requester = bob, key = "b-4")
+        requests.decide(project, linked.requestId, approver, approve = true, note = null)
+        val run = (db.runs.submitTask(bob, "linked-1", "Linked", maxActiveSelfDev = null) as TaskSubmitResult.Created).run
+        requests.linkRun(linked.requestId, run.runId.value, approver)
+        val withLinked = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
+        assertEquals(setOf(mine.requestId, pendingOfBob.requestId, stuck.requestId), withLinked)
+        // Another requester still sees only its own, stuck or not.
+        assertEquals(setOf(mine.requestId), requests.list(project, alice, decidable = false, limit = 50).map { it.requestId }.toSet())
     }
 
     @Test

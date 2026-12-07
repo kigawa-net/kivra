@@ -215,6 +215,28 @@ class TaskRequestRoutesTest {
     }
 
     @Test
+    fun `a decider sees the others' stuck approvals in the list and finishes one by approving again`() = TestDb().use { db ->
+        // The state a failed link leaves behind: APPROVED with no run. The repository makes it directly, as a crash would.
+        val requests = TaskRequestRepository(db.database)
+        ensureProject(db)
+        val mine = (requests.submit(project, ALICE, "s-1", "Write the release notes") as TaskRequestSubmitResult.Created).request
+        val bobs = (requests.submit(project, BOB, "s-2", "Write the release notes") as TaskRequestSubmitResult.Created).request
+        requests.decide(project, bobs.requestId, ROOT, approve = true, note = null)
+        testApplication {
+            setUp(db)
+            val decider = client.getAs("/api/projects/$project/requests", ROOT).items()
+            assertEquals(setOf(mine.requestId, bobs.requestId), decider.map { it.str("requestId") }.toSet())
+            assertNull(decider.single { it.str("requestId") == bobs.requestId }.str("runId"))
+            val again = client.postJson("/api/projects/$project/requests/${bobs.requestId}/approve", ROOT)
+            assertEquals(HttpStatusCode.OK, again.status)
+            assertNotNull(again.obj().str("runId"))
+            // Linked: no longer listed to a decider.
+            val after = client.getAs("/api/projects/$project/requests", ROOT).items()
+            assertEquals(listOf(mine.requestId), after.map { it.str("requestId") })
+        }
+    }
+
+    @Test
     fun `a request of another caller is 404 for a read, and a decider reads it`() = TestDb().use { db ->
         testApplication {
             setUp(db)

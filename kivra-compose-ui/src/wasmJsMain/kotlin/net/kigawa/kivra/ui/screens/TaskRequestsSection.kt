@@ -107,6 +107,11 @@ internal fun TaskRequestsSection(projectId: String) {
                                 ApiClient.cancelTaskRequest(projectId, request.requestId)
                             }
                         },
+                        onRetryRun = {
+                            send("Run を作り直しています。") {
+                                ApiClient.approveTaskRequest(projectId, request.requestId)
+                            }
+                        },
                     )
                     HorizontalDivider()
                 }
@@ -187,7 +192,7 @@ private fun SubmitTaskRequestCard(projectId: String, busy: Boolean, onSubmitted:
     }
 }
 
-/** 依頼 1 件。判断者は他人の PENDING を承認・却下でき、依頼者は自分の PENDING を取り消せる。 */
+/** 依頼 1 件。判断者は他人の PENDING を承認・却下でき、依頼者は自分の PENDING を取り消せる。Run の無い承認済みは、判断者が承認の再送で Run を作り直せる。 */
 @Composable
 private fun TaskRequestCard(
     request: ApiTaskRequest,
@@ -197,11 +202,14 @@ private fun TaskRequestCard(
     onApprove: () -> Unit,
     onReject: () -> Unit,
     onCancel: () -> Unit,
+    onRetryRun: () -> Unit,
 ) {
     val state = requestStateText(request.state)
     // requestedBy は「判断者から見た他人の依頼」だけに入る(自分の依頼では null)。サーバーの showRequester と同じ規則。
     val isOthers = request.requestedBy != null
     val pending = request.isPending()
+    // 承認済みなのに Run が無い行: 承認の呼び出しが決定の後に失敗したままのもの。判断者の再送で Run を作る。
+    val stuck = request.state == "APPROVED" && request.runId == null
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             SelectableText(request.title, style = MaterialTheme.typography.titleMedium)
@@ -225,6 +233,13 @@ private fun TaskRequestCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (stuck && !isOthers) {
+                SelectableText(
+                    "Run を作成できませんでした。判断者が承認をもう一度送ると作り直せます。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (pending) Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (isOthers && canDecide) {
                     Button(enabled = !busy, onClick = onApprove) { SelectableText("承認") }
@@ -233,6 +248,9 @@ private fun TaskRequestCard(
                 if (!isOthers && canCancel) {
                     OutlinedButton(enabled = !busy, onClick = onCancel) { SelectableText("取り消し") }
                 }
+            }
+            if (stuck && isOthers && canDecide) Row(modifier = Modifier.padding(top = 8.dp)) {
+                Button(enabled = !busy, onClick = onRetryRun) { SelectableText("Run を作り直す") }
             }
         }
     }

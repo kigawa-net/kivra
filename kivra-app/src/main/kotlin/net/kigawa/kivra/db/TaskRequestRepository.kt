@@ -168,16 +168,17 @@ class TaskRequestRepository(
     }
 
     /**
-     * The requests [principal] made, newest first, at most [limit]. With [decidable], also the PENDING requests of the other requesters:
-     * the ones this caller may decide.
+     * The requests [principal] made, newest first, at most [limit]. With [decidable], also the PENDING requests of the other requesters
+     * (the ones this caller may decide) and their stuck rows: APPROVED without a run, whose Run a decider completes by approving again.
      */
     fun list(projectId: String, principal: String, decidable: Boolean, limit: Int): List<TaskRequest> = transaction(database) {
         val own = TaskRequestsTable.requestedBy eq principal
-        val visible = if (decidable) {
-            own or ((TaskRequestsTable.state eq TaskRequestState.PENDING.name) and (TaskRequestsTable.requestedBy neq principal))
-        } else {
-            own
-        }
+        val othersPending = (TaskRequestsTable.state eq TaskRequestState.PENDING.name) and (TaskRequestsTable.requestedBy neq principal)
+        // A Run that was not linked (the approval call failed after the decision) stays APPROVED with no run; any decider may finish it.
+        val othersStuck = (TaskRequestsTable.state eq TaskRequestState.APPROVED.name) and
+            TaskRequestsTable.runId.isNull() and
+            (TaskRequestsTable.requestedBy neq principal)
+        val visible = if (decidable) own or othersPending or othersStuck else own
         val condition = (TaskRequestsTable.projectId eq projectId) and visible
         TaskRequestsTable.selectAll()
             .where { condition }

@@ -78,6 +78,17 @@ enum class ChatTool(
         ChatToolDisposition.PROPOSE, true,
         "Propose abandoning the cycle in progress of an order. Only a proposal: the operator confirms it on the screen.",
     ),
+    REQUEST_SUBMIT(
+        ChatToolDisposition.IMMEDIATE, true,
+        "Request a Task for this project now (as the operator): approval is needed before kivra starts any run. Give a title " +
+            "(what should be done) and an idempotency_key that you generate (a new random value per new request; the same key with " +
+            "the same title returns the same request). A human approves or rejects it; approval creates one run for the operator.",
+    ),
+    REQUEST_LIST(
+        ChatToolDisposition.READ, false,
+        "List your own requests for this project (up to 50, oldest first): ids, states (PENDING, APPROVED, REJECTED, CANCELLED), " +
+            "titles, created_at, decided_at, decision_note and run_id.",
+    ),
     ORDER_STOP_REQUEST(
         ChatToolDisposition.PROPOSE, true,
         "Propose a stop request for an order. Only a proposal: the operator confirms it on the screen.",
@@ -132,6 +143,12 @@ object ChatToolArguments {
      */
     const val ORDER_INSTRUCTION_MAX = MAX_POLICY_CODE_POINTS
 
+    /** A Task request's title: the request routes' limit (200 code points, single line). */
+    const val REQUEST_TITLE_MAX = 200
+
+    /** A Task request's idempotency key: the request routes' limit (1-128 characters, no control characters). */
+    const val REQUEST_KEY_MAX = 128
+
     /** A repository path (ChatRepoSource.PATH_MAX) and a repository name (`owner/name`). */
     const val REPO_PATH_MAX = 300
     const val REPO_NAME_MAX = 140
@@ -172,6 +189,7 @@ object ChatToolArguments {
         ChatTool.PROJECT_UPDATE -> mapOf("name" to NAME_MAX, "description" to DESCRIPTION_MAX)
         ChatTool.MEMORY_SEARCH -> mapOf("query" to QUERY_MAX)
         ChatTool.ORDER_CREATE_CHILD -> mapOf("title" to ORDER_TITLE_MAX, "instruction" to ORDER_INSTRUCTION_MAX)
+        ChatTool.REQUEST_SUBMIT -> mapOf("title" to REQUEST_TITLE_MAX, "idempotency_key" to REQUEST_KEY_MAX)
         ChatTool.REPO_TREE -> mapOf("prefix" to REPO_PATH_MAX, "repo" to REPO_NAME_MAX)
         ChatTool.REPO_READ_FILE -> mapOf("path" to REPO_PATH_MAX, "repo" to REPO_NAME_MAX)
         else -> emptyMap()
@@ -180,6 +198,7 @@ object ChatToolArguments {
     /** The text arguments that must be given. */
     fun requiredTextArgumentsOf(tool: ChatTool): Set<String> = when (tool) {
         ChatTool.ORDER_CREATE_CHILD -> setOf("title", "instruction")
+        ChatTool.REQUEST_SUBMIT -> setOf("title", "idempotency_key")
         ChatTool.REPO_READ_FILE -> setOf("path")
         else -> emptySet()
     }

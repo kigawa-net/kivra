@@ -16,6 +16,7 @@ import net.kigawa.kivra.auth.OperatorAuthenticator
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.core.autopilot.AutopilotReason
 import net.kigawa.kivra.db.ProjectRepository
+import net.kigawa.kivra.db.REQUEST_RUN_KEY_PREFIX
 import net.kigawa.kivra.db.SelfDevAutopilotControlRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.SelfDevSubmitResult
@@ -443,6 +444,12 @@ private suspend fun submitTask(deps: SelfDevAutopilotRouteDeps, call: Applicatio
     val key = validatedText(request.idempotencyKey, MAX_IDEMPOTENCY_KEY_CODE_POINTS)
     if (title == null || key == null) {
         call.respond(HttpStatusCode.BadRequest, AutopilotError(TASK_FIELDS_INVALID))
+        return
+    }
+    // The prefix belongs to the Runs of approval requests (ADR 0025 section 3): a task key becomes its Run's key at dispatch,
+    // so it may not collide with them either.
+    if (key.startsWith(REQUEST_RUN_KEY_PREFIX)) {
+        call.respond(HttpStatusCode.BadRequest, AutopilotError("idempotencyKey must not start with $REQUEST_RUN_KEY_PREFIX"))
         return
     }
     // Same rule as the Task submission (Issue #229): a blank body is none; a non-blank body must pass validatedBody.

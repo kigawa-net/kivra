@@ -248,6 +248,7 @@ class McpWriteToolsTest {
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":""}""",
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":"${"k".repeat(129)}"}""",
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":"bad\tkey"}""",
+                """{"title":"README を直す","project_id":"$projectId","idempotency_key":"request:01ABC"}""",
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":"k","body":${"\"" + "b".repeat(8001) + "\""}}""",
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":"k","body":"cr\rhere"}""",
                 """{"title":"README を直す","project_id":"$projectId","idempotency_key":"k","body":"nul\u0001here"}""",

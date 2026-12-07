@@ -111,3 +111,23 @@
 - 承認待ちの依頼の件数上限。依頼者ごとに上限を置くか。
 - `request:` の予約を、ほかの投入口(MCP、自己開発の API、`SelfDevGoalRoutes`)にも広げるか。現状は Task API だけ。
 - 「`APPROVED` で `run_id` が NULL のまま」の行を、運用者が再実行する手段(今は同じ承認の再送だけ)。
+
+## 追補 2026-12-07: Compose UI と MCP ツール(後続の 2 つ)
+
+- **Compose UI**: 承認画面(`#/projects/<id>/approvals`)の下に「Task への依頼」の節を追加した(`TaskRequestsSection.kt`)。一覧・作成・承認・却下(理由は任意)・自分の依頼の取り消し。UI の出し分けは `SelfDevPermission.REQUEST_SUBMIT` / `REQUEST_DECIDE` と `GatedOperation.SUBMIT_TASK_REQUEST` / `DECIDE_TASK_REQUEST`。off / shadow のときは何も隠さない(サーバーが判定する)。承認・却下は「判断者から見た他人の依頼」(`requestedBy != null`)だけ、取り消しは自分の依頼だけに出す(REST の `showRequester` と同じ規則)。
+- **MCP ツール**(`McpRequestTools.kt`): `kivra_task_request_submit`(作成)と `kivra_task_request_list`(一覧)。どちらもスコープ `kivra.selfdev.request`、権限は送信が `REQUEST_SUBMIT`、一覧が `READ`(dispatcher が判定する)。登録は REST の依頼ルートと同じ条件(Task API が有効なとき)で、送信だけは MCP の書き込みスイッチに従う(`write = false` の一覧は常に出る)。トークンのスコープは `TOKEN_ROLE_SCOPES` の AI に `SCOPE_SELFDEV_REQUEST` を足した(既定のトークン発行で AI が依頼を作れるようにするため)。一覧は**呼び出し元自身の依頼だけ**を返す(他者の依頼の見え方は REST ルートと UI に残す)。タイトルは `safeTaskTitle` を通し、`untrusted` と固定の注意書きを付ける。
+- チャットツールは未実装(後続のまま)。
+
+## 追補 2026-12-07: チャットツール(後続の 3 つ目)
+
+- **チャットツール**(`ChatTool.REQUEST_SUBMIT` と `ChatTool.REQUEST_LIST`)。プロジェクトのチャットの AI が、メッセージを送った運用者の principal で依頼を作り、自分の依頼の一覧を読む。
+- 作成は即時実行(`IMMEDIATE`): 依頼自体は安全で可逆であり(`CANCELLED` にできる)、Run ができるのは人間の承認を経てから。却下・承認は UI と REST ルートに残し、チャットは作らない。一覧は読み取り(`READ`)。
+- 作成の出し分けは `needsOrderManage = true`(運用者のみ) + `serves()` の `REQUEST_SUBMIT` 判定(REST と同じ権限)。一覧は読み取り権限があれば出る。どちらも依頼の repository が無い(Task API が無効)ときは出ない。
+- 引数は `title`(200 文字、1 行)と `idempotency_key`(1〜128 文字、モデルが毎回新しく作る)のみ。`ChatToolArguments` の厳密な検査に従い、余計なキーは拒否される。
+- `ChatToolDeps.requests` を `Application.kt` で `taskApiIdentity?.let { TaskRequestRepository(database) }` と配線した(REST の依頼ルートと同じ条件)。
+
+## 追補 2026-12-08: `request:` 予約の拡大(未決事項の解消)
+
+- 未決事項「`request:` の予約を、ほかの投入口にも広げるか」を解消した。予約の接頭辞を持つ冪等キーは、Run を作る全ての投入口で 400 / -32602 になる。
+- 対象は `runs.submitTask` にキーを渡す全ての経路: Task API(`POST /api/tasks`、従来どおり)、自己開発の投入(`POST /api/selfdev/tasks`)、MCP の `kivra_selfdev_start`、autopilot のタスク投入(`POST /api/projects/{id}/tasks`)。後者は dispatcher がタスクのキーを Run のキーに流用するため、タスクの時点で拒否する。
+- 対象外: チャットの `request_submit` と MCP の `kivra_task_request_submit` は `task_requests` 表の名前空間で、Run のキーと衝突しない。承認自体は予約キーで Run を作る(作る側であり、拒否しない)。

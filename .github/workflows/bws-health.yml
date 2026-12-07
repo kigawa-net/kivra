@@ -1,0 +1,45 @@
+name: bws-health
+
+# cd.yml の Harbor 資格情報の取得は continue-on-error なので、BWS_ACCESS_TOKEN が失効しても
+# ログに警告を出すだけで黙ってフォールバックする(2026-12-06 に実際に21ヶ月古いトークンで壊れていた)。
+# 壊れたまま放置されないよう、ここでは落として可視化する。値は一切出さない。
+#
+# トークンの自動同期はローカルの systemd user timer(bws-token-sync)が週次で行う。
+# こちらは「GitHub 側に置いたトークンが実際に効いているか」の最終確認で、
+# 同期が失敗したときもここが赤くなるので二重になっているのは意図的。
+on:
+  schedule:
+    # 月曜 07:40 JST = 日曜 22:40 UTC。整点を避ける。
+    - cron: "40 22 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check BWS token
+    runs-on: ubuntu-latest
+    steps:
+      # 失敗してもここで止める(continue-on-error を付けない)。トークン失効は sm-action が落ちる。
+      - name: Fetch Harbor credentials from BWS
+        id: harbor-creds
+        uses: bitwarden/sm-action@v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          # cd.yml と同じシークレット ID。ID 自体は秘密ではない。
+          secrets: |
+            929d361e-e599-4b58-b173-b3e201004d0a > HARBOR_USER
+            13c66d3b-7eb6-4c37-b466-b3e2010057b1 > HARBOR_PASSWORD
+
+      # 取れても空なら実運用で Harbor login に落ちる(cd.yml のフォールバック判定と同じ条件)。
+      - name: Verify the credentials are non-empty
+        env:
+          HARBOR_USER: ${{ steps.harbor-creds.outputs.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ steps.harbor-creds.outputs.HARBOR_PASSWORD }}
+        run: |
+          if [ -z "$HARBOR_USER" ] || [ -z "$HARBOR_PASSWORD" ]; then
+            echo "::error::BWS から Harbor の資格情報が取れませんでした。BWS_ACCESS_TOKEN の失効、またはシークレット ID の変更を疑ってください。"
+            exit 1
+          fi
+          echo "BWS は有効です(値は出しません)"

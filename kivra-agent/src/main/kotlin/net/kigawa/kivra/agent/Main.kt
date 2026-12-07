@@ -138,8 +138,12 @@ internal suspend fun refreshClaudeAccounts(
         logger.info("claude account allowlist refresh failed; keeping the previous set")
         return
     }
+    val before = allowlist.size
     if (!allowlist.refresh(ids)) {
         logger.info("claude account refresh refused; keeping the previous set")
+    } else if (allowlist.size != before) {
+        // Only on a change: the size tells an operator the registry was picked up. It never carries an id.
+        logger.info("claude account allowlist refreshed; size={}", allowlist.size)
     }
 }
 

@@ -10,6 +10,7 @@ import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.TaskRequest
 import net.kigawa.kivra.db.TaskRequestRepository
 import net.kigawa.kivra.db.TaskRequestSubmitResult
+import net.kigawa.kivra.db.TooManyPendingRequestsException
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.routes.MAX_IDEMPOTENCY_KEY_CODE_POINTS
 import net.kigawa.kivra.routes.MAX_TASK_TITLE_CODE_POINTS
@@ -100,7 +101,12 @@ class McpRequestTools(
             ?: throw InvalidParamsException("idempotency_key must be 1-128 characters without control characters")
         val projectId = args.requiredString("project_id", Regex(REQUEST_ID_SHAPE))
         if (projects.get(projectId) == null) return refusal("PROJECT_NOT_FOUND", "project not found")
-        return when (val submitted = requests.submit(projectId, caller.principal, key, title)) {
+        val submitted = try {
+            requests.submit(projectId, caller.principal, key, title)
+        } catch (_: TooManyPendingRequestsException) {
+            return refusal("TOO_MANY_PENDING", "too many pending requests")
+        }
+        return when (submitted) {
             is TaskRequestSubmitResult.Created -> {
                 REQUEST_LOG.info(
                     "task request action: action=SUBMITTED actor={} requestId={} via=mcp",

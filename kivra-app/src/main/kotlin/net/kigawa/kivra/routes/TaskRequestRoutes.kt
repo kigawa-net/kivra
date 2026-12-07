@@ -22,6 +22,7 @@ import net.kigawa.kivra.db.TaskRequestState
 import net.kigawa.kivra.db.TaskRequestSubmitResult
 import net.kigawa.kivra.db.TaskRequestTransition
 import net.kigawa.kivra.db.TaskSubmitResult
+import net.kigawa.kivra.db.TooManyPendingRequestsException
 import net.kigawa.kivra.db.requestRunKey
 import org.slf4j.LoggerFactory
 
@@ -139,10 +140,14 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.BadRequest, RequestApiError("title must be 1-200 characters and idempotencyKey 1-128 characters, without control characters"))
             return@post
         }
-        when (val result = requests.submit(projectId, principal, key, title)) {
-            is TaskRequestSubmitResult.Created -> call.respond(HttpStatusCode.Created, result.request.toResponse(showRequester = false))
-            is TaskRequestSubmitResult.Replayed -> call.respond(HttpStatusCode.OK, result.request.toResponse(showRequester = false))
-            is TaskRequestSubmitResult.ConflictingTitle -> call.respond(HttpStatusCode.Conflict, RequestApiError("idempotency key was already used with a different title or project"))
+        try {
+            when (val result = requests.submit(projectId, principal, key, title)) {
+                is TaskRequestSubmitResult.Created -> call.respond(HttpStatusCode.Created, result.request.toResponse(showRequester = false))
+                is TaskRequestSubmitResult.Replayed -> call.respond(HttpStatusCode.OK, result.request.toResponse(showRequester = false))
+                is TaskRequestSubmitResult.ConflictingTitle -> call.respond(HttpStatusCode.Conflict, RequestApiError("idempotency key was already used with a different title or project"))
+            }
+        } catch (_: TooManyPendingRequestsException) {
+            call.respond(HttpStatusCode.TooManyRequests, RequestApiError("too many pending requests"))
         }
     }
 

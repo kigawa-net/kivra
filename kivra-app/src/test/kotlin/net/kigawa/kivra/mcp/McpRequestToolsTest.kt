@@ -52,14 +52,18 @@ class McpRequestToolsTest {
         McpSettings.ENV_WRITE_RATE_PER_MINUTE to writeRate.toString(),
     )
 
-    private fun deps(db: TestDb, writeEnabled: Boolean = true): McpRouteDeps {
+    private fun deps(
+        db: TestDb,
+        writeEnabled: Boolean = true,
+        requests: TaskRequestRepository = TaskRequestRepository(db.database),
+    ): McpRouteDeps {
         val e = env().toMutableMap().apply { this[McpSettings.ENV_WRITE_ENABLED] = writeEnabled.toString() }.toMap()
         val settings = McpSettings.fromEnv(e)
         val projects = ProjectRepository(db.database, Clock.systemUTC())
         return buildMcpRouteDeps(
             settings, e, db.runs, repo,
             jwkProvider = OidcTestTokens.jwks(), selfDevEnabled = true, maxActiveSelfDev = 1,
-            projects = projects, requests = TaskRequestRepository(db.database),
+            projects = projects, requests = requests,
         )!!
     }
 
@@ -112,6 +116,20 @@ class McpRequestToolsTest {
     private fun <T> withTestDb(block: (TestDb) -> T): T = TestDb().use(block)
 
     // ---- registration ------------------------------------------------------------------------------
+
+    @Test
+    fun `a caller with too many pending requests is refused without creating anything`() = withTestDb { db ->
+        val projectId = newProject(db)
+        val limited = TaskRequestRepository(db.database, maxPendingPerRequester = 1)
+        testApplication {
+            setUp(deps(db, requests = limited))
+            assertEquals("PENDING", submitCall(submitArgs(projectId, "First", "k1")).json().structured()["state"]!!.jsonPrimitive.content)
+            val refused = submitCall(submitArgs(projectId, "Second", "k2")).json()
+            assertEquals(true, refused.result()["isError"]!!.jsonPrimitive.content.toBoolean())
+            assertEquals("TOO_MANY_PENDING", refused.code())
+            assertEquals(1, limited.list(projectId, McpTestTokens.aliceOwner, decidable = false, limit = 10).size)
+        }
+    }
 
     @Test
     fun `both tools are listed, and the write switch hides only the submit`() = withTestDb { db ->

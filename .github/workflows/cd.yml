@@ -93,6 +93,9 @@ jobs:
           context: ./
           file: Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
+          # 証明・SBOM を付けない。アテステーションの生成と push を省き、build を速く確実に終える。
+          provenance: false
+          sbom: false
           tags: ${{ env.dockerRepository }}/${{ env.name }}:${{ steps.tag.outputs.tag }}
           # Forgejo の共有 dind は 5 分ごとに `docker builder prune` でローカル cache を消すため、
           # GitHub 専用の type=gha では cache が効かず毎回 Gradle を取り直して不安定になる。
@@ -198,6 +201,8 @@ jobs:
           file: ${{ matrix.file }}
           build-contexts: ${{ matrix.build_contexts }}
           push: ${{ github.event_name != 'pull_request' }}
+          provenance: false
+          sbom: false
           tags: ${{ env.dockerRepository }}/${{ matrix.name }}:${{ steps.tag.outputs.tag }}
           # イメージごとに cache の ref を分け、3 つのビルドが互いの cache を上書きしないようにする。
           # dind の prune で消えないよう、Harbor の registry cache を使う。

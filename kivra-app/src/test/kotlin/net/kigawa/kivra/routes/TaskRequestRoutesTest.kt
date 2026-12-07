@@ -328,6 +328,20 @@ class TaskRequestRoutesTest {
     }
 
     @Test
+    fun `a requester with too many pending requests is refused with 429, and a cancel frees a slot`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            repeat(20) { i ->
+                assertEquals(HttpStatusCode.Created, client.submit(ALICE, "Request $i", "k-$i").status)
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, client.submit(ALICE, "One more", "k-20").status)
+            val list = client.getAs("/api/projects/$project/requests", ALICE).items()
+            assertEquals(HttpStatusCode.OK, client.postJson("/api/projects/$project/requests/${list.first().str("requestId")}/cancel", ALICE).status)
+            assertEquals(HttpStatusCode.Created, client.submit(ALICE, "One more", "k-20").status)
+        }
+    }
+
+    @Test
     fun `under ENFORCE a viewer may not request, an approver decides, and an AI may request but not decide`() = TestDb().use { db ->
         testApplication {
             setUp(db, enforceGuard())

@@ -94,6 +94,15 @@ sealed interface TaskRequestTransition {
 /** The key a request's Run is submitted under. Task API keys must not start with [REQUEST_RUN_KEY_PREFIX] (ADR 0025 section 3). */
 const val REQUEST_RUN_KEY_PREFIX = "request:"
 
+/**
+ * How many PENDING requests one requester may hold in one project (ADR 0025 追補 2026-12-08). A replay or a conflict does not take a
+ * new slot; a cancel, an approval or a rejection frees one. Generous on purpose: it stops a stuck loop, not a human.
+ */
+const val DEFAULT_MAX_PENDING_PER_REQUESTER = 20
+
+/** Thrown by [TaskRequestRepository.submit] when the requester already holds the maximum PENDING requests of the project. */
+class TooManyPendingRequestsException : RuntimeException("too many pending requests")
+
 fun requestRunKey(requestId: String): String = REQUEST_RUN_KEY_PREFIX + requestId
 
 /**
@@ -104,6 +113,7 @@ fun requestRunKey(requestId: String): String = REQUEST_RUN_KEY_PREFIX + requestI
 class TaskRequestRepository(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    private val maxPendingPerRequester: Int = DEFAULT_MAX_PENDING_PER_REQUESTER,
 ) {
 
     /** A new request in PENDING, or the request the same (requester, key) already made. */
@@ -113,6 +123,7 @@ class TaskRequestRepository(
         try {
             transaction(database) {
                 val now = utcNow(clock)
+                if (countPending(projectId, requester) >= maxPendingPerRequester) throw TooManyPendingRequestsException()
                 TaskRequestsTable.insert {
                     it[TaskRequestsTable.requestId] = requestId
                     it[TaskRequestsTable.projectId] = projectId
@@ -139,6 +150,16 @@ class TaskRequestRepository(
 
     /** The request, only when it belongs to [projectId]: another project's request is absent. */
     fun get(projectId: String, requestId: String): TaskRequest? = transaction(database) { readIn(requestId)?.takeIf { it.projectId == projectId } }
+
+    /** PENDING rows of one requester in one project, counted in the caller's transaction (the submit holds it while inserting). */
+    private fun Transaction.countPending(projectId: String, requester: String): Long =
+        TaskRequestsTable.selectAll()
+            .where {
+                (TaskRequestsTable.projectId eq projectId) and
+                    (TaskRequestsTable.requestedBy eq requester) and
+                    (TaskRequestsTable.state eq TaskRequestState.PENDING.name)
+            }
+            .count()
 
     private fun findByKey(requester: String, idempotencyKey: String): TaskRequest? = transaction(database) {
         TaskRequestsTable.selectAll()

@@ -290,6 +290,14 @@ class ChatToolExecutorTest {
     }
 
     @Test
+    fun `a submitter with too many pending requests is refused with a fixed code`() {
+        val w = World()
+        repeat(20) { i -> w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "Request $i", "idempotency_key" to "k-$i") }
+        val refused = w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "One more", "idempotency_key" to "k-20")
+        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_REQUEST_LIMIT), refused)
+    }
+
+    @Test
     fun `a viewer may list but never submit, and the list returns only the caller's own requests`() {
         val viewer = World(guard = roleGuard(Role.VIEWER))
         assertTrue(ChatTool.REQUEST_LIST in viewer.turn().offered)

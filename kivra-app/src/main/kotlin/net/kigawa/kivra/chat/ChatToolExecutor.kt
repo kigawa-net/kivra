@@ -25,6 +25,7 @@ import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOrder
 import net.kigawa.kivra.db.TaskRequestRepository
+import net.kigawa.kivra.db.TooManyPendingRequestsException
 import net.kigawa.kivra.db.TaskRequestSubmitResult
 import net.kigawa.kivra.mcp.safeTaskTitle
 import net.kigawa.kivra.mcp.summaryJson
@@ -317,7 +318,12 @@ class ChatToolExecutor internal constructor(
         if (deps.projects.get(projectId) == null) return notFound()
         val title = validatedText(args.getValue("title"), MAX_REQUEST_TITLE_CODE_POINTS) ?: return failed(CODE_INVALID_ARGUMENTS)
         val key = validatedText(args.getValue("idempotency_key"), MAX_REQUEST_KEY_CODE_POINTS) ?: return failed(CODE_INVALID_ARGUMENTS)
-        return when (val submitted = requests.submit(projectId, principal, key, title)) {
+        val submitted = try {
+            requests.submit(projectId, principal, key, title)
+        } catch (_: TooManyPendingRequestsException) {
+            return failed(CODE_REQUEST_LIMIT)
+        }
+        return when (submitted) {
             is TaskRequestSubmitResult.Created -> {
                 log.info(
                     "project chat tool: tool=REQUEST_SUBMIT actor={} target={} result=CREATED",
@@ -695,6 +701,9 @@ class ChatToolExecutor internal constructor(
         const val CODE_ALREADY_EXISTS = "ALREADY_EXISTS"
         const val CODE_ROOT_NOT_ACTIVE = "ROOT_NOT_ACTIVE"
         const val CODE_AMBIGUOUS_ROOT = "AMBIGUOUS_ROOT"
+
+        /** A submit refused because the requester already holds the maximum PENDING requests of the project. */
+        const val CODE_REQUEST_LIMIT = "TOO_MANY_PENDING"
 
         /** The idempotency key prefix of the children the chat's AI creates: their origin, counted by the hourly limit. */
         const val AI_CHILD_KEY_PREFIX = "chat-ai:"

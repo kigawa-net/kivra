@@ -131,3 +131,10 @@
 - 未決事項「`request:` の予約を、ほかの投入口にも広げるか」を解消した。予約の接頭辞を持つ冪等キーは、Run を作る全ての投入口で 400 / -32602 になる。
 - 対象は `runs.submitTask` にキーを渡す全ての経路: Task API(`POST /api/tasks`、従来どおり)、自己開発の投入(`POST /api/selfdev/tasks`)、MCP の `kivra_selfdev_start`、autopilot のタスク投入(`POST /api/projects/{id}/tasks`)。後者は dispatcher がタスクのキーを Run のキーに流用するため、タスクの時点で拒否する。
 - 対象外: チャットの `request_submit` と MCP の `kivra_task_request_submit` は `task_requests` 表の名前空間で、Run のキーと衝突しない。承認自体は予約キーで Run を作る(作る側であり、拒否しない)。
+
+## 追補 2026-12-08: 承認待ちの件数上限(未決事項の解消)
+
+- 未決事項「承認待ちの依頼の件数上限」を解消した。1 人の依頼者が 1 プロジェクトに持てる `PENDING` は `DEFAULT_MAX_PENDING_PER_REQUESTER`(20)まで。
+- 数え方は「(プロジェクト, 依頼者, PENDING)」で、再送と競合は枠を取らず、承認・却下・取消で空く。条件付き INSERT ではなく、同一トランザクション内の数え上げで判定する(同時投入で少し超えることはある)。
+- 上限を超えた新規作成は `TooManyPendingRequestsException` になる。REST は 429、MCP は `TOO_MANY_PENDING` の拒否、チャットは `TOO_MANY_PENDING` の失敗。既存の一覧・承認・却下・取消は変わらない。
+- 20 は人間には十分に余裕があり、暴走ループだけを止める値。依頼の用途が広がって足りなくなったら、コンストラクタ引数 `maxPendingPerRequester` で変える(環境変数の設定化は、そのときに行う)。

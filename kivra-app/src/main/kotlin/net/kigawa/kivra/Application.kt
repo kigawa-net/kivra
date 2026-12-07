@@ -389,6 +389,8 @@ internal fun Application.appModule(env: Map<String, String>) {
         // The assignee token entrance exists only while the roles are on (ADR 0020 addendum, T2); off creates and reads nothing.
         tokenAuth = if (rolesSettings.mode == PermissionMode.OFF) null else McpTokenAuth.forDatabase(database, rolesSettings.mode),
         selfDevEnabled = selfDevSettings.enabled, maxActiveSelfDev = selfDevSettings.maxActiveRuns, projects = projectRepo,
+        // The request tools of ADR 0025 exist while the Task API answers (the same condition as the REST request routes).
+        requests = taskApiIdentity?.let { TaskRequestRepository(database) },
         // The order tools serve only while the orders answer (the same condition as the REST routes' requireEnabled).
         orders = orderRepo?.takeIf { autopilotSettings.config != null }?.let {
             McpOrderDeps(

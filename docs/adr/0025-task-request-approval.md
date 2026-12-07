@@ -111,3 +111,9 @@
 - 承認待ちの依頼の件数上限。依頼者ごとに上限を置くか。
 - `request:` の予約を、ほかの投入口(MCP、自己開発の API、`SelfDevGoalRoutes`)にも広げるか。現状は Task API だけ。
 - 「`APPROVED` で `run_id` が NULL のまま」の行を、運用者が再実行する手段(今は同じ承認の再送だけ)。
+
+## 追補 2026-12-07: Compose UI と MCP ツール(後続の 2 つ)
+
+- **Compose UI**: 承認画面(`#/projects/<id>/approvals`)の下に「Task への依頼」の節を追加した(`TaskRequestsSection.kt`)。一覧・作成・承認・却下(理由は任意)・自分の依頼の取り消し。UI の出し分けは `SelfDevPermission.REQUEST_SUBMIT` / `REQUEST_DECIDE` と `GatedOperation.SUBMIT_TASK_REQUEST` / `DECIDE_TASK_REQUEST`。off / shadow のときは何も隠さない(サーバーが判定する)。承認・却下は「判断者から見た他人の依頼」(`requestedBy != null`)だけ、取り消しは自分の依頼だけに出す(REST の `showRequester` と同じ規則)。
+- **MCP ツール**(`McpRequestTools.kt`): `kivra_task_request_submit`(作成)と `kivra_task_request_list`(一覧)。どちらもスコープ `kivra.selfdev.request`、権限は送信が `REQUEST_SUBMIT`、一覧が `READ`(dispatcher が判定する)。登録は REST の依頼ルートと同じ条件(Task API が有効なとき)で、送信だけは MCP の書き込みスイッチに従う(`write = false` の一覧は常に出る)。トークンのスコープは `TOKEN_ROLE_SCOPES` の AI に `SCOPE_SELFDEV_REQUEST` を足した(既定のトークン発行で AI が依頼を作れるようにするため)。一覧は**呼び出し元自身の依頼だけ**を返す(他者の依頼の見え方は REST ルートと UI に残す)。タイトルは `safeTaskTitle` を通し、`untrusted` と固定の注意書きを付ける。
+- チャットツールは未実装(後続のまま)。

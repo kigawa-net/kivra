@@ -382,6 +382,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             memory = memoryRepo,
             // The repository reads (ADR 0023 追補 7): only while self-development is on (its GitHub reader and context rules).
             repo = selfDevParts?.chatRepo,
+            // The request tools of ADR 0025 exist while the Task API answers (the same condition as the REST request routes).
+            requests = taskApiIdentity?.let { TaskRequestRepository(database) },
         )
     }
     val mcpDeps = buildMcpRouteDeps(

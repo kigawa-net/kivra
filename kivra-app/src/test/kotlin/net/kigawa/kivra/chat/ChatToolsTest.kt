@@ -20,9 +20,10 @@ class ChatToolsTest {
     @Test
     fun `the reads run at once, the safe operations run at once, and the destructive ones are only proposed`() {
         assertEquals(setOf(ChatTool.ORDER_GET, ChatTool.ORDER_LIST, ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
-            ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET, ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE),
+            ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET, ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE, ChatTool.REQUEST_LIST),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.READ }.toSet())
-        assertEquals(setOf(ChatTool.ORDER_START_CYCLE, ChatTool.ORDER_PAUSE, ChatTool.ORDER_RESUME, ChatTool.PROJECT_UPDATE, ChatTool.ORDER_CREATE_CHILD),
+        assertEquals(setOf(ChatTool.ORDER_START_CYCLE, ChatTool.ORDER_PAUSE, ChatTool.ORDER_RESUME, ChatTool.PROJECT_UPDATE, ChatTool.ORDER_CREATE_CHILD,
+            ChatTool.REQUEST_SUBMIT),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.IMMEDIATE }.toSet())
         assertEquals(setOf(ChatTool.ORDER_ABANDON_CYCLE, ChatTool.ORDER_STOP_REQUEST, ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.PROPOSE }.toSet())

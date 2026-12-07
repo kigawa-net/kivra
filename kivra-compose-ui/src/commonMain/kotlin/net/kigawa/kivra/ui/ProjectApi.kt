@@ -36,6 +36,21 @@ object ProjectApi {
         under(projectId, "/api/selfdev/stop-requests?state=PENDING", "approvals?state=PENDING")
 
     /**
+     * Task への依頼(ADR 0025)。依頼はプロジェクトに属するので、別名ルートだけを使う(旧ルートは無い)。
+     * 未分類(疑似プロジェクト)には依頼が無いので、呼び出し側はそこで呼ばない。
+     */
+    fun taskRequests(projectId: String): String {
+        require(!isUnassigned(projectId)) { "requests are not under the unassigned pseudo project" }
+        return "/api/projects/${percentEncode(projectId)}/requests"
+    }
+
+    /** 依頼の 1 件(`GET`)と、承認・却下・取消(`POST .../{id}/<action>`)。 */
+    fun taskRequest(projectId: String, requestId: String, action: String? = null): String {
+        val base = "${taskRequests(projectId)}/${percentEncode(requestId)}"
+        return if (action == null) base else "$base/${percentEncode(action)}"
+    }
+
+    /**
      * Run の投入(`POST`)。ULID の project は別名 `/api/projects/{id}/runs`(本文の projectId は path と同じ)。未分類は別名が使えないので、
      * 旧ルート(サーバーは projectId を 400 で返す。未分類への作成は呼び出し側で止める)。
      */

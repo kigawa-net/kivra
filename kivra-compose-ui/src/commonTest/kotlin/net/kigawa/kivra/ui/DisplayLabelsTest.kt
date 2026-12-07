@@ -90,6 +90,17 @@ class DisplayLabelsTest {
     }
 
     @Test
+    fun requestStateFollowsItsTable() {
+        // ADR 0025 の依頼の状態。表に無い値は order と同じ規則で「不明」を出す。
+        assertEquals(StateText("承認待ち", "承認されると、依頼者の Run が 1 本作られます"), requestStateText("PENDING"))
+        assertEquals(StateText("承認済み", "Run が作られています"), requestStateText("APPROVED"))
+        assertEquals("却下", requestStateText("REJECTED").label)
+        assertEquals("取り消し", requestStateText("CANCELLED").label)
+        assertEquals("不明（WEIRD）", requestStateText("WEIRD").label)
+        assertEquals("不明", requestStateText("weird").label)
+    }
+
+    @Test
     fun goalStateAndReasonFollowTheLegacyTable() {
         assertEquals("承認待ち", goalStateText("PENDING_APPROVAL").label)
         assertEquals("NEW", goalStateText("NEW").label)

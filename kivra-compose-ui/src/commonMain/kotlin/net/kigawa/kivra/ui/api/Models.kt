@@ -259,6 +259,24 @@ data class ApiStopRequest(
 )
 
 /**
+ * `GET /api/projects/{id}/requests` element = server `TaskRequestResponse` (ADR 0025). The requester sees its own requests;
+ * a decider also sees the PENDING ones of the others ([requestedBy] is set only then). [runId] is set once an approval created
+ * the Run. [decisionNote] is the rejecter's reason.
+ */
+@Serializable
+data class ApiTaskRequest(
+    val requestId: String,
+    val projectId: String,
+    val title: String,
+    val state: String,
+    val createdAt: String,
+    val decidedAt: String? = null,
+    val decisionNote: String? = null,
+    val runId: String? = null,
+    val requestedBy: String? = null,
+)
+
+/**
  * `GET /api/selfdev/memory` element = server `MemoryItemResponse`. The list wrapper (`MemoryListResponse`) is unwrapped in ApiClient.
  * [body] is null for an untrusted note and for a fact; [bodyWithheld] is true when an untrusted note has a text that is not returned.
  */

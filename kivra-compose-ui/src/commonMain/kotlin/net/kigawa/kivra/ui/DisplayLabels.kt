@@ -110,6 +110,14 @@ private val ORDER_STATES = mapOf(
     "STOPPED" to StateText("停止済み", "終端の状態です。元に戻せません"),
 )
 
+/** Task への依頼の状態(ADR 0025)。 */
+private val REQUEST_STATES = mapOf(
+    "PENDING" to StateText("承認待ち", "承認されると、依頼者の Run が 1 本作られます"),
+    "APPROVED" to StateText("承認済み", "Run が作られています"),
+    "REJECTED" to StateText("却下", "却下されました。理由があれば確認してください"),
+    "CANCELLED" to StateText("取り消し", "依頼者が取り消しました"),
+)
+
 /** order の理由(state_reason)。 */
 val ORDER_REASONS: Map<String, String> = mapOf(
     "OPERATOR_PAUSED" to "運用者が一時停止しました",
@@ -234,6 +242,15 @@ fun clipText(text: String, maxCodePoints: Int): String {
  */
 fun orderStateText(code: String): StateText {
     ORDER_STATES[code]?.let { return it }
+    val label = if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
+    return StateText(label, "不明な状態です（この画面に説明はありません）")
+}
+
+/**
+ * Task への依頼の状態(ADR 0025)。表に無い値は「不明（コード）」(コードの形のときだけ)か「不明」。
+ */
+fun requestStateText(code: String): StateText {
+    REQUEST_STATES[code]?.let { return it }
     val label = if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
     return StateText(label, "不明な状態です（この画面に説明はありません）")
 }

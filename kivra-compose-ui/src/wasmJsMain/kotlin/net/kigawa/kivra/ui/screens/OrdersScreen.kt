@@ -239,6 +239,12 @@ fun ApprovalsScreen(projectId: String) {
                 }
             }
         }
+
+        // Task への依頼(ADR 0025)。依頼はプロジェクトに属するので、未分類では出さない。自律運転の設定にも依らない。
+        if (!isUnassigned(projectId)) {
+            if (autopilotOn) Spacer(modifier = Modifier.height(16.dp))
+            Column(modifier = Modifier.weight(1f)) { TaskRequestsSection(projectId) }
+        }
     }
 
     pendingApprove?.let { target ->

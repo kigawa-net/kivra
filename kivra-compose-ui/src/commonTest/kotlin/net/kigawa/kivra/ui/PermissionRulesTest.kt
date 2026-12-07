@@ -14,8 +14,10 @@ class PermissionRulesTest {
     private val ai = listOf("READ", "STOP_REQUEST", "SPEND_START")
     private val operator = listOf(
         "READ", "READ_TEXT", "GOAL_STOP", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
+        "REQUEST_SUBMIT",
     )
-    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE")
+    // サーバーの ADMIN は OPERATOR に STOP_DECIDE / ASSIGNEE_MANAGE / REQUEST_DECIDE を足したもの。
+    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE", "REQUEST_DECIDE")
 
     private fun me(mode: String, permissions: List<String>, role: String = "OPERATOR") = ApiMe(mode, role, permissions)
 
@@ -143,5 +145,18 @@ class PermissionRulesTest {
         assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.ABANDON_CYCLE.permission)
         assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.DECIDE_SPLIT_PROPOSAL.permission)
         assertEquals(SelfDevPermission.READ_TEXT, GatedOperation.READ_MEMORY.permission)
+    }
+
+    @Test
+    fun taskRequestsAreGatedByTheirOwnPermissions() {
+        // ADR 0025: 依頼は REQUEST_SUBMIT、判断は REQUEST_DECIDE。依頼した人が自分で承認はできない(サーバーが 403)。
+        assertEquals(SelfDevPermission.REQUEST_SUBMIT, GatedOperation.SUBMIT_TASK_REQUEST.permission)
+        assertEquals(SelfDevPermission.REQUEST_DECIDE, GatedOperation.DECIDE_TASK_REQUEST.permission)
+        val submitter = enforced(listOf("READ", "REQUEST_SUBMIT"))
+        assertTrue(submitter.can(GatedOperation.SUBMIT_TASK_REQUEST))
+        assertFalse(submitter.can(GatedOperation.DECIDE_TASK_REQUEST))
+        val decider = enforced(listOf("READ", "REQUEST_DECIDE"))
+        assertTrue(decider.can(GatedOperation.DECIDE_TASK_REQUEST))
+        assertFalse(decider.can(GatedOperation.SUBMIT_TASK_REQUEST))
     }
 }

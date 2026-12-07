@@ -542,6 +542,39 @@ object ApiClient {
         postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/cancel", EmptyJsonBody())
 
     /**
+     * Task への依頼の一覧(ADR 0025)。`GET /api/projects/{id}/requests`。自分の依頼と、判断者なら他人の PENDING も含む
+     * (サーバーが最大 50 件に絞る)。未分類には依頼が無いので呼ばない。
+     */
+    suspend fun getTaskRequests(projectId: String): List<ApiTaskRequest> =
+        getJson(ProjectApi.taskRequests(projectId))
+
+    /**
+     * 依頼の作成。`POST /api/projects/{id}/requests`、本文 `{"title": "...", "idempotencyKey": "..."}`。
+     * 201 は新しい依頼、200 は同じキーの再送(同じ依頼)。409 は同じキーを違う内容(題名)で使ったとき。
+     * 403 は権限(REQUEST_SUBMIT)。
+     */
+    suspend fun submitTaskRequest(projectId: String, title: String, idempotencyKey: String) =
+        postWrite(ProjectApi.taskRequests(projectId), SubmitTaskRequestBody(title, idempotencyKey))
+
+    /**
+     * 依頼の承認。`POST /api/projects/{id}/requests/{rid}/approve`、本文 `{}`。承認すると依頼者の Run が 1 本できる。
+     * 403 は権限(REQUEST_DECIDE)か自分の依頼、409 は PENDING でない(既に判断済み)。
+     */
+    suspend fun approveTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "approve"), EmptyJsonBody())
+
+    /** 依頼の却下。`POST .../{rid}/reject`、本文 `{"reason": "..."}`(理由は省略できる)。 */
+    suspend fun rejectTaskRequest(projectId: String, requestId: String, reason: String? = null) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "reject"), RejectTaskRequestBody(reason?.takeIf { it.isNotBlank() }))
+
+    /**
+     * 自分の依頼の取り消し。`POST .../{rid}/cancel`、本文 `{}`。取消は依頼者だけ(PENDING の間だけ)。
+     * 他人の依頼は 404、PENDING でなければ 409。
+     */
+    suspend fun cancelTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "cancel"), EmptyJsonBody())
+
+    /**
      * 書き込みの共通処理。2xx 以外は [ApiException](HTTP ステータス付き)を投げる。通信の失敗は status を null にした [ApiException]。
      * 応答の本文は読まない(承認の応答は使わないため、本文の形の違いで成功を失敗にしない)。
      */
@@ -912,6 +945,12 @@ object ApiClient {
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
 @Serializable private class EmptyJsonBody
+
+/** 依頼の作成の本文(server `SubmitRequestRequest`)。フィールドは厳密に検査されるので、path の projectId は送らない。 */
+@Serializable private class SubmitTaskRequestBody(val title: String, val idempotencyKey: String)
+
+/** 依頼の却下の本文(server `RejectRequestRequest`)。理由は省略できる。 */
+@Serializable private class RejectTaskRequestBody(val reason: String?)
 
 /** 担当の作成の本文(server `CreateAssigneeRequest`)。 */
 @Serializable private class CreateAssigneeBody(val displayName: String, val role: String)

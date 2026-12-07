@@ -24,6 +24,8 @@ enum class SelfDevPermission {
     SPEND_START,
     BUDGET_OVERRIDE,
     ASSIGNEE_MANAGE,
+    REQUEST_SUBMIT,
+    REQUEST_DECIDE,
 }
 
 /**
@@ -87,6 +89,12 @@ enum class GatedOperation(val permission: SelfDevPermission) {
 
     /** 担当の管理(作成・ロール・有効化/無効化・メンバー・トークン)。担当の画面を見せる条件と同じ(サーバー: ASSIGNEE_MANAGE)。 */
     MANAGE_ASSIGNEE(SelfDevPermission.ASSIGNEE_MANAGE),
+
+    /** Task への依頼と、自分の依頼の取り消し(サーバー: request_submit・request_cancel は REQUEST_SUBMIT。ADR 0025)。 */
+    SUBMIT_TASK_REQUEST(SelfDevPermission.REQUEST_SUBMIT),
+
+    /** Task への依頼の承認・却下(サーバー: request_approve・request_reject は REQUEST_DECIDE。ADR 0025)。 */
+    DECIDE_TASK_REQUEST(SelfDevPermission.REQUEST_DECIDE),
 }
 
 private val ROLE_NAME = Regex("[A-Z_]{1,32}")

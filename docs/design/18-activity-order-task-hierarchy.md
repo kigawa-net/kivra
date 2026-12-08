@@ -73,7 +73,8 @@
 ## 外部公開 (MCP)
 
 - `McpHierarchyTools` (kivra-app): 読み取りは `activity_get` / `order_get` / `task_get` / `message_list` /
-  `order_dependency_list` / `task_dependency_list` / `modification_revisions` / `run_list` / `artifact_list` (READ + `kivra.hierarchy.read`)。
+  `order_dependency_list` / `task_dependency_list` / `modification_revisions` / `run_list` / `artifact_list` /
+  `activity_children` / `order_children` / `task_children` (READ + `kivra.hierarchy.read`)。
   書き込みは `{activity,order,task}_create` / `message_send` / `message_acknowledge` / `modification_request` /
   `modification_decide` / `modification_apply` / `{order,task}_dependency_add` / `run_start` / `run_finish` / `artifact_attach`
   (ORDER_MANAGE + `kivra.hierarchy.write`、MCP write switch が on のときのみ登録)。
@@ -83,7 +84,7 @@
   `modification_apply` は承認済み・Revision 一致の UPDATE のみ適用し、対象を更新する。
 - 配線: `KIVRA_MCP_HIERARCHY_ENABLED=true` で `buildMcpRouteDeps(hierarchy=...)` に登録。Application.kt で Db store + Manager を組み立てる
   (`MessageService` には `DbMessageDeliveryStore`、`ModificationManager` には `DbModificationRevisionStore` を渡す)。
-- 子一覧・更新・削除の tool は未提供 (get/create の垂直スライス)。
+- 子の更新・削除の tool は未提供 (get/create/list の垂直スライス。更新は改変申請→承認→適用の経路を使う)。
 
 ## 外部公開 (REST)
 

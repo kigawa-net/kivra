@@ -35,6 +35,8 @@ fun buildMcpRouteDeps(
     tasks: SelfDevOperatorRepository? = null,
     guard: PermissionGuard? = null,
     tokenAuth: McpTokenAuth? = null,
+    /** The hierarchy (Activity / Order / Task) tools ([McpHierarchyTools]). Set only while the hierarchy switch is on. */
+    hierarchy: McpHierarchyDeps? = null,
     /** The projects a write tool may assign a run to (ADR 0022). Required while the MCP write switch is on. */
     projects: ProjectRepository? = null,
     /**
@@ -59,6 +61,7 @@ fun buildMcpRouteDeps(
         // autopilot, as the REST routes need the autopilot.
         (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it).tools() } ?: emptyList() else emptyList()) +
         (if (settings.taskReadEnabled) tasks?.let { McpTaskTools(it, settings.taskTextEnabled).tools() } ?: emptyList() else emptyList()) +
+        (hierarchy?.let { McpHierarchyTools(it).tools(settings.writeEnabled) } ?: emptyList()) +
         // The request tools of ADR 0025. The submit follows the write switch; the list answers while the requests exist.
         (requests?.let { requestRepo ->
             val requestProjects = requireNotNull(projects) { "projects is required with the request tools" }

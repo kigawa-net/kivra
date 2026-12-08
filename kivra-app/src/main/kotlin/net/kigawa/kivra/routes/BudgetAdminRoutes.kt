@@ -1,20 +1,28 @@
 package net.kigawa.kivra.routes
 
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import java.math.BigDecimal
+import java.sql.SQLException
 import java.time.Clock
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.db.BudgetOperatorStatus
 import net.kigawa.kivra.db.BudgetOperatorView
+import net.kigawa.kivra.db.DbBudgetStore
 import net.kigawa.kivra.modelgateway.ACKNOWLEDGE_NOT_COMPARABLE
 import net.kigawa.kivra.modelgateway.ACKNOWLEDGE_TOO_LARGE
 import net.kigawa.kivra.modelgateway.AcknowledgeResult
@@ -73,6 +81,8 @@ data class BudgetStatusResponse(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val autoReleasedCount: Long = 0,
     /** The newest automatic release (UTC, ISO-8601), omitted when there has been none. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val lastAutoReleaseAt: String? = null,
+    val dailyLimitSource: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val canEditDailyLimit: Boolean = false,
 )
 
 @Serializable
@@ -100,6 +110,9 @@ private data class BudgetAdminError(val error: String)
 @Serializable
 private data class BudgetAdminCodedError(val error: String, val code: String)
 
+@Serializable
+private data class DailyBudgetEditResponse(val status: String)
+
 private const val INVALID_ACKNOWLEDGE_REQUEST = "invalid acknowledgement request"
 
 private val budgetAdminJson = Json { ignoreUnknownKeys = true }
@@ -123,6 +136,8 @@ internal fun Route.configureBudgetAdminRoutes(
     guard: PermissionGuard = offPermissionGuard(),
 ) {
     if (identity == null) return
+    val dailyStore = budget as? DbBudgetStore
+    if (dailyStore != null) configureDailyBudgetRoutes(dailyStore, identity, guard)
     if (operatorView != null) {
         // Read-only: the month's spend, the path split and the UNPRICED list. Same authentication as the routes below.
         get("/api/admin/budget/status") {
@@ -131,11 +146,13 @@ internal fun Route.configureBudgetAdminRoutes(
                 call.respond(HttpStatusCode.Unauthorized, BudgetAdminError("unauthorized"))
                 return@get
             }
-            if (!guard.permits(principal, Permission.READ, "budget_status")) {
+            val access = guard.resolve(principal, legacyAdmin = true)
+            if (guard.check(access, Permission.READ, "budget_status") is GuardResult.Deny) {
                 call.respond(HttpStatusCode.Forbidden, BudgetAdminError("forbidden"))
                 return@get
             }
-            call.respond(HttpStatusCode.OK, operatorView.operatorStatus().toBody())
+            val canEditDaily = dailyStore != null && guard.permitsEffective(access, Permission.BUDGET_OVERRIDE)
+            call.respond(HttpStatusCode.OK, operatorView.operatorStatus().toBody(canEditDaily))
         }
     }
     // Read-only: the FX expiry state (for the operator's check before a rate lapses). Same authentication as the POST below.
@@ -202,6 +219,54 @@ internal fun Route.configureBudgetAdminRoutes(
     }
 }
 
+private fun Route.configureDailyBudgetRoutes(store: DbBudgetStore, identity: TaskApiIdentity, guard: PermissionGuard) {
+    put("/api/admin/budget/daily") {
+        val operatorId = call.dailyBudgetOperator(identity, guard) ?: return@put
+        val body = try {
+            budgetAdminJson.parseToJsonElement(call.receiveText()) as? JsonObject
+        } catch (_: SerializationException) {
+            null
+        }
+        val input = body?.get("dailyLimitJpy") as? JsonPrimitive
+        val amount = input?.takeIf { it.isString && it.content.matches(dailyLimitDigits) }?.content?.toBigDecimalOrNull()
+        if (amount == null || !DbBudgetStore.isValidDailyLimit(amount)) {
+            call.respond(HttpStatusCode.BadRequest, BudgetAdminError("dailyLimitJpy must be a positive whole yen string below 10^12"))
+            return@put
+        }
+        call.respondDailyBudgetEdit { store.setDailyLimit(amount, operatorId) }
+    }
+    delete("/api/admin/budget/daily") {
+        call.dailyBudgetOperator(identity, guard) ?: return@delete
+        call.respondDailyBudgetEdit { store.clearDailyLimit() }
+    }
+}
+
+private val dailyLimitDigits = Regex("[0-9]+")
+
+private suspend fun ApplicationCall.respondDailyBudgetEdit(edit: () -> Unit) {
+    try {
+        edit()
+    } catch (_: SQLException) {
+        respond(HttpStatusCode.ServiceUnavailable, BudgetAdminError("budget store unavailable"))
+        return
+    }
+    respond(HttpStatusCode.OK, DailyBudgetEditResponse("ok"))
+}
+
+private suspend fun ApplicationCall.dailyBudgetOperator(identity: TaskApiIdentity, guard: PermissionGuard): String? {
+    val principal = identity.principal(request.headers)
+    if (principal == null) {
+        respond(HttpStatusCode.Unauthorized, BudgetAdminError("unauthorized"))
+        return null
+    }
+    val access = guard.resolve(principal, legacyAdmin = true)
+    if (!guard.permitsEffective(access, Permission.BUDGET_OVERRIDE)) {
+        respond(HttpStatusCode.Forbidden, BudgetAdminError("forbidden"))
+        return null
+    }
+    return if (requireJsonSameOrigin()) principal else null
+}
+
 internal fun rejectionCode(reason: String): String = when (reason) {
     ACKNOWLEDGE_TOO_LARGE -> "TOO_LARGE"
     ACKNOWLEDGE_NOT_COMPARABLE -> "NOT_COMPARABLE"
@@ -211,7 +276,7 @@ internal fun rejectionCode(reason: String): String = when (reason) {
 /** Money as plain decimal yen with no trailing zeros; the micro-yen scale of the store is kept (up to six places). */
 private fun yenText(v: java.math.BigDecimal): String = v.stripTrailingZeros().toPlainString()
 
-private fun BudgetOperatorStatus.toBody(): BudgetStatusResponse {
+private fun BudgetOperatorStatus.toBody(canEditDailyLimit: Boolean): BudgetStatusResponse {
     val remaining = limitJpy - committedJpy - reservedJpy
     val api = committedJpy - cliCommittedJpy
     return BudgetStatusResponse(
@@ -228,6 +293,8 @@ private fun BudgetOperatorStatus.toBody(): BudgetStatusResponse {
         dailyRemainingJpy = daily?.let { yenText(it.limitJpy - it.committedJpy - it.reservedJpy) },
         autoReleasedCount = autoReleasedCount,
         lastAutoReleaseAt = lastAutoReleaseAt?.toInstant(java.time.ZoneOffset.UTC)?.toString(),
+        dailyLimitSource = dailyLimitSource,
+        canEditDailyLimit = canEditDailyLimit,
         unpricedCount = unpricedCount,
         unpriced = unpriced.map {
             UnpricedBody(

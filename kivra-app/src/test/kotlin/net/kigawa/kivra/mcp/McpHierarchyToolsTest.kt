@@ -243,6 +243,9 @@ class McpHierarchyToolsTest {
             assertTrue("kivra_hierarchy_message_list" in names)
             assertTrue("kivra_hierarchy_run_list" in names)
             assertTrue("kivra_hierarchy_artifact_list" in names)
+            assertTrue("kivra_hierarchy_activity_children" in names)
+            assertTrue("kivra_hierarchy_order_children" in names)
+            assertTrue("kivra_hierarchy_task_children" in names)
             assertFalse("kivra_hierarchy_activity_create" in names, "creates need the write switch")
             assertFalse("kivra_hierarchy_message_send" in names, "sends need the write switch")
             assertFalse("kivra_hierarchy_modification_request" in names, "requests need the write switch")
@@ -528,6 +531,71 @@ class McpHierarchyToolsTest {
                 writeToken,
             )
             assertEquals(-32602, badConfig["error"]!!.jsonObject["code"]!!.jsonPrimitive.content.toInt(), "non-string config values are refused")
+        }
+    }
+
+    @Test
+    fun `children tools list direct children and refuse unknown parents`() = TestDb().use { db ->
+        testApplication {
+            setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true))
+            val rootId = callTool(
+                "kivra_hierarchy_activity_create", """{"name":"R","type":"AI"}""", writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val childId = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"C","type":"AI","parent_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+
+            val children = callTool("kivra_hierarchy_activity_children", """{"id":"$rootId"}""", readToken)
+            assertFalse(children.isError(), children.toString())
+            val rows = children.structured()["children"]!!.jsonArray
+            assertEquals(1, rows.size)
+            assertEquals(childId, rows[0].jsonObject["id"]!!.jsonPrimitive.content)
+            assertEquals("C", rows[0].jsonObject["name"]!!.jsonPrimitive.content)
+
+            val leaf = callTool("kivra_hierarchy_activity_children", """{"id":"$childId"}""", readToken)
+            assertFalse(leaf.isError(), leaf.toString())
+            assertTrue(leaf.structured()["children"]!!.jsonArray.isEmpty(), "a leaf has no children")
+
+            val aiView = callTool("kivra_hierarchy_activity_children", """{"id":"$rootId"}""", aiToken)
+            assertFalse("name" in aiView.structured()["children"]!!.jsonArray[0].jsonObject, "the AI principal never gets operator text")
+
+            val unknown = callTool("kivra_hierarchy_activity_children", """{"id":"no-such"}""", readToken)
+            assertTrue(unknown.isError())
+            assertEquals("NOT_FOUND", unknown.errorCode())
+
+            val orderId = callTool(
+                "kivra_hierarchy_order_create",
+                """{"title":"O","activity_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val subOrderId = callTool(
+                "kivra_hierarchy_order_create",
+                """{"title":"O2","activity_id":"$rootId","parent_order_id":"$orderId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val orderChildren = callTool("kivra_hierarchy_order_children", """{"id":"$orderId"}""", readToken)
+            assertFalse(orderChildren.isError(), orderChildren.toString())
+            assertEquals(subOrderId, orderChildren.structured()["children"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
+
+            val taskId = callTool(
+                "kivra_hierarchy_task_create",
+                """{"title":"T","order_id":"$orderId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val subTaskId = callTool(
+                "kivra_hierarchy_task_create",
+                """{"title":"T2","order_id":"$orderId","parent_task_id":"$taskId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val taskChildren = callTool("kivra_hierarchy_task_children", """{"id":"$taskId"}""", readToken)
+            assertFalse(taskChildren.isError(), taskChildren.toString())
+            assertEquals(subTaskId, taskChildren.structured()["children"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
+
+            val noTask = callTool("kivra_hierarchy_task_children", """{"id":"no-such"}""", readToken)
+            assertTrue(noTask.isError())
+            assertEquals("NOT_FOUND", noTask.errorCode())
         }
     }
 

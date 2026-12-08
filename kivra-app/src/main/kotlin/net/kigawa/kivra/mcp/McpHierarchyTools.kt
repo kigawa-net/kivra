@@ -104,8 +104,7 @@ class McpHierarchyDeps(
 class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     fun tools(writeEnabled: Boolean): List<McpTool> = listOf(
         activityGet(), orderGet(), taskGet(), messageList(), orderDependencyList(), taskDependencyList(),
-        modificationRevisions(),
-        modificationRevisions(), runList(), artifactList(),
+        modificationRevisions(), runList(), artifactList(), activityChildren(), orderChildren(), taskChildren(),
     ) + if (writeEnabled) listOf(
         activityCreate(), orderCreate(), taskCreate(), messageSend(), messageAcknowledge(),
         modificationRequest(), modificationDecide(), modificationApply(), orderDependencyAdd(), taskDependencyAdd(),
@@ -644,6 +643,96 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             }
             putJsonArray("dependents") {
                 deps.dependencies.taskDependentsOf(TaskId(id)).forEach { add(JsonPrimitive(it.value)) }
+            }
+        }, "OK")
+    }
+
+    private fun activityChildren() = McpTool(
+        name = "kivra_hierarchy_activity_children",
+        description = "List the direct child activities of one hierarchy activity. " +
+            "Names and descriptions are returned only when the operator enabled them, and never to the AI principal.",
+        inputSchema = objectSchema(
+            "id" to buildJsonObject {
+                put("type", "string")
+                put("pattern", "^[A-Za-z0-9_\\-.]{1,64}$")
+            },
+            required = listOf("id"),
+        ),
+        scope = SCOPE_HIERARCHY_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("id")
+        val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        deps.activities.get(ActivityId(id))
+            ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        val withText = withText(caller)
+        ToolOutcome(false, "activity children", buildJsonObject {
+            putJsonArray("children") {
+                deps.activities.childrenOf(ActivityId(id)).take(HIERARCHY_CHILD_LIMIT).forEach { add(it.json(withText)) }
+            }
+            if (withText) {
+                put("untrusted", true)
+                put("note", HIERARCHY_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun orderChildren() = McpTool(
+        name = "kivra_hierarchy_order_children",
+        description = "List the direct child orders of one hierarchy order. " +
+            "Titles and descriptions are returned only when the operator enabled them, and never to the AI principal.",
+        inputSchema = objectSchema(
+            "id" to buildJsonObject {
+                put("type", "string")
+                put("pattern", "^[A-Za-z0-9_\\-.]{1,64}$")
+            },
+            required = listOf("id"),
+        ),
+        scope = SCOPE_HIERARCHY_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("id")
+        val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        deps.orders.get(OrderId(id))
+            ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        val withText = withText(caller)
+        ToolOutcome(false, "order children", buildJsonObject {
+            putJsonArray("children") {
+                deps.orders.childrenOf(OrderId(id)).take(HIERARCHY_CHILD_LIMIT).forEach { add(it.json(withText)) }
+            }
+            if (withText) {
+                put("untrusted", true)
+                put("note", HIERARCHY_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun taskChildren() = McpTool(
+        name = "kivra_hierarchy_task_children",
+        description = "List the direct child tasks of one hierarchy task. " +
+            "Titles and descriptions are returned only when the operator enabled them, and never to the AI principal.",
+        inputSchema = objectSchema(
+            "id" to buildJsonObject {
+                put("type", "string")
+                put("pattern", "^[A-Za-z0-9_\\-.]{1,64}$")
+            },
+            required = listOf("id"),
+        ),
+        scope = SCOPE_HIERARCHY_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("id")
+        val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        deps.tasks.get(TaskId(id))
+            ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        val withText = withText(caller)
+        ToolOutcome(false, "task children", buildJsonObject {
+            putJsonArray("children") {
+                deps.tasks.childrenOf(TaskId(id)).take(HIERARCHY_CHILD_LIMIT).forEach { add(it.json(withText)) }
+            }
+            if (withText) {
+                put("untrusted", true)
+                put("note", HIERARCHY_UNTRUSTED_NOTE)
             }
         }, "OK")
     }

@@ -9,13 +9,14 @@ import kotlin.test.assertTrue
 
 class McpSettingsTest {
     /**
-     * Fails if any MCP variable other than the switch is read. Used for the off case. The write switch (ADR 0013 section 5) and the Goal
+     * Fails if any MCP variable other than the switch is read. Used for the off case. The write switch (ADR 0013 section 5) and the Task
      * switches (ADR 0019 S1) are the exceptions: they are read while the endpoint is off only to refuse `true`.
      */
     private class TrapEnv(private val base: Map<String, String>) : Map<String, String> by base {
         override fun get(key: String): String? {
             val allowedWhileOff = setOf(
                 McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_TASK_READ_ENABLED, McpSettings.ENV_TASK_STOP_ENABLED, McpSettings.ENV_TASK_SUBMIT_ENABLED, McpSettings.ENV_TASK_TEXT_ENABLED,
+                McpSettings.ENV_HIERARCHY_ENABLED, McpSettings.ENV_HIERARCHY_TEXT_ENABLED,
             )
             if ((key.startsWith("KIVRA_MCP_") || key == McpSettings.ENV_AGENT_ROLE) && key !in allowedWhileOff) {
                 throw AssertionError("an MCP variable was read while the endpoint is off")
@@ -152,5 +153,17 @@ class McpSettingsTest {
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_TASK_TEXT_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_TASK_TEXT_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_TASK_TEXT_ENABLED to "yes")) }
+    }
+
+    @Test
+    fun `the hierarchy switch defaults to off, and the text switch needs it`() {
+        assertFalse(McpSettings.fromEnv(enabledEnv).hierarchyEnabled)
+        assertFalse(McpSettings.fromEnv(enabledEnv).hierarchyTextEnabled)
+        val on = McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_ENABLED to "true") + (McpSettings.ENV_HIERARCHY_TEXT_ENABLED to "true"))
+        assertTrue(on.hierarchyEnabled)
+        assertTrue(on.hierarchyTextEnabled)
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_TEXT_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_HIERARCHY_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_ENABLED to "yes")) }
     }
 }

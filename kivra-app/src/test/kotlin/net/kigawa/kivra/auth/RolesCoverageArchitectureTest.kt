@@ -74,6 +74,10 @@ class RolesCoverageArchitectureTest {
         "GET /api/admin/runs/{runId}/execution/events" to Permission.READ,
         "GET /api/admin/runs/{runId}/execution/stream" to Permission.READ,
         "GET /api/admin/budget/status" to Permission.READ,
+        // Claude アカウントの登録 (V68, ADR 0010 追補 9): the settings screen adds and removes the named accounts the proxy routes.
+        "GET /api/claude-accounts" to Permission.ORDER_MANAGE,
+        "PUT /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
+        "DELETE /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
         "GET /api/admin/budget/fx" to Permission.READ,
         "POST /api/admin/budget/acknowledge" to Permission.BUDGET_OVERRIDE,
         "PUT /api/admin/budget/daily" to Permission.BUDGET_OVERRIDE,
@@ -119,7 +123,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/stop-requests/{id}/approve" to Permission.STOP_DECIDE,
         "POST /api/selfdev/stop-requests/{id}/reject" to Permission.STOP_DECIDE,
         "POST /api/selfdev/stop-requests/{id}/cancel" to Permission.STOP_REQUEST,
-        // The autopilot and goal (task) routes: SelfDevGoalRoutes.kt, on the V40 Task model.
+        // The autopilot and task routes: SelfDevTaskRoutes.kt, on the V40 Task model.
         "GET /api/selfdev/autopilot" to Permission.READ,
         "GET /api/selfdev/autopilot/promotion" to Permission.READ,
         "POST /api/selfdev/autopilot/pause" to Permission.ORDER_MANAGE,
@@ -127,12 +131,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/autopilot/auto-merge/pause" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/auto-merge/resume" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/reset-breaker" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/goals" to Permission.GOAL_WRITE,
-        "GET /api/selfdev/goals" to Permission.READ,
-        "GET /api/selfdev/goals/{id}" to Permission.READ,
-        "POST /api/selfdev/goals/{id}/approve-plan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/replan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/stop" to Permission.GOAL_STOP,
+        "GET /api/selfdev/tasks/{id}" to Permission.READ,
         "POST /api/selfdev/tasks/{id}/approve" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/reject" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/requeue" to Permission.GOAL_WRITE,
@@ -151,6 +150,13 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/assignees/{id}/tokens" to Permission.ASSIGNEE_MANAGE,
         "GET /api/selfdev/assignees/{id}/tokens" to Permission.ASSIGNEE_MANAGE,
         "POST /api/selfdev/assignees/{id}/tokens/{tokenRef}/revoke" to Permission.ASSIGNEE_MANAGE,
+        // The approval requests for a Task (ADR 0025): submit and cancel by the requester, decide by an approver who is not the requester.
+        "POST /api/projects/{projectId}/requests" to Permission.REQUEST_SUBMIT,
+        "GET /api/projects/{projectId}/requests" to Permission.READ,
+        "GET /api/projects/{projectId}/requests/{id}" to Permission.READ,
+        "POST /api/projects/{projectId}/requests/{id}/approve" to Permission.REQUEST_DECIDE,
+        "POST /api/projects/{projectId}/requests/{id}/reject" to Permission.REQUEST_DECIDE,
+        "POST /api/projects/{projectId}/requests/{id}/cancel" to Permission.REQUEST_SUBMIT,
     )
 
     /** Routes that need no permission, on purpose: public pages and probes, the agent's own API (its own token), and the dev-only routes. */
@@ -166,6 +172,10 @@ class RolesCoverageArchitectureTest {
             "POST /api/agent/v1/attempts/{attemptId}/result",
             "POST /api/agent/v1/attempts/{attemptId}/events",
             "GET /api/agent/v1/attempts/{attemptId}/status",
+            // ADR 0010 追補 9: the proxy reads the named Claude accounts, authenticated by the agent token like the other agent routes.
+            "GET /api/agent/v1/claude-accounts",
+            // The agent's allowlist refresh (ADR 0010 追補 9): the ids only, same token, same rules.
+            "GET /api/agent/v1/claude-account-ids",
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")
@@ -260,11 +270,12 @@ class RolesCoverageArchitectureTest {
         "kivra_order_list" to Permission.READ,
         "kivra_order_get" to Permission.READ,
         "kivra_task_list" to Permission.READ,
-        // Goal MCP tools removed in V40
         // "kivra_goal_list" to Permission.READ,
         // "kivra_goal_get" to Permission.READ,
         // "kivra_goal_get_titles" to Permission.READ_TEXT,
         "kivra_selfdev_start" to Permission.SPEND_START,
+        "kivra_task_request_submit" to Permission.REQUEST_SUBMIT,
+        "kivra_task_request_list" to Permission.READ,
         "kivra_order_request_stop" to Permission.STOP_REQUEST,
         "kivra_order_create" to Permission.ORDER_MANAGE,
         "kivra_order_extend" to Permission.ORDER_MANAGE,
@@ -309,7 +320,7 @@ class RolesCoverageArchitectureTest {
      * outside routes/ and mcp/ may make such a call (the implementations are the entrances themselves).
      *
      * Authentication call types:
-     *  - `operators.authenticate(` — Roles-based authentication (SelfDevOrderRoutes, SelfDevGoalRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
+     *  - `operators.authenticate(` — Roles-based authentication (SelfDevOrderRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
      *  - `identity.principal(` — Task API identity resolution (TaskApiRoutes, OperationApiRoutes, RunViewRoutes, SelfDevRoutes, SelfDevAdminRoutes,
      *    BudgetAdminRoutes, ProjectRoutes, RunExecutionRoutes)
      *  - `identity.authenticate(` — Agent API's own identity (AgentApiRoutes, not a member)
@@ -319,17 +330,21 @@ class RolesCoverageArchitectureTest {
      */
     private val AUTH_CALLS: Map<String, Int> = mapOf(
         "routes/SelfDevOrderRoutes.kt" to 1,
-        "routes/SelfDevGoalRoutes.kt" to 1,
+        "routes/SelfDevAutopilotRoutes.kt" to 1,
         "routes/SelfDevMemoryRoutes.kt" to 1,
         // PR T3: the assignee admin API and /me share one `operators.authenticate(` (the roles' routes, then `guard.resolve`).
         "routes/SelfDevAssigneeRoutes.kt" to 1,
         "routes/TaskApiRoutes.kt" to 4,
+        // ADR 0025: the six approval-request handlers each resolve the Task API identity once.
+        "routes/TaskRequestRoutes.kt" to 6,
         "routes/OperationApiRoutes.kt" to 1,
         // Issue #387: the Project API now resolves the caller's Task API identity once per handler.
         "routes/ProjectRoutes.kt" to 1,
         "routes/RunViewRoutes.kt" to 3,
         "routes/SelfDevRoutes.kt" to 3,
         "routes/SelfDevAdminRoutes.kt" to 3,
+        // ADR 0010 追補 9: the Claude account registry resolves the Task API identity once per handler.
+        "routes/ClaudeAccountRoutes.kt" to 1,
         "routes/BudgetAdminRoutes.kt" to 4,
         "routes/RunExecutionRoutes.kt" to 1,
         "routes/AgentApiRoutes.kt" to 1,

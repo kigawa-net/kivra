@@ -65,11 +65,17 @@ data class CodingInput(
     val task: UntrustedText,
     /** The task body after the title (Issue #229 addendum). Empty when the run has none. UNTRUSTED. */
     val taskBody: UntrustedText = UntrustedText(origin = "task_body", value = "", trust = Trust.UNTRUSTED, truncated = false),
+    /**
+     * The reference-data block assembled from memory (design #6 section 5.3): already fenced as DATA by ContextBundle.render, never an
+     * instruction and never a permission. Empty when the run has none.
+     */
+    val memory: UntrustedText = UntrustedText(origin = "memory_reference", value = "", trust = Trust.UNTRUSTED, truncated = false),
     val limits: CodingLimits,
     /** Path patterns the PatchPolicy accepts (summary for the agent; the server decides again). */
     val allowedPathPatterns: List<String>,
     /** Path patterns the PatchPolicy always refuses, even inside an allowed pattern. */
     val deniedPathPatterns: List<String>,
+    val claudeAccount: String? = null,
 )
 
 /** Progress phases a heartbeat may report. Fixed codes; the agent never sends free text. */
@@ -220,3 +226,15 @@ data class CodingReconcileReport(
     val runsHeldForOperator: Int,
     val runsSkipped: Int,
 )
+
+/** Citation tags reported for one accepted summary (design #6 section 5.3): counts only, never the text. */
+data class CitationReport(val total: Int, val served: Int, val unknown: Int) {
+    init {
+        require(total >= 0 && served >= 0 && unknown >= 0 && served + unknown == total) { "invalid citation report" }
+    }
+}
+
+/** Where [CitationReport]s go (an audit chain in production). A failure must never refuse an accepted result. */
+fun interface CitationSink {
+    fun record(runId: String, report: CitationReport)
+}

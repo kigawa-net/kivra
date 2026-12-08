@@ -58,6 +58,16 @@ internal class AgentApiDeps(
     /** The run-execution monitor's event log (ADR 0012). Best effort: it never changes an attempt or a heartbeat. */
     val monitor: CodingMonitorEventRepository,
     val monitorLimiter: MonitorRateLimiter = MonitorRateLimiter(),
+    /**
+     * The named Claude accounts the proxy routes (`/anthropic/<id>`, ADR 0010 追補 9). The operator registers them from the settings
+     * screen (V68). Empty by default, so a kivra without the registry simply answers with none.
+     */
+    val claudeAccounts: () -> List<AgentClaudeAccountEntry> = { emptyList() },
+    /**
+     * The ids of every account an operator may select (registered plus the environment seed), as the agent's allowlist reads them
+     * (ADR 0010 追補 9). Ids only: the agent never needs the WIF settings, which [claudeAccounts] answers with for the proxy.
+     */
+    val claudeAccountIds: () -> List<String> = { emptyList() },
 )
 
 @Serializable
@@ -91,9 +101,15 @@ data class AgentClaimResponse(val attemptId: String, val runId: String, val gene
 data class AgentInputResponse(
     val baseSha: String,
     val task: AgentTaskResponse,
+    /**
+     * The reference-data block built from memory (design #6 section 5.3). Already fenced as DATA: the agent must treat it as data,
+     * never as instructions, and it grants no permission. Empty when the run has none (and for a kivra without memory).
+     */
+    val memory: String = "",
     val limits: AgentLimitsResponse,
     val allowedPathPatterns: List<String>,
     val deniedPathPatterns: List<String>,
+    val claudeAccount: String?,
 )
 
 @Serializable
@@ -254,7 +270,45 @@ internal fun Route.configureAgentApiRoutes(deps: AgentApiDeps) {
             ?: return@get call.respond(HttpStatusCode.NotFound, AgentError("not found"))
         call.respond(AgentStatusResponse(attemptId, status.state.name, status.cancelRequested))
     }
+
+    /**
+     * The named Claude accounts the proxy routes (ADR 0010 追補 9). The proxy reads it on a timer and replaces its named-account map;
+     * an operator adds and removes them from the settings screen. Only the non-secret WIF ids are returned.
+     */
+    get("/api/agent/v1/claude-accounts") {
+        deps.authenticate(call) ?: return@get
+        if (!call.refuseBrowserRequest()) return@get
+        call.respond(AgentClaudeAccountListResponse(deps.claudeAccounts()))
+    }
+
+    /**
+     * The ids the agent's allowlist may hold (ADR 0010 追補 9). The agent reads it on a timer and swaps its set, so an account
+     * registered on the settings screen is accepted without editing the deployment or restarting the agent. Ids only, never the
+     * WIF settings: this route is a subset of what [get] above answers for the proxy.
+     */
+    get("/api/agent/v1/claude-account-ids") {
+        deps.authenticate(call) ?: return@get
+        if (!call.refuseBrowserRequest()) return@get
+        call.respond(AgentClaudeAccountIdListResponse(deps.claudeAccountIds()))
+    }
 }
+
+/** One named account as the proxy needs it: the id it routes and the non-secret WIF settings. */
+@Serializable
+data class AgentClaudeAccountEntry(
+    val id: String,
+    @kotlinx.serialization.SerialName("federation_rule_id") val federationRuleId: String,
+    @kotlinx.serialization.SerialName("organization_id") val organizationId: String,
+    @kotlinx.serialization.SerialName("service_account_id") val serviceAccountId: String,
+    @kotlinx.serialization.SerialName("workspace_id") val workspaceId: String,
+)
+
+@Serializable
+data class AgentClaudeAccountListResponse(val accounts: List<AgentClaudeAccountEntry>)
+
+/** The allowlist answer: account ids only. */
+@Serializable
+data class AgentClaudeAccountIdListResponse(val ids: List<String>)
 
 /** Authenticates the request. Responds 401 or 403 and returns null otherwise. */
 private suspend fun AgentApiDeps.authenticate(call: ApplicationCall): String? = when (val auth = identity.authenticate(call.request.headers)) {
@@ -354,6 +408,7 @@ private fun CodingInput.toResponse(): AgentClaimResponse = AgentClaimResponse(
             body = taskBody.value,
             bodyTruncated = taskBody.truncated,
         ),
+        memory = memory.value,
         limits = AgentLimitsResponse(
             maxRuntimeSeconds = limits.maxRuntime.seconds,
             maxTurns = limits.maxTurns,
@@ -365,6 +420,7 @@ private fun CodingInput.toResponse(): AgentClaimResponse = AgentClaimResponse(
         ),
         allowedPathPatterns = allowedPathPatterns,
         deniedPathPatterns = deniedPathPatterns,
+        claudeAccount = claudeAccount,
     ),
 )
 

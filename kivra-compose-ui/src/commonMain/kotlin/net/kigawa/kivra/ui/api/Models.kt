@@ -46,6 +46,46 @@ data class ApiAutopilot(
     val maxRunsPerDay: Int,
     val maxConsecutiveFailures: Int,
     val approval: String,
+    /** The post-merge watch of main (ADR 0030). Null when the automatic merge is off. */
+    val postMerge: ApiPostMerge? = null,
+    /** Why queued tasks were left alone in the last dispatch pass. Null before the first pass. */
+    val waiting: ApiWaiting? = null,
+    /** The memory citation totals of the last 7 days. Null when memory is off. */
+    val citations: ApiCitations? = null,
+)
+
+/** The citation totals: how many tags the agents reported and how many were served to them. Counts only. */
+@Serializable
+data class ApiCitations(
+    val runs: Int = 0,
+    val total: Int = 0,
+    val served: Int = 0,
+    val unknown: Int = 0,
+)
+
+/** The dispatcher's waiting summary: counts and the time only. */
+@Serializable
+data class ApiWaiting(
+    val dependencyPending: Int = 0,
+    val dependencyFailed: Int = 0,
+    val orderHeld: Int = 0,
+    val siblingInFlight: Int = 0,
+    val refused: Int = 0,
+    val at: String? = null,
+    /** The queued tasks left alone in the last pass: ids and fixed reasons only. */
+    val tasks: List<ApiWaitingTask> = emptyList(),
+)
+
+@Serializable
+data class ApiWaitingTask(val taskId: String, val reason: String, val detail: String? = null)
+
+/** The post-merge watch readout: counts, the last reason code and the merge SHA. Nothing about runs or logs. */
+@Serializable
+data class ApiPostMerge(
+    val watching: Int = 0,
+    val redLast24h: Int = 0,
+    val lastReasonCode: String? = null,
+    val lastMergeSha: String? = null,
 )
 
 @Serializable
@@ -90,10 +130,10 @@ data class ApiProject(
 )
 
 /**
- * `GET /api/selfdev/goals` element = server `TaskSummaryResponse` (a goal is a task in the V40 model).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskSummaryResponse` (a task of the cycle tree; the former goal).
  */
 @Serializable
-data class ApiGoal(
+data class ApiTask(
     val taskId: String,
     val title: String,
     val state: String,
@@ -107,14 +147,15 @@ data class ApiGoal(
     val attempts: Int,
     val createdAt: String,
     val updatedAt: String,
+    val projectId: String? = null,
 )
 
 /**
- * `GET /api/selfdev/goals/{id}` = server `TaskDetailResponse`: the goal ([task]) and its body (the plan text, null when empty).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskDetailResponse`: the task ([task]) and its body (null when empty).
  */
 @Serializable
-data class ApiGoalDetail(
-    val task: ApiGoal,
+data class ApiTaskDetail(
+    val task: ApiTask,
     val body: String? = null,
 )
 
@@ -216,6 +257,24 @@ data class ApiStopRequest(
     val expiresAt: String,
     val createdAt: String,
     val targetIsRoot: Boolean,
+)
+
+/**
+ * `GET /api/projects/{id}/requests` element = server `TaskRequestResponse` (ADR 0025). The requester sees its own requests;
+ * a decider also sees the PENDING ones of the others ([requestedBy] is set only then). [runId] is set once an approval created
+ * the Run. [decisionNote] is the rejecter's reason.
+ */
+@Serializable
+data class ApiTaskRequest(
+    val requestId: String,
+    val projectId: String,
+    val title: String,
+    val state: String,
+    val createdAt: String,
+    val decidedAt: String? = null,
+    val decisionNote: String? = null,
+    val runId: String? = null,
+    val requestedBy: String? = null,
 )
 
 /**

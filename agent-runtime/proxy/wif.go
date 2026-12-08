@@ -249,6 +249,12 @@ func (w *WIFAuth) fetchAssertion(ctx context.Context) (string, error) {
 	return out.AccessToken, nil
 }
 
+// KeycloakAssertion returns a fresh client-credentials JWT. The account registry is read from kivra with it (the
+// same client kivra trusts for the agent API). The value is never logged.
+func (w *WIFAuth) KeycloakAssertion(ctx context.Context) (string, error) {
+	return w.fetchAssertion(ctx)
+}
+
 type exchangeRequest struct {
 	GrantType        string `json:"grant_type"`
 	Assertion        string `json:"assertion"`
@@ -260,6 +266,28 @@ type exchangeRequest struct {
 
 // dialFunc has the signature of http.Transport.DialContext.
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// newIngressHTTPClient returns a client whose dials refuse non-public addresses, except that [host] on 443 may
+// connect to [allowed] when it resolves to it. It is used for the kivra call, which shares the cluster ingress
+// with Keycloak. Unset [allowed]: base is returned unchanged.
+func newIngressHTTPClient(host string, allowed net.IP, base *http.Client) (*http.Client, error) {
+	if allowed == nil {
+		return base, nil
+	}
+	if base.Transport != nil {
+		return nil, errors.New("base client must use the default transport")
+	}
+	if host == "" {
+		return nil, errors.New("the ingress host is empty")
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	plain := (&net.Dialer{Timeout: dialTimeout, Control: rejectNonPublic}).DialContext
+	exact := (&net.Dialer{Timeout: dialTimeout, Control: allowOnlyIP(allowed)}).DialContext
+	t.DialContext = keycloakDialFunc(plain, host, allowed, net.DefaultResolver.LookupIPAddr, exact)
+	c := *base
+	c.Transport = t
+	return &c, nil
+}
 
 // newWIFHTTPClient returns the client for the WIF calls (Keycloak and the Anthropic token endpoint).
 // Unset: base is returned unchanged. Set: all WIF dials refuse non-public addresses, except that the

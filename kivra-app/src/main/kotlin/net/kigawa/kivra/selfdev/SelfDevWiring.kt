@@ -14,14 +14,18 @@ import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.SqlLeaseStore
 import net.kigawa.kivra.developer.DeveloperConfig
 import net.kigawa.kivra.developer.LlmDeveloper
+import net.kigawa.kivra.github.ForgejoAdapter
 import net.kigawa.kivra.github.GitHubAdapterConfig
+import net.kigawa.kivra.github.GitHubIssueReader
+import net.kigawa.kivra.github.GitHubPort
 import net.kigawa.kivra.github.GitHubPrMergeAuthority
 import net.kigawa.kivra.github.GitHubAppTokenMinter
 import net.kigawa.kivra.github.HttpGitHubAdapter
 import net.kigawa.kivra.github.InstallationTokenProvider
+import net.kigawa.kivra.github.PrBranchPort
+import net.kigawa.kivra.github.PrClosePort
 import net.kigawa.kivra.github.RsaJwtSigner
 import net.kigawa.kivra.github.StaticTokenProvider
-import net.kigawa.kivra.github.TokenProvider
 import net.kigawa.kivra.github.githubHttpClient
 import net.kigawa.kivra.github.map
 import net.kigawa.kivra.modelgateway.AnthropicAuth
@@ -48,6 +52,10 @@ import net.kigawa.kivra.selfdev.automerge.AutoMergeShadowWatch
 import net.kigawa.kivra.selfdev.automerge.DbAutoMergeActiveStore
 import net.kigawa.kivra.selfdev.automerge.GitHubAutoMergeActivePort
 import net.kigawa.kivra.selfdev.automerge.buildAutoMergeActiveWatch
+import net.kigawa.kivra.selfdev.postmerge.DbPostMergeHalt
+import net.kigawa.kivra.selfdev.postmerge.DbPostMergeWatchStore
+import net.kigawa.kivra.selfdev.postmerge.GitHubPostMergeChecks
+import net.kigawa.kivra.selfdev.postmerge.PostMergeWatch
 import net.kigawa.kivra.selfdev.automerge.DbAutoMergeShadowStore
 import net.kigawa.kivra.selfdev.automerge.GitHubAutoMergeShadowPort
 import net.kigawa.kivra.selfdev.automerge.buildAutoMergeShadowWatch
@@ -78,6 +86,8 @@ internal class SelfDevParts(
     val autoMergeShadow: AutoMergeShadowWatch? = null,
     /** The automatic merge (ADR 0014 active). Non-null only when KIVRA_SELFDEV_AUTOMERGE_ACTIVE_ENABLED is true. */
     val autoMergeActive: AutoMergeActiveWatch? = null,
+    /** The post-merge watch of main (ADR 0014 section 4). Non-null only with the automatic merge. */
+    val postMergeWatch: PostMergeWatch? = null,
     /** The AI review of self-development pull requests (comment only). Non-null only when KIVRA_SELFDEV_PR_REVIEW_ENABLED is true. */
     val prReview: PrReviewWatch? = null,
     /** The incident issue detector (issue #225). Non-null only when KIVRA_SELFDEV_AUTO_ISSUE_ENABLED is true. */
@@ -103,6 +113,12 @@ internal class AnthropicHandle(val http: HttpClient, val auth: AnthropicAuth) {
 
 /** The principal the developer's model calls are made under. Not a user identity. */
 internal const val SELF_DEV_PRINCIPAL = "selfdev-runner"
+private val logger = org.slf4j.LoggerFactory.getLogger("net.kigawa.kivra.selfdev.SelfDevWiring")
+
+/** A non-reversible fingerprint for diagnostics: the first 12 hex chars of SHA-256. Never the token itself. */
+private fun tokenFingerprint(token: String): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }.take(12)
 private const val PROVIDER_ID = "anthropic"
 private const val ANTHROPIC_HOST = "api.anthropic.com"
 private const val ANTHROPIC_CREDENTIAL_REF = "ANTHROPIC_API_KEY"
@@ -139,25 +155,67 @@ internal fun buildSelfDev(
     suppress: SuppressShadow = SuppressShadow.OFF,
     /** The orders' settings. The Planner reads the child depth and the cycle cap from it (ADR 0015 addendum 2026-11-22). */
     orderSettings: OrderSettings = OrderSettings.disabled(),
+    /** The rate in force, swapped by the automatic refresher. Null keeps the env value only (the previous behaviour). */
+    fxRates: net.kigawa.kivra.modelgateway.FxRates? = null,
 ): SelfDevParts {
     val config = checkNotNull(settings.config) { "self-development settings are not enabled" }
-    val auth = checkNotNull(settings.githubAuth) { "self-development GitHub authentication is missing" }
     val fx = checkNotNull(settings.fx) { "fx settings are missing" }
     val botUserId = checkNotNull(settings.githubBotUserId) { "self-development bot user id is missing" }
 
-    val githubConfig = GitHubAdapterConfig()
-    val githubClient = githubHttpClient(CIO.create(), githubConfig)
-    // The adapter asks for a token on every request; a GitHub App token is cached and refreshed inside the provider.
-    val tokens: TokenProvider = when (auth) {
-        is GitHubAuth.Pat -> StaticTokenProvider(auth.token.reveal())
-        is GitHubAuth.App -> InstallationTokenProvider(
-            appId = auth.appId,
-            installationId = auth.installationId,
-            signer = RsaJwtSigner(auth.privateKeyPem.reveal()),
-            minter = GitHubAppTokenMinter(githubClient, githubConfig.apiBase),
-        )
+    // The forge is selected once: GitHub (kept for compatibility) or Forgejo (the canonical forge). Every component below uses the same
+    // adapter, viewed through the port it needs, so reads and writes cannot diverge between two clients.
+    val githubConfig: GitHubAdapterConfig
+    val github: GitHubPort
+    val prBranch: PrBranchPort
+    val prClose: PrClosePort
+    val issueReader: GitHubIssueReader
+    when (settings.forge) {
+        SelfDevForge.GITHUB -> {
+            val auth = checkNotNull(settings.githubAuth) { "self-development GitHub authentication is missing" }
+            githubConfig = GitHubAdapterConfig(requestTimeoutMillis = githubRequestTimeoutMillis(env))
+            val client = githubHttpClient(CIO.create(), githubConfig)
+            // The adapter asks for a token on every request; a GitHub App token is cached and refreshed inside the provider.
+            val tokens = when (auth) {
+                is GitHubAuth.Pat -> StaticTokenProvider(auth.token.reveal())
+                is GitHubAuth.App -> InstallationTokenProvider(
+                    appId = auth.appId,
+                    installationId = auth.installationId,
+                    signer = RsaJwtSigner(auth.privateKeyPem.reveal()),
+                    minter = GitHubAppTokenMinter(client, githubConfig.apiBase),
+                )
+            }
+            val adapter = HttpGitHubAdapter(client, tokens, githubConfig)
+            github = adapter
+            prBranch = adapter
+            prClose = adapter
+            issueReader = adapter
+        }
+        SelfDevForge.FORGEJO -> {
+            val forgejo = checkNotNull(settings.forgejo) { "self-development Forgejo settings are missing" }
+            val host = java.net.URI(forgejo.apiBase).host.lowercase()
+            githubConfig = GitHubAdapterConfig(
+                apiBase = forgejo.apiBase,
+                trustedApiHosts = setOf(host),
+                requestTimeoutMillis = githubRequestTimeoutMillis(env),
+            )
+            val client = githubHttpClient(CIO.create(), githubConfig)
+            val adapter = ForgejoAdapter(client, StaticTokenProvider(forgejo.token.reveal()), githubConfig)
+            github = adapter
+            prBranch = adapter
+            prClose = adapter
+            issueReader = adapter
+        }
     }
-    val github = HttpGitHubAdapter(githubClient, tokens, githubConfig)
+    logger.info(
+        "selfdev forge selected: forge={} apiBase={} botUserId={} tokenFp={}",
+        settings.forge,
+        githubConfig.apiBase,
+        botUserId.reveal(),
+        when (settings.forge) {
+            SelfDevForge.GITHUB -> "n/a"
+            SelfDevForge.FORGEJO -> tokenFingerprint(checkNotNull(settings.forgejo).token.reveal())
+        },
+    )
     prMergeAuthority.install(GitHubPrMergeAuthority(github, botUserId.reveal().toLong(), behindBy = github::getBehindBy))
     val reader = GitHubRepoReader(github)
 
@@ -190,6 +248,7 @@ internal fun buildSelfDev(
         database = database,
         fx = fx,
         env = env,
+        fxRates = fxRates,
     )
     // The self-development calls' difficulty routing (ADR 0023 追補 2). Off with KIVRA_MODEL_ROUTING_SELFDEV_ENABLED=false; with no
     // on-premises provider in the registry, every call stays as before.
@@ -216,10 +275,11 @@ internal fun buildSelfDev(
             repo = config.repo,
             baseBranch = config.baseBranch,
             botUserId = botUserId.reveal().toLong(),
-            port = github,
+            port = prBranch,
             github = github,
             runs = DbDevelopmentRunStore(runs),
             settings = PrRebaseSettings(maxReadsPerTick = settings.prRebaseMaxReadsPerTick),
+            markers = if (settings.prRebaseMarkerUpdateEnabled) prClose else null,
         )
     } else {
         null
@@ -230,7 +290,7 @@ internal fun buildSelfDev(
             repo = config.repo,
             botUserId = botUserId.reveal().toLong(),
             github = github,
-            closer = github,
+            closer = prClose,
             runs = DbDevelopmentRunStore(runs),
         )
     } else {
@@ -252,7 +312,7 @@ internal fun buildSelfDev(
         repoReader = reader,
         taskTexts = DbTaskTextSource,
         coding = coding,
-        references = TaskReferenceResolvers(listOf(GitHubIssueResolver(github, config.repo))),
+        references = TaskReferenceResolvers(listOf(GitHubIssueResolver(issueReader, config.repo))),
         // The approval setting picks the path scope of the re-check (stage 2 or stage 3). Without the autopilot, no task is auto-approved.
         autoScope = PlanTaskAutoScopeGuard(
             SelfDevOperatorRepository(database),
@@ -285,7 +345,7 @@ internal fun buildSelfDev(
         store = DbAutoMergeShadowStore(
             database, runs, SelfDevOperatorRepository(database), SelfDevAutopilotControlRepository(database), AuditRepository(),
         ),
-        port = GitHubAutoMergeShadowPort(github, github),
+        port = GitHubAutoMergeShadowPort(github, prBranch),
         repo = config.repo,
         baseBranch = config.baseBranch,
         botAuthorId = botUserId.reveal().toLong(),
@@ -314,6 +374,20 @@ internal fun buildSelfDev(
         shadowOn = autoMergeShadow != null,
         reviewOn = prReviewSettings.enabled,
     )
+    // ADR 0014 section 4: after an automatic merge, main is watched until its CI settles. A red main pauses the automatic
+    // merge AND the intake, and only a person resumes it. Built (and read from the environment) only with the automatic merge.
+    val postMergeWatch: PostMergeWatch? = if (autoMergeActiveSettings.enabled) {
+        val control = SelfDevAutopilotControlRepository(database)
+        PostMergeWatch(
+            store = DbPostMergeWatchStore(database),
+            checks = GitHubPostMergeChecks(github),
+            halt = DbPostMergeHalt(database, control, AuditRepository()),
+            // The window is read only with the automatic merge on; the default is the 60 minutes of ADR 0014.
+            window = net.kigawa.kivra.selfdev.postmerge.PostMergeWatchSettings.fromEnv(env).window,
+        )
+    } else {
+        null
+    }
     val autoMergeActive: AutoMergeActiveWatch? = buildAutoMergeActiveWatch(
         active = autoMergeActiveSettings,
         autopilot = autopilot,
@@ -321,11 +395,12 @@ internal fun buildSelfDev(
             database, runs, SelfDevOperatorRepository(database), SelfDevAutopilotControlRepository(database), AuditRepository(),
         ),
         activeStore = DbAutoMergeActiveStore(database, SelfDevAutopilotControlRepository(database), AuditRepository()),
-        port = GitHubAutoMergeShadowPort(github, github),
-        merge = GitHubAutoMergeActivePort(github),
+        port = GitHubAutoMergeShadowPort(github, prBranch),
+        merge = GitHubAutoMergeActivePort(prBranch),
         repo = config.repo,
         baseBranch = config.baseBranch,
         botAuthorId = botUserId.reveal().toLong(),
+        postMerge = postMergeWatch,
     )
     // Issue #225: the incident issue of a self-development failure. Off unless its switch is exactly true; it reads the Runs and the
     // breaker and creates at most one issue per cause and window. It never starts a Run and never changes a Run.
@@ -334,7 +409,14 @@ internal fun buildSelfDev(
         IncidentIssueWatch(
             settings = incidentSettings,
             store = DbIncidentStore(database),
-            source = DbIncidentSource(database, SelfDevAutopilotControlRepository(database)),
+            source = DbIncidentSource(
+                database,
+                SelfDevAutopilotControlRepository(database),
+                // The same settings the start-up warning reads. Null when USD is not configured, then age never fires.
+                net.kigawa.kivra.fx.fxSettingsForWarning(env),
+                // Follow the automatic refresher: after a successful fetch the env's expired as-of is no longer the one in force.
+                fxProvider = { fxRates?.current() ?: net.kigawa.kivra.fx.fxSettingsForWarning(env) },
+            ),
             github = github,
             repo = config.repo,
         )
@@ -425,3 +507,26 @@ internal const val ENV_CHAT_REPO_PREFIXES = "KIVRA_CHAT_REPO_PREFIXES"
 
 internal fun chatRepoPrefixes(env: Map<String, String>): List<String>? =
     env[ENV_CHAT_REPO_PREFIXES]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+
+/**
+ * `KIVRA_GITHUB_REQUEST_TIMEOUT_MILLIS`: the total timeout of one GitHub API request. Unset or blank keeps [DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS].
+ *
+ * Why this exists: a squash merge is a slow write (the merge itself, then the branch update). On a loaded Forgejo it took 46 seconds and
+ * answered 200 OK, while the default 30s timeout had already given up: the caller saw `Unknown`, treated the merge as having an unknown
+ * outcome and halted the automatic merge, even though the pull request was merged. The timeout must cover the slowest legitimate write.
+ * A value that is not a positive integer is a startup failure, naming the variable only (fail-closed, like the other settings).
+ */
+internal const val ENV_GITHUB_REQUEST_TIMEOUT_MILLIS = "KIVRA_GITHUB_REQUEST_TIMEOUT_MILLIS"
+
+/** The default of [ENV_GITHUB_REQUEST_TIMEOUT_MILLIS]. */
+internal const val DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS = 30_000L
+
+internal fun githubRequestTimeoutMillis(env: Map<String, String>): Long {
+    val raw = env[ENV_GITHUB_REQUEST_TIMEOUT_MILLIS]?.trim()
+    if (raw.isNullOrEmpty()) return DEFAULT_GITHUB_REQUEST_TIMEOUT_MILLIS
+    val parsed = raw.toLongOrNull()
+    if (parsed == null || parsed <= 0) {
+        throw IllegalStateException("$ENV_GITHUB_REQUEST_TIMEOUT_MILLIS must be a positive number of milliseconds")
+    }
+    return parsed
+}

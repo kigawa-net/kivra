@@ -40,9 +40,12 @@ class FxExpiryWatcher(
     private val config: FxConfig,
     private val clock: Clock = Clock.systemUTC(),
     private val interval: Duration = Duration.ofDays(1),
+    /** When set, the settings are read on every check (the automatic refresher swaps them). */
+    private val configProvider: (() -> FxConfig)? = null,
 ) {
     fun check(): FxExpiryAlert? {
-        val alert = FxExpiryPolicy.alertFor(config.expiry(clock)) ?: return null
+        val cfg = configProvider?.invoke() ?: config
+        val alert = FxExpiryPolicy.alertFor(cfg.expiry(clock)) ?: return null
         when (alert.level) {
             FxExpiryLevel.WARN -> logger.warn(alert.message)
             FxExpiryLevel.ERROR -> logger.error(alert.message)

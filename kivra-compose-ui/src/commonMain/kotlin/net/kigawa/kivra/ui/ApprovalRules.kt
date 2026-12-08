@@ -2,10 +2,10 @@ package net.kigawa.kivra.ui
 
 /*
  * 承認系の操作の純粋ロジック(画面に依存しない)。旧 UI(kivra-app/src/main/resources/ui/app.js)と
- * サーバー(SelfDevGoalRoutes.kt / SelfDevOrderRoutes.kt)の規則に合わせる。
+ * サーバー(SelfDevAutopilotRoutes.kt / SelfDevOrderRoutes.kt)の規則に合わせる。
  */
 
-/** 理由の上限(trim 後のコードポイント数)。app.js の RELEASE_MAX / GOAL_STOP_MAX と、サーバーの MAX_REASON_CODE_POINTS。 */
+/** 理由の上限(trim 後のコードポイント数)。app.js の RELEASE_MAX と、サーバーの MAX_REASON_CODE_POINTS。 */
 const val REASON_MAX_CODE_POINTS = 500
 
 /** 理由欄の検証結果。 */

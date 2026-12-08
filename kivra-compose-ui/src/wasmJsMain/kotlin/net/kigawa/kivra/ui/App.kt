@@ -232,7 +232,7 @@ private fun KivraAppContent(
             saveLastProjectId(id)
         }
     }
-    // 旧い一覧の URL(`#/goals` など)は、プロジェクトが決まったらプロジェクトの配下へ置き換える(履歴には残さない)。
+    // 旧い一覧の URL(`#/orders` など)は、プロジェクトが決まったらプロジェクトの配下へ置き換える(履歴には残さない)。
     LaunchedEffect(route, projectsReady) {
         val current = route
         if (current is Route.Legacy && projectsReady) {
@@ -427,12 +427,12 @@ private fun KivraAppContent(
                                 NavDestination.Dashboard -> ProjectDashboardScreen(r.projectId, navigate)
                                 NavDestination.Operations -> OperationsScreen(navigate, NodeRef(r.projectId, NodeKind.PROJECT))
                                 NavDestination.Tasks -> TasksScreen(r.projectId, navigate)
-                                NavDestination.Goals -> GoalsScreen(r.projectId, navigate)
                                 NavDestination.Orders -> OrdersScreen(r.projectId, navigate)
                                 NavDestination.Approvals -> ApprovalsScreen(r.projectId)
                                 NavDestination.Memory -> MemoryScreen(r.projectId)
                                 NavDestination.Assignees -> AssigneesScreen(r.projectId)
                                 NavDestination.ProjectBudget -> ProjectBudgetScreen(r.projectId)
+                                NavDestination.ProjectSettings -> ProjectSettingsScreen(r.projectId)
                                 else -> Unit
                             }
                             is Route.ProjectChooser -> ProjectsScreen(
@@ -444,9 +444,8 @@ private fun KivraAppContent(
                             is Route.RunDetail -> RunDetailScreen(r.runId, navigate)
                             is Route.OperationChildren -> OperationsScreen(navigate, NodeRef(r.operationId, NodeKind.OPERATION))
                             is Route.OperationDetail -> OperationDashboardScreen(r.operationId, r.operationParent, navigate)
-                            is Route.GoalDetail -> GoalDetailScreen(r.taskId, navigate)
                             is Route.OrderDetail -> OrderDetailScreen(r.orderId, navigate)
-                            is Route.OrderCycles -> OrderCyclesScreen(r.orderId, navigate)
+                            is Route.OrderCycles -> OrderCyclesScreen(r.orderId)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,

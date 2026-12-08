@@ -157,7 +157,8 @@ class ChatToolExecutorTest {
             chatActions = actions,
             members = members,
         )
-        val tools = ChatToolDeps(projects, db.runs, members, guard, if (ordersOn) orderDeps else null, actions, memory)
+        val requests = net.kigawa.kivra.db.TaskRequestRepository(db.database)
+        val tools = ChatToolDeps(projects, db.runs, members, guard, if (ordersOn) orderDeps else null, actions, memory, requests = requests)
         val project = projects.create("Chat tools", "desc").projectId
         val other = projects.create("Other", null).projectId
 
@@ -205,7 +206,10 @@ class ChatToolExecutorTest {
         val w = World(memoryOn = false, ordersOn = false)
         val offered = w.turn().offered.toSet()
         assertEquals(
-            setOf(ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.PROJECT_GET, ChatTool.PROJECT_UPDATE),
+            setOf(
+                ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.PROJECT_GET, ChatTool.PROJECT_UPDATE, ChatTool.REQUEST_LIST,
+                ChatTool.REQUEST_SUBMIT,
+            ),
             offered,
             "no memory tool, and no order tool or proposal while the order routes are not registered",
         )
@@ -261,6 +265,57 @@ class ChatToolExecutorTest {
         // A refusal of the repository is a fixed code: a second start while the cycle runs.
         val again = w.turn().call(ChatTool.ORDER_START_CYCLE, "orderId" to order.orderId)
         assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, "CYCLE_IN_PROGRESS"), again)
+    }
+
+    @Test
+    fun `a request submit creates a pending request as the operator, the same key replays it, and another title conflicts`() {
+        val w = World()
+        val created = w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "README を直す", "idempotency_key" to "k1")
+        assertEquals(ChatToolStatus.OK, created.status)
+        assertEquals("PENDING", created.data["state"]!!.jsonPrimitive.content)
+        assertEquals(false, created.data["replayed"]!!.jsonPrimitive.content.toBoolean())
+        val requestId = created.data["request_id"]!!.jsonPrimitive.content
+
+        val replayed = w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "README を直す", "idempotency_key" to "k1")
+        assertEquals(ChatToolStatus.OK, replayed.status)
+        assertEquals(requestId, replayed.data["request_id"]!!.jsonPrimitive.content)
+        assertEquals(true, replayed.data["replayed"]!!.jsonPrimitive.content.toBoolean())
+
+        val conflict = w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "設定を直す", "idempotency_key" to "k1")
+        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_REQUEST_KEY_CONFLICT), conflict)
+
+        // Invalid arguments are denied, and a missing title too.
+        assertEquals(ChatToolStatus.DENIED, w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "x").status)
+        assertEquals(ChatToolStatus.DENIED, w.turn().call(ChatTool.REQUEST_SUBMIT).status)
+    }
+
+    @Test
+    fun `a submitter with too many pending requests is refused with a fixed code`() {
+        val w = World()
+        repeat(20) { i -> w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "Request $i", "idempotency_key" to "k-$i") }
+        val refused = w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "One more", "idempotency_key" to "k-20")
+        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_REQUEST_LIMIT), refused)
+    }
+
+    @Test
+    fun `a viewer may list but never submit, and the list returns only the caller's own requests`() {
+        val viewer = World(guard = roleGuard(Role.VIEWER))
+        assertTrue(ChatTool.REQUEST_LIST in viewer.turn().offered)
+        assertFalse(ChatTool.REQUEST_SUBMIT in viewer.turn().offered)
+        val denied = viewer.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "README を直す", "idempotency_key" to "k1")
+        assertEquals(ChatToolOutcome(ChatToolStatus.DENIED, ChatToolExecutor.CODE_NOT_OFFERED), denied)
+
+        val w = World()
+        w.turn().call(ChatTool.REQUEST_SUBMIT, "title" to "README を直す", "idempotency_key" to "k1")
+        val listed = viewer.turn().call(ChatTool.REQUEST_LIST)
+        assertEquals(ChatToolStatus.OK, listed.status)
+        // The viewer's own list is empty: the operator's request is another caller's.
+        assertEquals(0, listed.data["requests"]!!.jsonArray.size)
+        assertEquals(true, listed.data["untrusted"]!!.jsonPrimitive.content.toBoolean())
+
+        val mine = w.turn().call(ChatTool.REQUEST_LIST)
+        assertEquals(1, mine.data["requests"]!!.jsonArray.size)
+        assertEquals("README を直す", mine.data["requests"]!!.jsonArray[0].jsonObject["title"]!!.jsonPrimitive.content)
     }
 
     @Test

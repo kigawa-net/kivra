@@ -426,11 +426,13 @@ class AutoMergeDecisionTest {
     }
 
     @Test
-    fun `a re-bound run is refused with its own code, before the head comparison`() {
-        assertEquals(Refuse(AutoMergeReason.REBOUND_NOT_ELIGIBLE), decide(input(run = OK_RUN.copy(rebound = true))))
-        // Even when the marker and the binding name the new head, the re-bound Run is not merged automatically (issue #351 item 1, option C).
+    fun `a re-bound run is eligible when the marker and the binding name the head (U-11 option A)`() {
+        // The re-bind moves the body marker (PrBranchRebaser), so the three-way match holds and the Run is not refused as a class.
         val sameHead = OK_RUN.copy(rebound = true, markerHeadSha = SHA, binding = OK_RUN.binding!!.copy(headSha = SHA))
-        assertEquals(Refuse(AutoMergeReason.REBOUND_NOT_ELIGIBLE), decide(input(run = sameHead)))
+        assertEquals(Eligible, decide(input(run = sameHead)))
+        // A marker still at an older head (a rebind before the marker write) fails the same three-way check as any other mismatch.
+        val staleMarker = OK_RUN.copy(rebound = true, markerHeadSha = "b".repeat(40), binding = OK_RUN.binding!!.copy(headSha = SHA))
+        assertEquals(Refuse(AutoMergeReason.HEAD_MISMATCH), decide(input(run = staleMarker)))
     }
 
     @Test

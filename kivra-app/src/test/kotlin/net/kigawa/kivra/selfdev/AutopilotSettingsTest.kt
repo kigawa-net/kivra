@@ -215,7 +215,8 @@ class AutopilotSettingsTest {
         val events = logEvents { AutopilotSettings.fromEnv(autopilotEnv(), cliSelfDev) }
         val info = events.single { it.level == Level.INFO && it.formattedMessage.startsWith("autopilot limits:") }
         assertEquals(
-            "autopilot limits: maxActiveRuns=1 maxPendingPrs=3 maxConsecutiveFailures=3 maxRunsPerDay=5 budgetSharePercent=50",
+            "autopilot limits: maxActiveRuns=1 maxPendingPrs=3 maxConsecutiveFailures=3 maxRunsPerDay=5 budgetSharePercent=50 " +
+                "breakerAutoResume=false breakerAutoResumeCooldownMinutes=30 breakerAutoResumeMaxPerDay=3",
             info.formattedMessage,
         )
         assertEquals(1, events.count { it.level == Level.WARN }, "the default PR limit (3) is above the default Run limit (1)")
@@ -256,4 +257,54 @@ class AutopilotSettingsTest {
         }
         return appender.list
     }
+
+    @Test
+    fun theAutoRequeueBoundIsReadOnlyWithTheSettingOnAndStaysInRange() {
+        fun settings(vararg pairs: Pair<String, String>) = AutopilotSettings.fromEnv(autopilotEnv(*pairs), cliSelfDev).config!!
+        assertEquals(2, settings().autoRequeueMaxAttempts)
+        assertEquals(false, settings().autoRequeueFailedDependency)
+        assertEquals(
+            3,
+            settings(
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY" to "true",
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_MAX_ATTEMPTS" to "3",
+            ).autoRequeueMaxAttempts,
+        )
+        assertFailsWith<IllegalStateException> {
+            settings(
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_DEPENDENCY" to "true",
+                "KIVRA_SELFDEV_AUTOPILOT_AUTO_REQUEUE_MAX_ATTEMPTS" to "1",
+            )
+        }
+    }
+
+    @Test
+    fun theBreakerAutoResumeIsOffByDefaultAndItsBoundsAreReadOnlyWithTheSettingOn() {
+        fun settings(vararg pairs: Pair<String, String>) = AutopilotSettings.fromEnv(autopilotEnv(*pairs), cliSelfDev).config!!
+        assertEquals(false, settings().breakerAutoResume)
+        assertEquals(AutopilotSettings.DEFAULT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES, settings().breakerAutoResumeCooldownMinutes)
+        assertEquals(AutopilotSettings.DEFAULT_BREAKER_AUTO_RESUME_MAX_PER_DAY, settings().breakerAutoResumeMaxPerDay)
+        // While off, an out-of-range companion value is not read.
+        assertEquals(30L, settings("KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES" to "1").breakerAutoResumeCooldownMinutes)
+
+        val on = settings(
+            "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME" to "true",
+            "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES" to "60",
+            "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY" to "2",
+        )
+        assertTrue(on.breakerAutoResume)
+        assertEquals(60L, on.breakerAutoResumeCooldownMinutes)
+        assertEquals(2, on.breakerAutoResumeMaxPerDay)
+
+        assertFailsWith<IllegalStateException> {
+            settings("KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME" to "true", "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_COOLDOWN_MINUTES" to "1")
+        }
+        assertFailsWith<IllegalStateException> {
+            settings("KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME" to "true", "KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME_MAX_PER_DAY" to "0")
+        }
+        assertFailsWith<IllegalStateException> {
+            settings("KIVRA_SELFDEV_AUTOPILOT_BREAKER_AUTO_RESUME" to "yes")
+        }
+    }
+
 }

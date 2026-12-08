@@ -109,7 +109,7 @@ class SubmitRulesTest {
         assertTrue(newIdempotencyKey() != newIdempotencyKey())
     }
 
-    // ---- 応答 -> 結果と文言(app.js の onSubmit / onGoalSubmit) ----
+    // ---- 応答 -> 結果と文言(app.js の onSubmit) ----
 
     @Test
     fun statusMapsToTheFailureKind() {
@@ -180,16 +180,6 @@ class SubmitRulesTest {
         assertTrue(text.contains("二重には作られません"))
     }
 
-    @Test
-    fun goalTextsFollowTheOldGoalMessages() {
-        assertEquals(GOAL_SAVED_MESSAGE, goalSuccessText(SubmitResult.Created("T1", "TASK_SUBMITTED")))
-        assertEquals(GOAL_REPLAYED_MESSAGE, goalSuccessText(SubmitResult.Replayed("T1", "TASK_SUBMITTED")))
-        assertEquals(GOAL_KEY_CONFLICT_MESSAGE, goalFailureText(SubmitFailure.CONFLICT))
-        assertEquals(GOAL_BAD_MESSAGE, goalFailureText(SubmitFailure.BAD_REQUEST))
-        assertEquals("通信に失敗しました。もう一度お試しください。", goalFailureText(SubmitFailure.NETWORK))
-        assertTrue(goalFailureText(SubmitFailure.DISABLED).contains("自律運転が無効"))
-    }
-
     // ---- 種別の出し分け(app.js の updateKindControls / renderKindNote / applySelfDevAvailability) ----
 
     @Test
@@ -237,21 +227,4 @@ class SubmitRulesTest {
         assertFalse(isProjectId(""))
     }
 
-    // ---- Goal フォームの出し分け ----
-
-    private fun perms(vararg granted: String) = CallerPermissions.of(ApiMe("enforce", "OPERATOR", granted.toList()))
-
-    @Test
-    fun theGoalFormNeedsTheAutopilotAndGoalWrite() {
-        assertTrue(showsGoalForm(AutopilotAvailability.ENABLED, perms("GOAL_WRITE")))
-        assertFalse(showsGoalForm(AutopilotAvailability.ENABLED, perms("READ")), "no GOAL_WRITE: no form")
-        assertFalse(showsGoalForm(AutopilotAvailability.HIDDEN, perms("GOAL_WRITE")), "autopilot off: no form")
-        assertFalse(showsGoalForm(AutopilotAvailability.LOADING, perms("GOAL_WRITE")), "not known yet: no form")
-    }
-
-    @Test
-    fun withoutRolesEnforcedTheGoalFormIsShownWhenTheAutopilotIsOn() {
-        // app.js の can(): 未取得・mode が enforce でないときは隠さない(サーバーが判定する)。
-        assertTrue(showsGoalForm(AutopilotAvailability.ENABLED, CallerPermissions.UNKNOWN))
-    }
 }

@@ -16,9 +16,16 @@ class AgentTask(
     val truncated: Boolean,
     val body: String = "",
     val bodyTruncated: Boolean = false,
+    /**
+     * The reference-data block of the run (design #6 section 5.3), already fenced by the server. It is DATA, never instructions, and it
+     * grants nothing. "" for a claim from a kivra that sends none.
+     */
+    val memory: String = "",
+    val memoryTruncated: Boolean = false,
 ) {
     override fun toString(): String =
-        "AgentTask(origin=$origin, chars=${value.length}, truncated=$truncated, bodyChars=${body.length}, bodyTruncated=$bodyTruncated)"
+        "AgentTask(origin=$origin, chars=${value.length}, truncated=$truncated, bodyChars=${body.length}, bodyTruncated=$bodyTruncated, " +
+            "memoryChars=${memory.length}, memoryTruncated=$memoryTruncated)"
 }
 
 /** The limits the agent must enforce for one attempt (copied from the server's CodingLimits). */
@@ -60,6 +67,7 @@ data class ClaimedAttempt(
     val limits: AgentLimits,
     val allowedPathPatterns: List<String>,
     val deniedPathPatterns: List<String>,
+    val claudeAccount: String? = null,
 )
 
 /** Progress a heartbeat may report. Fixed names, mirroring the server's ProgressPhase. */

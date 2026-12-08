@@ -150,7 +150,7 @@ class ChatActionsTest {
     }
 
     @Test
-    fun theReplanRuleAcceptsTheSamePlanningReasonsAsTheGoalPage() {
+    fun theReplanRuleAcceptsTheSamePlanningReasonsAsTheRestRoute() {
         assertEquals(setOf("PLAN_INVALID", "PLAN_BUDGET_HOLD", "PLAN_CALL_FAILED"), REPLANNABLE_BLOCK_REASONS)
     }
 

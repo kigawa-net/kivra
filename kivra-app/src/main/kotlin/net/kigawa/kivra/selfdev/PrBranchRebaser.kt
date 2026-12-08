@@ -12,6 +12,7 @@ import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.github.ComparedFile
 import net.kigawa.kivra.github.GitHubPort
 import net.kigawa.kivra.github.GitHubResult
+import net.kigawa.kivra.github.HeadMarker
 import net.kigawa.kivra.github.PrBranchPort
 import net.kigawa.kivra.github.PullRequest
 import net.kigawa.kivra.github.PullRequestState
@@ -102,6 +103,12 @@ class PrBranchRebaser(
     private val settings: PrRebaseSettings = PrRebaseSettings(),
     private val clock: Clock = Clock.systemUTC(),
     private val pause: suspend (Duration) -> Unit = { delay(it.toMillis()) },
+    /**
+     * The body write that moves the pull request's `kivra-head-sha:` marker to the re-bound head (ADR 0014 addendum, U-11 option A).
+     * Null keeps the previous behaviour: the marker stays at the old head, and the automatic merge refuses the Run with
+     * `REBOUND_NOT_ELIGIBLE`.
+     */
+    private val markers: net.kigawa.kivra.github.PrClosePort? = null,
 ) {
     /** The overlap result per (pull request head, base head) pair, least recently used first. Guarded by itself. */
     private val overlapCache = object : LinkedHashMap<Pair<String, String>, Boolean>(OVERLAP_CACHE_SIZE, 0.75f, true) {
@@ -158,11 +165,17 @@ class PrBranchRebaser(
     ): Outcome {
         if (pullRequest.state != PullRequestState.OPEN || pullRequest.merged) return Outcome.NoAction
         if (pullRequest.authorId != botUserId) return Outcome.NoAction
-        if (pullRequest.headSha == binding.headSha) return updateIfBehind(lease, run, binding, pullRequest, renew, version)
+        if (pullRequest.headSha == binding.headSha) {
+            // The recorded head is the pull request head, so no rebind will run. A marker left at an older head (a rebind before the marker
+            // write existed, or a repair after a crash) is moved here, which is the only other way the three-way match of C4 can fail.
+            val repaired = repairStaleMarker(run, pullRequest, renew)
+            if (repaired != null) return repaired
+            return updateIfBehind(lease, run, binding, pullRequest, renew, version)
+        }
         // The head differs from the recorded one: a landed update or a push by a person. Only a verified head is recorded.
         val (rebased, verdict) = verifyShape(binding.headSha, pullRequest.headSha, allowRebased = false)
         if (verdict != null) return held(run, verdict)
-        return rebind(lease, run, binding.headSha, pullRequest.headSha, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED)
+        return rebind(lease, run, binding.headSha, pullRequest.headSha, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED, pullRequest.number)
     }
 
     /** Runs [body]. A read past the tick's budget ends it as [Outcome.Deferred]; nothing written before that point is undone. */
@@ -177,6 +190,35 @@ class PrBranchRebaser(
     private suspend fun <T> read(call: suspend () -> GitHubResult<T>): GitHubResult<T> {
         budget.charge()
         return call()
+    }
+
+    /**
+     * Moves the body marker of a pull request whose recorded head already equals its head (ADR 0014 addendum U-11 option A). A Run bound
+     * before the marker write existed can be in exactly this state: the rebind happened, so nothing else will move the marker, and the
+     * automatic merge refuses it with HEAD_MISMATCH for ever. The body comes with the pull request, so this costs no read. A body without
+     * exactly one marker line is left alone. Null when there is nothing to do; a failed or unknown write is reported as the rebind's is.
+     */
+    private suspend fun repairStaleMarker(
+        run: DevelopmentRun,
+        pullRequest: PullRequest,
+        renew: () -> Unit,
+    ): Outcome? {
+        val writer = markers ?: return null
+        val marker = HeadMarker.of(pullRequest.body) ?: return null
+        if (marker == pullRequest.headSha) return null
+        renew()
+        return when (val m = writer.updateHeadMarker(repo, pullRequest.number, pullRequest.headSha)) {
+            is GitHubResult.Success -> {
+                logger.info("pull request head marker repaired: runId={}", run.runId.value)
+                Outcome.NoAction
+            }
+            is GitHubResult.Failure -> {
+                logger.warn("pull request head marker repair failed: runId={} code={}", run.runId.value, m.kind.code)
+                held(run, "$MARKER_${m.kind.code}")
+            }
+            // The write may have landed; the next look reads the body again and either sees the new marker or repairs it once more.
+            is GitHubResult.Unknown -> Outcome.Deferred
+        }
     }
 
     private suspend fun updateIfBehind(
@@ -229,7 +271,7 @@ class PrBranchRebaser(
         if (newHead == null) return holdAfterAttempt(lease, run, binding.headSha, updateCode ?: NOT_OBSERVED)
         val (rebased, verdict) = verifyShape(binding.headSha, newHead, allowRebased = false)
         if (verdict != null) return holdAfterAttempt(lease, run, binding.headSha, verdict)
-        return rebind(lease, run, binding.headSha, newHead, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED)
+        return rebind(lease, run, binding.headSha, newHead, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED, pullRequest.number)
     }
 
     /**
@@ -378,7 +420,7 @@ class PrBranchRebaser(
         if (pullRequest.headSha == binding.headSha) return@withinBudget Outcome.NoAction
         val (rebased, verdict) = verifyShape(binding.headSha, pullRequest.headSha, allowRebased = true)
         if (verdict != null) return@withinBudget held(run, verdict)
-        rebind(lease, run, binding.headSha, pullRequest.headSha, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED)
+        rebind(lease, run, binding.headSha, pullRequest.headSha, renew, version, if (rebased) VERIFIED_REBASED else VERIFIED, pullRequest.number)
     }
 
     private suspend fun treeOf(commitSha: String): RepoTree? =
@@ -409,7 +451,7 @@ class PrBranchRebaser(
         }
     }
 
-    private fun rebind(
+    private suspend fun rebind(
         lease: Lease,
         run: DevelopmentRun,
         fromHead: String,
@@ -417,8 +459,25 @@ class PrBranchRebaser(
         renew: () -> Unit,
         version: () -> Long,
         code: String = VERIFIED,
+        number: Int? = null,
     ): Outcome {
         renew()
+        // Move the body marker first: the rebind records a head that C4 compares with the marker. A failed marker write leaves the recorded
+        // head at fromHead (the rebind is not attempted), so the pair stays consistent and the next look tries again.
+        if (number != null && markers != null) {
+            when (val m = markers.updateHeadMarker(repo, number, toHead)) {
+                is GitHubResult.Success -> Unit
+                is GitHubResult.Failure -> {
+                    logger.warn("pull request head marker update failed: runId={} code={}", run.runId.value, m.kind.code)
+                    return held(run, "$MARKER_${m.kind.code}")
+                }
+                is GitHubResult.Unknown -> {
+                    // The write may have landed. The recorded head stays; the next look re-verifies the head and updates the marker again.
+                    logger.warn("pull request head marker update unknown: runId={} code={}", run.runId.value, MARKER_UNKNOWN)
+                    return Outcome.Deferred
+                }
+            }
+        }
         return try {
             runs.rebindPullRequestHead(lease, version(), fromHead, toHead, code)
             logger.info("pull request head rebound: runId={} code={}", run.runId.value, code)
@@ -474,7 +533,6 @@ class PrBranchRebaser(
         val CHANGE_STATUSES = setOf("added", "modified", "removed")
 
         const val VERIFIED = "PR_REBASE_VERIFIED"
-
         /** A head a person rebased onto main (one parent on main), verified to carry the same change and recorded. */
         const val VERIFIED_REBASED = "PR_REBASE_VERIFIED_REBASED"
         const val OVERLAPPING_PATHS = "PR_REBASE_OVERLAPPING_PATHS"
@@ -485,5 +543,11 @@ class PrBranchRebaser(
         const val DIFF_CHANGED = "PR_REBASE_DIFF_CHANGED"
         const val VERIFY_FAILED = "PR_REBASE_VERIFY_FAILED"
         const val REBIND_FAILED = "PR_REBASE_REBIND_FAILED"
+
+        /** The body marker write of a re-bind failed (fixed prefix plus the provider's code); the recorded head is unchanged. */
+        const val MARKER_ = "PR_REBASE_MARKER_"
+
+        /** The body marker write may have landed; the recorded head is unchanged and the next look re-verifies. */
+        const val MARKER_UNKNOWN = "PR_REBASE_MARKER_UNKNOWN"
     }
 }

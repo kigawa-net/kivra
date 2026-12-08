@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory
 
 /** The scopes a token holds, by role. The only place that decides it. A role absent here (never issued a token) gets none. */
 internal val TOKEN_ROLE_SCOPES: Map<AssigneeRole, Set<String>> = mapOf(
-    AssigneeRole.AI to setOf(SCOPE_RUNS_READ, SCOPE_SELFDEV_STOP, SCOPE_SELFDEV_START),
+    AssigneeRole.AI to setOf(SCOPE_RUNS_READ, SCOPE_SELFDEV_STOP, SCOPE_SELFDEV_START, SCOPE_SELFDEV_REQUEST),
     AssigneeRole.VIEWER to setOf(SCOPE_RUNS_READ),
 )
 

@@ -23,6 +23,7 @@ class ProviderCompatibilityMatrixTest {
         "AiSchedulerAdapter",
         "FushaTaskAdapter",
         "HttpGitHubAdapter",
+        "ForgejoAdapter",
         "M0MemoryMutationJournalAdapter",
     )
 

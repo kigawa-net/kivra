@@ -3,6 +3,7 @@ package net.kigawa.kivra.agent.k8s
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Duration
+import net.kigawa.kivra.agent.ClaudeAccountAllowlist
 import net.kigawa.kivra.agent.docker.CliCommand
 import net.kigawa.kivra.agent.docker.DockerConstants
 import net.kigawa.kivra.agent.docker.DockerPatterns
@@ -24,13 +25,20 @@ class K8sSettings(
     allowedImages: Set<String>,
     allowedModels: Set<String> = setOf(CliCommand.DEFAULT_MODEL),
     allowedAccounts: Set<String> = emptySet(),
+    /** Whether the guard allows the proxy route without an account ID. */
+    val allowUnscopedAccount: Boolean = allowedAccounts.isEmpty(),
 ) {
     val namespace: String = if (K8sNames.isDns1123Label(namespace)) namespace else throw K8sSpecException("namespace is invalid")
     val allowedImages: Set<String> = checkImages(allowedImages)
     val allowedModels: Set<String> = checkModels(allowedModels)
 
-    /** Named Claude accounts allowed by the guard. An empty set selects the default route. */
-    val allowedAccounts: Set<String> = allowedAccounts.toSet().also { accounts ->
+    /**
+     * Named Claude accounts allowed by the guard. A [ClaudeAccountAllowlist] is kept by reference so an account registered on the
+     * settings screen reaches the guard without a restart; any other set is copied, as before.
+     */
+    val allowedAccounts: Set<String> = allowedAccounts.let { accounts ->
+        if (accounts is ClaudeAccountAllowlist) accounts else accounts.toSet()
+    }.also { accounts ->
         if (accounts.any { !DockerPatterns.ACCOUNT.matches(it) }) {
             throw K8sSpecException("allowedAccounts contains an invalid account id")
         }

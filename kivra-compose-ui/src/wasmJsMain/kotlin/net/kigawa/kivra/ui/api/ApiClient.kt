@@ -38,10 +38,7 @@ import net.kigawa.kivra.ui.submitResultOfSuccess
 
 @Serializable private class SubmitSelfDevRequest(val title: String, val body: String?, val idempotencyKey: String, val projectId: String)
 
-/** `POST /api/selfdev/goals` の本文(server `SubmitGoalRequest`)。projectId は必須。 */
-@Serializable private class SubmitGoalRequest(val title: String, val body: String?, val idempotencyKey: String, val projectId: String)
-
-/** 投入の応答のうち使う値。Run の投入は runId、Goal の投入は taskId(どちらも状態の state を持つ)。 */
+/** 投入の応答のうち使う値。Run の投入は runId、Task の投入は taskId(どちらも状態の state を持つ)。 */
 @Serializable private class SubmitReply(val runId: String? = null, val taskId: String? = null, val state: String? = null)
 
 /** 書き込みの応答。[status] は HTTP のステータス(204 は本文なしの成功)、[text] は本文。 */
@@ -130,9 +127,9 @@ object ApiClient {
     suspend fun getRun(runId: String): ApiRun =
         getJson("/api/runs/${percentEncode(runId)}")
 
-    /** 開発目標の詳細。`GET /api/selfdev/goals/{id}`。404 は存在しない id、503 は自律運転が off。 */
-    suspend fun getGoal(taskId: String): ApiGoalDetail =
-        getJson("/api/selfdev/goals/${percentEncode(taskId)}")
+    /** Task の詳細。`GET /api/selfdev/tasks/{id}`。404 は存在しない id、503 は自律運転が off。 */
+    suspend fun getTask(taskId: String): ApiTaskDetail =
+        getJson("/api/selfdev/tasks/${percentEncode(taskId)}")
 
     /** order の詳細。`GET /api/selfdev/orders/{id}`。 */
     suspend fun getOrder(orderId: String): ApiOrderDetail =
@@ -179,13 +176,6 @@ object ApiClient {
         }
         return submitRequest("/api/tasks", SubmitTaskRequest(title, idempotencyKey))
     }
-
-    /**
-     * Goal を投入する。`POST /api/projects/{projectId}/tasks`(別名。本文の projectId は path と同じ)。projectId は必須(ADR 0022)。
-     * 503 は自律運転が無効。
-     */
-    suspend fun submitGoal(title: String, body: String?, projectId: String, idempotencyKey: String): SubmitResult =
-        submitRequest(ProjectApi.goalSubmit(projectId), SubmitGoalRequest(title, body?.takeIf { it.isNotBlank() }, idempotencyKey, projectId))
 
     /**
      * 投入の共通処理。成功は 202(作成)か 200(再送)で、応答の id と state を読む。失敗は [ApiException] の status から
@@ -262,6 +252,30 @@ object ApiClient {
     /** 運用者: 今月の上限を解除する。`DELETE /api/projects/{id}/budget`、本文は空の JSON オブジェクト `{}`。 */
     suspend fun deleteProjectBudget(projectId: String) =
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}/budget", EmptyJsonBody())
+
+    suspend fun getProjectClaudeAccount(projectId: String): ApiProjectClaudeAccount =
+        getJson("/api/projects/${percentEncode(projectId)}/claude-account")
+
+    suspend fun putProjectClaudeAccount(projectId: String, accountId: String) =
+        writeWith(
+            HttpMethod.Put,
+            "/api/projects/${percentEncode(projectId)}/claude-account",
+            ProjectClaudeAccountBody(accountId),
+        )
+
+    suspend fun deleteProjectClaudeAccount(projectId: String) =
+        writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}/claude-account", EmptyJsonBody())
+
+    /** 運用者: 登録済みの Claude アカウントの一覧（V68）。 */
+    suspend fun getClaudeAccounts(): ApiClaudeAccountList = getJson("/api/claude-accounts")
+
+    /** 運用者: アカウントを登録する（同じ id は上書き）。 */
+    suspend fun putClaudeAccount(accountId: String, body: ClaudeAccountBody) =
+        writeWith(HttpMethod.Put, "/api/claude-accounts/${percentEncode(accountId)}", body)
+
+    /** 運用者: 登録したアカウントを削除する（環境変数の seed は消せない）。 */
+    suspend fun deleteClaudeAccount(accountId: String) =
+        writeWith(HttpMethod.Delete, "/api/claude-accounts/${percentEncode(accountId)}", EmptyJsonBody())
 
     /**
      * 運用者: プロジェクトのメンバーの一覧。`GET /api/projects/{id}/members`(ORDER_MANAGE。403 は運用者でない、404 は無いプロジェクト)。
@@ -348,30 +362,24 @@ object ApiClient {
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}", EmptyJsonBody())
 
     /**
-     * Goal の再計画。`POST /api/selfdev/goals/{id}/replan`、本文 `{"version": n}`(読んだ version)。BLOCKED で計画の失敗のときだけ。
-     * 409 は状態・version の競合、403 は権限(GOAL_WRITE)、503 は自律運転が無効。
-     */
-    suspend fun replanGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/goals/${percentEncode(taskId)}/replan", VersionRequest(version))
-
-    /**
      * order の作成(ルートの order)。`POST /api/projects/{projectId}/orders`(別名)、本文 `{title, policy, maxCycles, projectId}`。
      * 冪等キーは送らない(サーバーの本文は厳密で、知らないフィールドは 400 になる)。ルートは複数作れる(2 つ目も受け付ける。ADR 0015 追補 2026-11-11)。
      */
     suspend fun createOrder(title: String, policy: String, maxCycles: Int, projectId: String, assigneeId: String? = null) =
         postWrite(ProjectApi.orderCreate(projectId), CreateOrderBody(title, policy, maxCycles, projectId, assigneeId))
 
-    /**
-     * 呼び出し者の役割と権限。`GET /api/selfdev/me`。どの運用者にも 200 で返る。失敗は [ApiException]
-     * (呼び出し側は [net.kigawa.kivra.ui.CallerPermissions.UNKNOWN] として扱う)。
-     * 旧 UI の loadMe と同じく quiet。401 でもセッション切れの案内は出さない。
-     */
+    /** order の担当を設定する(null で解除)。`PUT`/`DELETE /api/projects/{projectId}/orders/{orderId}/assignee`(ADR 0024)。 */
     suspend fun setOrderAssignee(projectId: String, orderId: String, assigneeId: String?) {
         val path = "/api/projects/${percentEncode(projectId)}/orders/${percentEncode(orderId)}/assignee"
         if (assigneeId == null) writeWith(HttpMethod.Delete, path, EmptyJsonBody())
         else writeWith(HttpMethod.Put, path, OrderAssigneeBody(assigneeId))
     }
 
+    /**
+     * 呼び出し者の役割と権限。`GET /api/selfdev/me`。どの運用者にも 200 で返る。失敗は [ApiException]
+     * (呼び出し側は [net.kigawa.kivra.ui.CallerPermissions.UNKNOWN] として扱う)。
+     * 旧 UI の loadMe と同じく quiet。401 でもセッション切れの案内は出さない。
+     */
     suspend fun getMe(): ApiMe = getJson("/api/selfdev/me", quiet = true)
 
     /**
@@ -393,13 +401,6 @@ object ApiClient {
         } catch (e: Exception) {
             false
         }
-
-    /**
-     * Goals (= selfdev tasks). [projectId] が null なら `GET /api/selfdev/goals`、あれば別名 `GET /api/projects/{id}/tasks`。
-     * 503 `AUTOPILOT_DISABLED` while the autopilot is off.
-     */
-    suspend fun getGoals(projectId: String? = null): List<ApiGoal> =
-        getJson(ProjectApi.goals(projectId))
 
     /** Orders. [projectId] が null なら `GET /api/selfdev/orders`、あれば別名 `GET /api/projects/{id}/orders`。503 while the autopilot is off. */
     suspend fun getOrders(projectId: String? = null): List<ApiOrder> =
@@ -458,20 +459,6 @@ object ApiClient {
         postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/reject", EmptyJsonBody())
 
     /**
-     * 開発目標(Task)の承認。`POST /api/selfdev/tasks/{id}/approve`、本文 `{"version": n}`(読んだ version)。
-     * 409 は version の競合または状態の不整合、403 は権限(GOAL_WRITE)。計画の親タスク(revision > 0)は 409。
-     */
-    suspend fun approveGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/tasks/${percentEncode(taskId)}/approve", VersionRequest(version))
-
-    /**
-     * 開発目標(Task)の見送り(却下)。`POST /api/selfdev/tasks/{id}/reject`、本文 `{"version": n}`。
-     * 状態は SKIPPED になる。理由は取らない(app.js の「見送る」と同じ)。
-     */
-    suspend fun rejectGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/tasks/${percentEncode(taskId)}/reject", VersionRequest(version))
-
-    /**
      * 失敗・解放されたタスクの再投入。`POST /api/selfdev/tasks/{id}/requeue`、本文 `{"version": n}`。新しい Run が 1 つ作られる(費用が発生する)。
      * 409 は version の競合、再投入できない状態、または計画が決着済み。403 は権限(GOAL_WRITE)。
      */
@@ -526,6 +513,39 @@ object ApiClient {
      */
     suspend fun cancelOrderStopRequest(requestId: String) =
         postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/cancel", EmptyJsonBody())
+
+    /**
+     * Task への依頼の一覧(ADR 0025)。`GET /api/projects/{id}/requests`。自分の依頼と、判断者なら他人の PENDING も含む
+     * (サーバーが最大 50 件に絞る)。未分類には依頼が無いので呼ばない。
+     */
+    suspend fun getTaskRequests(projectId: String): List<ApiTaskRequest> =
+        getJson(ProjectApi.taskRequests(projectId))
+
+    /**
+     * 依頼の作成。`POST /api/projects/{id}/requests`、本文 `{"title": "...", "idempotencyKey": "..."}`。
+     * 201 は新しい依頼、200 は同じキーの再送(同じ依頼)。409 は同じキーを違う内容(題名)で使ったとき。
+     * 403 は権限(REQUEST_SUBMIT)。
+     */
+    suspend fun submitTaskRequest(projectId: String, title: String, idempotencyKey: String) =
+        postWrite(ProjectApi.taskRequests(projectId), SubmitTaskRequestBody(title, idempotencyKey))
+
+    /**
+     * 依頼の承認。`POST /api/projects/{id}/requests/{rid}/approve`、本文 `{}`。承認すると依頼者の Run が 1 本できる。
+     * 403 は権限(REQUEST_DECIDE)か自分の依頼、409 は PENDING でない(既に判断済み)。
+     */
+    suspend fun approveTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "approve"), EmptyJsonBody())
+
+    /** 依頼の却下。`POST .../{rid}/reject`、本文 `{"reason": "..."}`(理由は省略できる)。 */
+    suspend fun rejectTaskRequest(projectId: String, requestId: String, reason: String? = null) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "reject"), RejectTaskRequestBody(reason?.takeIf { it.isNotBlank() }))
+
+    /**
+     * 自分の依頼の取り消し。`POST .../{rid}/cancel`、本文 `{}`。取消は依頼者だけ(PENDING の間だけ)。
+     * 他人の依頼は 404、PENDING でなければ 409。
+     */
+    suspend fun cancelTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "cancel"), EmptyJsonBody())
 
     /**
      * 書き込みの共通処理。2xx 以外は [ApiException](HTTP ステータス付き)を投げる。通信の失敗は status を null にした [ApiException]。
@@ -660,12 +680,8 @@ object ApiClient {
         postWrite(releasePath(runId, kind), ReasonRequest(reason))
 
     /**
-     * Goal(Task)の中止。`POST /api/selfdev/goals/{id}/stop`、本文 `{"version": n, "reason": "..."}`(読んだ version)。
-     * 理由はサーバーが保存もログもしない。409 は状態・version の競合、503 は自律運転が無効、403 は権限(GOAL_STOP)。
+     * 日次予算の設定・解除(運用者)。`PUT`/`DELETE /api/admin/budget/daily`。403 は権限(BUDGET_OVERRIDE)。
      */
-    suspend fun stopGoal(taskId: String, version: Long, reason: String) =
-        postWrite("/api/selfdev/goals/${percentEncode(taskId)}/stop", StopGoalRequest(version, reason))
-
     suspend fun setDailyLimit(jpy: String) =
         writeWith(HttpMethod.Put, "/api/admin/budget/daily", SetDailyLimitRequest(jpy))
 
@@ -876,7 +892,6 @@ object ApiClient {
 
 @Serializable private class ReasonRequest(val reason: String)
 
-@Serializable private class StopGoalRequest(val version: Long, val reason: String)
 
 @Serializable private class VersionRequest(val version: Long)
 
@@ -888,6 +903,8 @@ object ApiClient {
 
 /** 今月の予算の設定の本文(server `ProjectBudgetInput`)。上限は円の整数、警告の基準は 0 より大きく 1 以下。 */
 @Serializable private class ProjectBudgetBody(val monthlyLimitJpy: Long, val softRatio: Double)
+
+@Serializable private class ProjectClaudeAccountBody(val accountId: String)
 
 @Serializable private class DrainBody(val targetProjectId: String)
 
@@ -902,6 +919,12 @@ object ApiClient {
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
 @Serializable private class EmptyJsonBody
+
+/** 依頼の作成の本文(server `SubmitRequestRequest`)。フィールドは厳密に検査されるので、path の projectId は送らない。 */
+@Serializable private class SubmitTaskRequestBody(val title: String, val idempotencyKey: String)
+
+/** 依頼の却下の本文(server `RejectRequestRequest`)。理由は省略できる。 */
+@Serializable private class RejectTaskRequestBody(val reason: String?)
 
 /** 担当の作成の本文(server `CreateAssigneeRequest`)。 */
 @Serializable private class CreateAssigneeBody(val displayName: String, val role: String)
@@ -925,6 +948,5 @@ private data class ApiMemoryList(val items: List<ApiMemory>)
 /** `POST /api/projects/{id}/chat` の本文(server `ChatSendMessageRequest`)。 */
 @Serializable
 private class ChatSendMessageRequest(val content: String, val title: String)
-
 
 @Serializable private class OrderAssigneeBody(@kotlinx.serialization.SerialName("assignee_id") val assigneeId: String)

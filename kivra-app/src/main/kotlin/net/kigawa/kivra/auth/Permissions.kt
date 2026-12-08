@@ -11,17 +11,14 @@ package net.kigawa.kivra.auth
 enum class Role { ADMIN, OPERATOR, APPROVER, AI, VIEWER, AI_APPROVER }
 
 enum class Permission {
-    /** Orders, goals, runs, memory, `/me`, MCP reads. */
+    /** Orders, tasks, runs, memory, `/me`, MCP reads. */
     READ,
 
     /**
-     * Reads that carry the operators' own text: a Goal's title, the memory. Split from [READ] so that an AI, which cannot read them today,
+     * Reads that carry the operators' own text: a task's title, the memory. Split from [READ] so that an AI, which cannot read them today,
      * does not gain them when the table is enforced (ADR 0020, "why the split").
      */
     READ_TEXT,
-
-    /** Stop a running Goal (`kivra_goal_stop`, the Goal stop route). An AI is refused today, so only ADMIN and OPERATOR have it. */
-    GOAL_STOP,
 
     /** Create an order, start a cycle, pause, resume, change settings. */
     ORDER_MANAGE,
@@ -29,7 +26,7 @@ enum class Permission {
     /** Assign an order to a project member (ADR 0024). */
     ORDER_ASSIGN,
 
-    /** Request a stop (REST and `kivra_goal_stop`). */
+    /** Request a stop of an order (REST and `kivra_order_request_stop`). */
     STOP_REQUEST,
 
     /** Approve or reject a stop request. ADMIN (a human) and APPROVER have it; the requester must still differ from the approver. */
@@ -41,7 +38,7 @@ enum class Permission {
      */
     STOP_DECIDE_AUTO,
 
-    /** Submit a goal, approve a plan or task, write memory. */
+    /** Approve a task, write memory. */
     GOAL_WRITE,
 
     /** `kivra_selfdev_start`, and the Task API's submit and cancel. */
@@ -52,26 +49,32 @@ enum class Permission {
 
     /** Create, re-role, bind and disable assignees. */
     ASSIGNEE_MANAGE,
+
+    /** Submit a request for a Task (ADR 0025) and cancel one's own. Held by the roles that may submit a Task (SPEND_START). */
+    REQUEST_SUBMIT,
+
+    /** Approve or reject a Task request (ADR 0025). The requester must still differ from the decider. ADMIN and APPROVER hold it. */
+    REQUEST_DECIDE,
 }
 
 private val OPERATOR_PERMISSIONS = setOf(
     Permission.READ,
     Permission.READ_TEXT,
-    Permission.GOAL_STOP,
     Permission.ORDER_MANAGE,
     Permission.ORDER_ASSIGN,
     Permission.STOP_REQUEST,
     Permission.GOAL_WRITE,
     Permission.SPEND_START,
     Permission.BUDGET_OVERRIDE,
+    Permission.REQUEST_SUBMIT,
 )
 
 /** The fixed table. The database holds only assignees, roles and bindings, never this. */
 val ROLE_PERMISSIONS: Map<Role, Set<Permission>> = mapOf(
-    Role.ADMIN to (OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.ASSIGNEE_MANAGE),
+    Role.ADMIN to (OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.ASSIGNEE_MANAGE + Permission.REQUEST_DECIDE),
     Role.OPERATOR to OPERATOR_PERMISSIONS,
-    Role.APPROVER to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.STOP_DECIDE),
-    Role.AI to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.SPEND_START),
+    Role.APPROVER to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.STOP_DECIDE, Permission.REQUEST_DECIDE),
+    Role.AI to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.SPEND_START, Permission.REQUEST_SUBMIT),
     Role.VIEWER to setOf(Permission.READ),
     Role.AI_APPROVER to setOf(Permission.STOP_DECIDE_AUTO, Permission.READ),
 )
@@ -218,7 +221,11 @@ class PermissionService(
         !legacyAdmin -> NO_ACCESS
         ownerKey == aiPrincipal -> PrincipalAccess(Role.AI, LEGACY_AI_PERMISSIONS, AccessSource.ENV_AI)
         ownerKey == rootApprover ->
-            PrincipalAccess(Role.OPERATOR, OPERATOR_PERMISSIONS + Permission.STOP_DECIDE, AccessSource.LEGACY_DEFAULT)
+            PrincipalAccess(
+                Role.OPERATOR,
+                OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.REQUEST_DECIDE,
+                AccessSource.LEGACY_DEFAULT,
+            )
         else -> PrincipalAccess(Role.OPERATOR, OPERATOR_PERMISSIONS, AccessSource.LEGACY_DEFAULT)
     }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -20,6 +21,9 @@ type Config struct {
 	StaticKey     string // static-test only: fake key value, sent as x-api-key
 	WIF           WIFConfig
 	Accounts      []WIFAccount
+	// KivraURL, when set, is where the operator-registered accounts are read from (`GET /api/agent/v1/claude-accounts`).
+	// The proxy polls it and merges the result with [Accounts] (the file). Empty: the file alone.
+	KivraURL string
 }
 
 // Keep this pattern in sync with DockerPatterns.ACCOUNT.
@@ -59,6 +63,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Upstream:      strings.TrimRight(orDefault(getenv("KIVRA_PROXY_ANTHROPIC_UPSTREAM"), defaultUpstream), "/"),
 		AllowlistFile: orDefault(getenv("KIVRA_PROXY_ALLOWLIST_FILE"), defaultAllowlist),
 		StaticKey:     getenv("KIVRA_PROXY_STATIC_TEST_KEY"),
+		KivraURL:      strings.TrimRight(getenv("KIVRA_PROXY_KIVRA_URL"), "/"),
 		WIF: WIFConfig{
 			KeycloakTokenURL:  orDefault(getenv("KIVRA_PROXY_KEYCLOAK_TOKEN_URL"), defaultKeycloakToken),
 			KeycloakClientID:  orDefault(getenv("KIVRA_PROXY_KEYCLOAK_CLIENT_ID"), defaultClientID),
@@ -106,6 +111,12 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return c, err
 		}
 		c.Accounts = accounts
+	}
+	if c.KivraURL != "" {
+		u, err := url.Parse(c.KivraURL)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return c, errors.New("KIVRA_PROXY_KIVRA_URL must be an http(s) URL")
+		}
 	}
 	return c, nil
 }

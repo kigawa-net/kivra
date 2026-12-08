@@ -9,6 +9,7 @@ import net.kigawa.kivra.db.ActiveSelfDevLimitException
 import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectRepository
+import net.kigawa.kivra.db.REQUEST_RUN_KEY_PREFIX
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.routes.MAX_IDEMPOTENCY_KEY_CODE_POINTS
 import net.kigawa.kivra.routes.MAX_TASK_BODY_CODE_POINTS
@@ -87,6 +88,10 @@ class McpWriteTools(
             ?: throw InvalidParamsException("title must be 1-200 characters without control characters")
         val key = validatedText(args.requiredString("idempotency_key"), MAX_IDEMPOTENCY_KEY_CODE_POINTS)
             ?: throw InvalidParamsException("idempotency_key must be 1-128 characters without control characters")
+        // The prefix belongs to the Runs of approval requests (ADR 0025 section 3): a self-development key may not collide with them.
+        if (key.startsWith(REQUEST_RUN_KEY_PREFIX)) {
+            throw InvalidParamsException("idempotency_key must not start with $REQUEST_RUN_KEY_PREFIX")
+        }
         val rawBody = args.optionalString("body")
         val body = rawBody?.let { validatedBody(it) }
         if (rawBody != null && body == null && rawBody.isNotBlank()) {

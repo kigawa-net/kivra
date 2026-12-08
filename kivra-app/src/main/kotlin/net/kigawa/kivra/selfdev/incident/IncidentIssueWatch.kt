@@ -107,6 +107,14 @@ class IncidentIssueWatch(
             if (count >= threshold) Incident(code, reason, count) else null
         }.toMutableList()
         if (source.breakerOpen()) incidents += Incident(IncidentCode.BREAKER_OPEN, REASON_NONE, 1)
+        // The FX rate's age stops every USD call (design 13 B2). The fx-refresh workflow keeps it fresh; a failed one
+        // (e.g. a missing manifest token) leaves this as the operator's signal, before and while self-development stalls.
+        if (source.fxExpired()) incidents += Incident(IncidentCode.FX_EXPIRED, REASON_NONE, 1)
+        // ADR 0030: a red main after an automatic merge. The post-merge watch has already paused the merge and the intake.
+        val redMain = source.mainCiRed(since)
+        if (redMain.count > 0) {
+            incidents += Incident(IncidentCode.MAIN_CI_RED, IncidentCode.MAIN_CI_RED.name, redMain.count, redMain.latestSha)
+        }
         return incidents.sortedWith(compareBy({ it.code.ordinal }, { it.reason }))
     }
 

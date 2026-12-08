@@ -299,3 +299,20 @@ PR-D3 の「残り」のうち、MCP の読み取り、集計、旧ルートの�
 - **UI。** 自己開発の投入(`ProjectApi.runSubmit`)は、ULID のプロジェクトでは別名 `POST /api/projects/{id}/runs` を使う。未分類は別名が ULID 専用なので旧ルート(サーバーは 400)のまま。画面の「タスク」は従来どおり `GET /api/runs?projectId=`(Task API)を読むので変更はない。
 - **テスト。** `SelfDevRoutesTest`: 別名の投入(body なしで作られ、旧ルートの同じキーで replay される)、body の projectId 不一致は 400・存在しない project は 404 で何も作られない、一覧の絞り込みと旧ルートの `Deprecation` の有無(全体・unassigned・不正値には付かない)、401。`ProjectScopedRoutesTest`: 全体・unassigned・不正値の旧 GET に `Deprecation` が付かないこと(旧テンプレートの期待を更新)。`RolesCoverageArchitectureTest` の表に 2 行。`ProjectApiPathTest` に `runSubmit` のテスト。
 - **構造テストの注意。** `RolesCoverageArchitectureTest` は、登録の本文を次の登録の手前までとして読む。最後の登録は EOF までを読むので、最後に置いた登録の権限の判定が後ろの関数の `Permission` を拾う。`listSelfDevRuns` は `submitSelfDevRun` より前に置いている(この順序を変えると GET の表と一致しなくなる)。
+
+## 追補 2026-11-25: ゲートは V52 以降をすべて止める
+
+- **副作用。** PR-F のゲート(`runMigrations`)は `target = 51` までを適用した後、NULL が 1 件でも残れば `return` する。Flyway は版の順にしか適用できないので、保留されるのは V52 だけでなく V52 から最新(この時点で V61)までのすべてである。ゲートの判定条件は変えていない。
+- **壊れる機能の例。** Pod は落ちないが、後の版の表を参照する SQL が失敗する。`selfdev_order_assignments`(V61、ADR 0024)を使う order の一覧・詳細、V55〜V57 のチャット、V59 の `plan_state_store`、V60 の `split_proposals`。
+- **検知。** 起動ログの `project scope contract held at V51 ... V52 and every later migration ... are NOT applied`(警告)。`SELECT version, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 3;` の最大が 51 のまま。
+- **対処。** runbook 4.20 の手順(NULL の件数確認、backfill のドライラン、backfill、旧版の Pod 停止、新版の起動)。NULL が 0 になれば、次の起動で V52〜最新がまとめて適用される。
+- **警告ログの文言。** 上の影響が分かるように改めた(挙動の変更なし)。マイグレーション V1〜V61 は編集していない。
+
+## 追補 2026-11-25(2): ゲートの恒久策は「現状維持」とする
+
+- **結論。** ゲート(`target = 51` で止める)は変えない。保留中は後続が止まるという副作用を受け入れ、runbook 4.20 の backfill で解除する運用を続ける。この追補は検討の記録で、コードもデータも変えない。
+- **Flyway では飛ばせない(事実)。** 使っているのは Flyway 10.20.1。`outOfOrder(true)` は既に有効だが、これは「適用済みの最大より小さい版が後から見つかったとき適用する」ためのもので、保留中の版を飛ばして新しい版だけを適用することはできない。`ignoreMigrationPatterns` は検証の対象を変えるだけで、適用はしない。
+- **保留中の版を「適用済み」に見せる案(却下)。** `flyway_schema_history` に手で行を入れる、または `repair()` で辻褄を合わせれば V53 以降は適用できる。ただし適用の記録を実際のスキーマと食い違わせるので、以後の検証(チェックサム、版の順序)が意味を失う。失敗を隠す手段として使わない。
+- **V52 を条件付き SQL にする案(却下)。** NULL が無いときだけ `NOT NULL` を適用する SQL に書き換えればゲートは要らなくなるが、V52 は dev で適用済みなので、書き換えるとチェックサム不一致になる(`repair()` が要る)。また MariaDB と H2 で条件付き DDL の書き方が違い、テストの再現性が落ちる。
+- **今後の規則。** contract 系(NOT NULL、型の変更、列の削除)のマイグレーションは、データが整っている前提で置く。整っていない可能性があるなら、ゲートで全体を止めるのではなく expand-only(列の追加と backfill だけ)に留め、contract はデータが整ってから別の版で行う。これで「1 つの contract が後続すべてを巻き添えにする」形を増やさない。
+- **再検討の条件。** 未所属行が運用で解消できないまま残る、または contract 系のマイグレーションを複数重ねる必要が出たとき。

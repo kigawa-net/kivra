@@ -5,6 +5,7 @@ import net.kigawa.kivra.core.DevelopmentRunState
 import net.kigawa.kivra.core.RunId
 import net.kigawa.kivra.core.patch.PatchPolicy
 import net.kigawa.kivra.core.patch.PatchPolicyConfig
+import net.kigawa.kivra.memory.CitationTags
 import net.kigawa.kivra.core.patch.PatchSet
 import net.kigawa.kivra.db.CodingAttempt
 import net.kigawa.kivra.db.CodingAttemptRepository
@@ -72,6 +73,17 @@ class CodingRuntimeService(
     private val cost: CodingCostPort,
     private val policyConfig: PatchPolicyConfig = PatchPolicyConfig(),
     private val config: CodingRuntimeConfig = CodingRuntimeConfig(),
+    private val projectClaudeAccount: (projectId: String) -> String? = { null },
+    /**
+     * The reference-data block of the run (from Working Memory), or null. Read at the claim, so the agent gets the memory that was
+     * assembled for this run. The default sends nothing, as a kivra without memory did.
+     */
+    private val memoryOf: (runId: String) -> String? = { null },
+    /**
+     * Where the citation tags of an accepted summary are reported (design #6 section 5.3, T-CITE-1). The report holds counts only;
+     * null records nothing. A failure never refuses the result.
+     */
+    private val citations: CitationSink? = null,
 ) {
     private val policy = PatchPolicy(policyConfig)
 
@@ -125,8 +137,13 @@ class CodingRuntimeService(
             val title = tasks.title(run)?.takeIf { it.isNotBlank() } ?: continue
             // The Run's project has its own limit (ADR 0022 PR-E). A refusal holds this attempt only: Runs of other projects still go on.
             if (run.projectId != null && cost.claimDenial(run.projectId) != null) continue
+            val claudeAccount = run.projectId?.let(projectClaudeAccount)
             val claimed = attempts.claim(attemptId, agentId, config.leaseTtl)
-            if (claimed is CodingAttemptResult.Ok) return CodingClaimOutcome.Claimed(inputFor(claimed.attempt, title, run.taskBody))
+            if (claimed is CodingAttemptResult.Ok) {
+                return CodingClaimOutcome.Claimed(
+                    inputFor(claimed.attempt, title, run.taskBody, claudeAccount, memoryOf(claimed.attempt.runId)),
+                )
+            }
         }
         return CodingClaimOutcome.NothingToClaim
     }
@@ -193,8 +210,10 @@ class CodingRuntimeService(
                 attempts.recordResultRejected(attemptId, agentId, codes)
                 CodingSubmitOutcome.Rejected(verdict.reasons, verdict.policyReasons)
             }
-            is CodingResultValidator.Verdict.Accepted ->
+            is CodingResultValidator.Verdict.Accepted -> {
+                reportCitations(current.runId, result.summary)
                 store(attemptId, agentId, generation, result, verdict.patch, verdict.digest, reported = usage != null, projectId = projectId)
+            }
         }
     }
 
@@ -316,7 +335,13 @@ class CodingRuntimeService(
         }
     }
 
-    private fun inputFor(attempt: CodingAttempt, title: String, body: String?): CodingInput = CodingInput(
+    private fun inputFor(
+        attempt: CodingAttempt,
+        title: String,
+        body: String?,
+        claudeAccount: String?,
+        memory: String?,
+    ): CodingInput = CodingInput(
         runId = attempt.runId,
         attemptId = attempt.attemptId,
         leaseGeneration = attempt.leaseGeneration,
@@ -334,15 +359,42 @@ class CodingRuntimeService(
             trust = Trust.UNTRUSTED,
             truncated = body != null && TaskBodyText.isTruncated(body),
         ),
+        memory = UntrustedText(
+            origin = "memory_reference",
+            value = memory.orEmpty().take(MAX_MEMORY_CHARS),
+            trust = Trust.UNTRUSTED,
+            truncated = (memory?.length ?: 0) > MAX_MEMORY_CHARS,
+        ),
         limits = limits,
         allowedPathPatterns = policyConfig.allowedPathPatterns,
         deniedPathPatterns = policyConfig.deniedPathPatterns,
+        claudeAccount = claudeAccount,
     )
+
+    /**
+     * Counts the citation tags of [summary] and how many of them were served to this run (they appear in the memory block the agent
+     * received). Ids, counts and the fixed codes only; the summary itself is never stored or logged.
+     */
+    private fun reportCitations(runId: String, summary: String) {
+        val sink = citations ?: return
+        try {
+            val tags = CitationTags.extract(summary)
+            if (tags.isEmpty()) return
+            val served = memoryOf(runId).orEmpty()
+            val hits = tags.count { served.contains(it.value) }
+            sink.record(runId, CitationReport(total = tags.size, served = hits, unknown = tags.size - hits))
+        } catch (e: Exception) {
+            logger.warn("coding citations not recorded: exception={}", e.javaClass.simpleName)
+        }
+    }
 
     companion object {
         private val logger = LoggerFactory.getLogger(CodingRuntimeService::class.java)
         private val BASE_SHA = Regex("^[0-9a-f]{40}([0-9a-f]{24})?$")
         const val MAX_TASK_CHARS = 2_000
+
+        /** The most memory text sent to one agent (the same order as the task body). */
+        const val MAX_MEMORY_CHARS = 8_000
         const val REASON_ORPHANED = "CODING_ORPHANED"
         const val REASON_QUEUE_EXPIRED = "CODING_QUEUE_EXPIRED"
         private const val MAX_LOGGED_CHARS = 200

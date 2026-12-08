@@ -16,6 +16,7 @@ import net.kigawa.kivra.db.ActiveSelfDevLimitException
 import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectRepository
+import net.kigawa.kivra.db.REQUEST_RUN_KEY_PREFIX
 import net.kigawa.kivra.db.SELF_DEV_TASK_PREFIX
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.github.GitHubPort
@@ -194,6 +195,11 @@ private suspend fun submitSelfDevRun(deps: SelfDevRouteDeps, call: ApplicationCa
     val key = validatedText(request.idempotencyKey, MAX_IDEMPOTENCY_KEY_CODE_POINTS)
     if (title == null || key == null) {
         call.respond(HttpStatusCode.BadRequest, SelfDevError("title must be 1-200 characters and idempotencyKey 1-128 characters, without control characters"))
+        return
+    }
+    // The prefix belongs to the Runs of approval requests (ADR 0025 section 3): a self-development key may not collide with them.
+    if (key.startsWith(REQUEST_RUN_KEY_PREFIX)) {
+        call.respond(HttpStatusCode.BadRequest, SelfDevError("idempotencyKey must not start with $REQUEST_RUN_KEY_PREFIX"))
         return
     }
     // A blank body is the same as none. A non-blank body that fails the rules is a 400, and nothing is stored.

@@ -81,7 +81,7 @@ class NodeNavigationTest {
         assertFalse(children.isSelectedBy(Route.OperationDetail("child", "other")))
         assertFalse(children.isSelectedBy(Route.OperationDetail("child", "parent", NodeKind.PROJECT)))
         assertTrue(sidebarSections().single().items.single { it.dest == NavDestination.Projects }
-            .isSelectedBy(Route.ProjectChooser(NavDestination.Goals)))
+            .isSelectedBy(Route.ProjectChooser(NavDestination.Tasks)))
     }
 
     @Test

@@ -6,6 +6,7 @@ import net.kigawa.kivra.auth.RefreshingJwkProvider
 import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
+import net.kigawa.kivra.db.TaskRequestRepository
 import net.kigawa.kivra.github.RepoRef
 import net.kigawa.kivra.routes.PermissionGuard
 import net.kigawa.kivra.routes.legacyPermissionGuard
@@ -18,7 +19,7 @@ import net.kigawa.kivra.routes.legacyPermissionGuard
  * switch: while it is off, the write tool is not listed, and a call is refused with a fixed reason. [maxActiveSelfDev] is the cap of
  * concurrent self-development runs, the same value the REST submission uses. [orders] is set only while the self-development orders are on
  * (ADR 0015); the order tools are then registered ([McpOrderTools]). [guard] is the REST routes' permission guard (ADR 0020 PR 3d). Without
- * it the roles are off: the guard of today's rules, with the AI principal of [orders] or [goals]. [tokenAuth] is the entrance for
+ * it the roles are off: the guard of today's rules, with the AI principal of [orders] or [tasks]. [tokenAuth] is the entrance for
  * an assignee's API token (ADR 0020 addendum, T2); null (the default) leaves it off.
  */
 fun buildMcpRouteDeps(
@@ -30,19 +31,23 @@ fun buildMcpRouteDeps(
     selfDevEnabled: Boolean = false,
     maxActiveSelfDev: Int = 1,
     orders: McpOrderDeps? = null,
-    /** The tasks of the cycle tree ([McpTaskTools], ADR 0019). Set only while the autopilot is on; registered with the Goal read flag. */
+    /** The tasks of the cycle tree ([McpTaskTools], ADR 0019). Set only while the autopilot is on; registered with the task read flag. */
     tasks: SelfDevOperatorRepository? = null,
     guard: PermissionGuard? = null,
     tokenAuth: McpTokenAuth? = null,
     /** The projects a write tool may assign a run to (ADR 0022). Required while the MCP write switch is on. */
     projects: ProjectRepository? = null,
+    /**
+     * The requests of ADR 0025 (`kivra_task_request_submit` and `kivra_task_request_list`). Set only while the Task API answers, the same
+     * condition as the REST request routes. The submit follows the write switch; the list is always registered while it is set.
+     */
+    requests: TaskRequestRepository? = null,
 ): McpRouteDeps? {
     if (!settings.enabled) return null
     val oidc = OidcJwtConfig.fromEnv(env).copy(audience = checkNotNull(settings.audience))
     // The one guard of the routes and of the order tools (the project check of a creation). Without [guard], the roles are off.
     val permissionGuard = guard ?: legacyPermissionGuard(orders?.aiPrincipal)
     // The order tools are registered only while the orders are on ([orders] is null otherwise).
-    // Goal tools temporarily removed pending Task model migration (V40).
     val tools = McpRunTools(runs, targetRepo).tools() +
         (if (settings.writeEnabled) {
             McpWriteTools(runs, selfDevEnabled, maxActiveSelfDev, requireNotNull(projects) { "projects is required when the MCP writes are on" }).tools()
@@ -53,7 +58,13 @@ fun buildMcpRouteDeps(
         // The requeue (ADR 0015 amendment 2026-11-18), and the approve, skip and replan (amendment 2026-11-19) need the write switch and the
         // autopilot, as the REST routes need the autopilot.
         (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it).tools() } ?: emptyList() else emptyList()) +
-        (if (settings.goalReadEnabled) tasks?.let { McpTaskTools(it, settings.goalTextEnabled).tools() } ?: emptyList() else emptyList())
+        (if (settings.taskReadEnabled) tasks?.let { McpTaskTools(it, settings.taskTextEnabled).tools() } ?: emptyList() else emptyList()) +
+        // The request tools of ADR 0025. The submit follows the write switch; the list answers while the requests exist.
+        (requests?.let { requestRepo ->
+            val requestProjects = requireNotNull(projects) { "projects is required with the request tools" }
+            val all = McpRequestTools(requestRepo, requestProjects).tools()
+            if (settings.writeEnabled) all else all.filterNot { it.write }
+        } ?: emptyList())
     return McpRouteDeps(
         settings = settings,
         verifier = McpJwtVerifier(oidc, jwkProvider ?: RefreshingJwkProvider(oidc.jwksUrl), settings.agentRole),

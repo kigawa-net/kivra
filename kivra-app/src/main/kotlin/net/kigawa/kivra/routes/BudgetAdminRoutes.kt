@@ -129,6 +129,8 @@ internal fun Route.configureBudgetAdminRoutes(
     budget: BudgetPort,
     identity: TaskApiIdentity?,
     fx: FxConfig? = null,
+    /** The settings in force, so the view follows the automatic refresher. Null keeps [fx]. */
+    fxProvider: (() -> FxConfig?)? = null,
     clock: Clock = Clock.systemUTC(),
     operatorView: BudgetOperatorView? = null,
     guard: PermissionGuard = offPermissionGuard(),
@@ -164,7 +166,7 @@ internal fun Route.configureBudgetAdminRoutes(
             call.respond(HttpStatusCode.Forbidden, BudgetAdminError("forbidden"))
             return@get
         }
-        val expiry = fx?.expiry(clock)
+        val expiry = (fxProvider?.invoke() ?: fx)?.expiry(clock)
         val body = expiry?.let { FxExpiryBody(it.asOfDate.toString(), it.daysLeft, it.expired) }
         call.respond(HttpStatusCode.OK, BudgetFxResponse(body))
     }

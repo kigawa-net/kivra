@@ -74,7 +74,7 @@ class PodEntrypoint(
             input.runId,
             input.attemptId,
             fetcher.open(input),
-            TaskInput(input.title, input.body, input.truncated),
+            TaskInput(input.title, input.body, input.truncated, input.memory, input.memoryTruncated),
         )
         val exitStatus = cli.run(argv, prepared.runDir)
         val outcome: CollectOutcome = DiffCollector(workRoot, limits).collect(

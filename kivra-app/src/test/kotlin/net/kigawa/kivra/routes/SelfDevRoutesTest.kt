@@ -129,6 +129,18 @@ class SelfDevRoutesTest {
     }
 
     @Test
+    fun `the reserved request prefix is refused, so no key can collide with a request's run`() = TestDb().use { db ->
+        testApplication {
+            setUp(db, maxActive = 10)
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                submit("alice", "request:01ABC", """{"title":"t","idempotencyKey":"request:01ABC","projectId":"$projectId"}""").status,
+            )
+            assertTrue(db.runs.listTasks("alice", selfDev = true).isEmpty())
+        }
+    }
+
+    @Test
     fun `the active-run cap refuses a new submission with 429 and writes nothing - a replay is still answered`() = TestDb().use { db ->
         testApplication {
             setUp(db, maxActive = 1)

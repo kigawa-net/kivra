@@ -33,6 +33,7 @@ class KivraAgentClientTest {
         assertEquals(1800L, attempt.limits.maxRuntimeSeconds)
         assertEquals(listOf("src/**"), attempt.allowedPathPatterns)
         assertEquals(listOf(".github/**"), attempt.deniedPathPatterns)
+        assertNull(attempt.claudeAccount)
 
         val request = recorded.single()
         assertEquals("POST", request.method)
@@ -40,6 +41,49 @@ class KivraAgentClientTest {
         assertEquals(listOf("Bearer tok-1"), request.authorization)
         assertEquals("{}", request.body)
         assertTrue(request.contentType!!.startsWith("application/json"))
+    }
+
+    @Test
+    fun claimReadsClaudeAccountAndIgnoresUnknownFields() = runBlocking {
+        val body = CLAIM_BODY.replaceFirst("{", """{"claudeAccount":"repo-b","futureClaimField":true,""")
+        val result = client(synchronizedList()) { Canned(200, body) }.claim()
+        assertEquals("repo-b", assertIs<ClaimResult.Assigned>(result).attempt.claudeAccount)
+    }
+
+    @Test
+    fun claudeAccountIdsReadsTheIdList() = runBlocking {
+        val recorded = synchronizedList()
+        val ids = client(recorded) { Canned(200, """{"ids":["repo-a","repo-b"]}""") }.claudeAccountIds()
+        assertEquals(listOf("repo-a", "repo-b"), ids)
+        val request = recorded.single()
+        assertEquals("GET", request.method)
+        assertEquals("/api/agent/v1/claude-account-ids", request.path)
+    }
+
+    @Test
+    fun claudeAccountIdsWithAMissingFieldIsMalformed() = runBlocking {
+        val e = assertFailsWith<AgentApiException> {
+            client(synchronizedList()) { Canned(200, """{"accounts":[]}""") }.claudeAccountIds()
+        }
+        assertEquals(AgentApiErrorKind.MALFORMED_RESPONSE, e.kind)
+    }
+
+    @Test
+    fun claimReadsTheMemoryBlockAsUntrustedData() = runBlocking {
+        val block = "<<<KIVRA-REFERENCE-DATA b>>>\\n| use JDK 21\\n<<<END KIVRA-REFERENCE-DATA b>>>"
+        val body = CLAIM_BODY.replaceFirst("\"task\":{", "\"memory\":\"${block.replace("\\", "\\\\").replace("\"", "\\\"")}\",\"task\":{")
+        val result = client(synchronizedList()) { Canned(200, body) }.claim()
+        val task = assertIs<ClaimResult.Assigned>(result).attempt.task
+        assertEquals(block, task.memory)
+        assertEquals(false, task.memoryTruncated)
+        assertTrue(!task.toString().contains("JDK 21"), task.toString())
+    }
+
+    @Test
+    fun claimAcceptsAnExplicitNullClaudeAccount() = runBlocking {
+        val body = CLAIM_BODY.replaceFirst("{", """{"claudeAccount":null,""")
+        val result = client(synchronizedList()) { Canned(200, body) }.claim()
+        assertNull(assertIs<ClaimResult.Assigned>(result).attempt.claudeAccount)
     }
 
     @Test

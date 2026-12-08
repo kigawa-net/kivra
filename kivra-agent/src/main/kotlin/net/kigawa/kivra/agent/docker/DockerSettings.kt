@@ -3,6 +3,7 @@ package net.kigawa.kivra.agent.docker
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import net.kigawa.kivra.agent.ClaudeAccountAllowlist
 
 /**
  * A value is invalid. The message names the field only, never the value: a path, an id or a secret must not reach the journal
@@ -61,12 +62,12 @@ internal object ProxyEnv {
     fun anthropicBaseUrl(proxyUrl: String, claudeAccount: String?): String =
         proxyUrl + DockerConstants.PROXY_PATH + (claudeAccount?.let { "/$it" } ?: "")
 
-    fun isAllowedAccount(claudeAccount: String?, allowedAccounts: Set<String>): Boolean =
-        if (claudeAccount == null) allowedAccounts.isEmpty() else claudeAccount in allowedAccounts
+    fun isAllowedAccount(claudeAccount: String?, allowedAccounts: Set<String>, allowUnscopedAccount: Boolean): Boolean =
+        if (claudeAccount == null) allowUnscopedAccount else claudeAccount in allowedAccounts
 
-    fun isAllowedAnthropicBaseUrl(value: String, proxyUrl: String, allowedAccounts: Set<String>): Boolean =
-        if (allowedAccounts.isEmpty()) value == anthropicBaseUrl(proxyUrl, null)
-        else allowedAccounts.any { value == anthropicBaseUrl(proxyUrl, it) }
+    fun isAllowedAnthropicBaseUrl(value: String, proxyUrl: String, allowedAccounts: Set<String>, allowUnscopedAccount: Boolean): Boolean =
+        (allowUnscopedAccount && value == anthropicBaseUrl(proxyUrl, null)) ||
+            allowedAccounts.any { value == anthropicBaseUrl(proxyUrl, it) }
 
     fun javaToolOptions(proxyUrl: String): String = options(PROXY.matchEntire(proxyUrl), proxyUrl)
 
@@ -146,14 +147,21 @@ class DockerSettings(
     allowedImages: Set<String>,
     allowedModels: Set<String> = setOf(CliCommand.DEFAULT_MODEL),
     allowedAccounts: Set<String> = emptySet(),
+    /** Whether the guard allows the proxy route without an account ID. */
+    val allowUnscopedAccount: Boolean = allowedAccounts.isEmpty(),
 ) {
     val workRoot: Path = checkWorkRoot(workRoot)
     val allowedNetworks: Set<String> = checkNetworks(allowedNetworks)
     val allowedImages: Set<String> = checkImages(allowedImages)
     val allowedModels: Set<String> = checkModels(allowedModels)
 
-    /** Named Claude accounts allowed by the guard. An empty set selects the default route. */
-    val allowedAccounts: Set<String> = allowedAccounts.toSet().also { accounts ->
+    /**
+     * Named Claude accounts allowed by the guard. A [ClaudeAccountAllowlist] is kept by reference so an account registered on the
+     * settings screen reaches the guard without a restart; any other set is copied, as before.
+     */
+    val allowedAccounts: Set<String> = allowedAccounts.let { accounts ->
+        if (accounts is ClaudeAccountAllowlist) accounts else accounts.toSet()
+    }.also { accounts ->
         if (accounts.any { !DockerPatterns.ACCOUNT.matches(it) }) {
             throw DockerSpecException("allowedAccounts contains an invalid account id")
         }

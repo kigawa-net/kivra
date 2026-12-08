@@ -90,7 +90,7 @@ class IncidentFixWatch(
     }
 
     private fun submit(row: FixRow, attempts: Int) {
-        val text = renderIncidentFixTask(row.incidentCode, row.reasonCode, row.issueNumber, row.fingerprint)
+        val text = renderIncidentFixTask(row.incidentCode, row.reasonCode, row.issueNumber, row.fingerprint, store.incidentDetail(row.fingerprint))
         val rootId = try {
             tasks.submit(row.fingerprint, text.title, text.body)
         } catch (e: Exception) {

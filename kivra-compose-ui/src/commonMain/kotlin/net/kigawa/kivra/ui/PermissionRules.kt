@@ -14,7 +14,6 @@ import net.kigawa.kivra.ui.api.ApiMe
 enum class SelfDevPermission {
     READ,
     READ_TEXT,
-    GOAL_STOP,
     ORDER_MANAGE,
     ORDER_ASSIGN,
     STOP_REQUEST,
@@ -24,6 +23,8 @@ enum class SelfDevPermission {
     SPEND_START,
     BUDGET_OVERRIDE,
     ASSIGNEE_MANAGE,
+    REQUEST_SUBMIT,
+    REQUEST_DECIDE,
 }
 
 /**
@@ -36,9 +37,6 @@ enum class GatedOperation(val permission: SelfDevPermission) {
     /** 開発目標(Task)の承認・見送り(app.js: can('GOAL_WRITE') / サーバー: task_approve・task_reject)。 */
     APPROVE_GOAL(SelfDevPermission.GOAL_WRITE),
 
-    /** 開発目標の中止(app.js: can('GOAL_STOP') / サーバー: goal_stop)。 */
-    STOP_GOAL(SelfDevPermission.GOAL_STOP),
-
     /** Run の解放(app.js: can('BUDGET_OVERRIDE') / サーバー: selfdev_release・selfdev_release_unbound_pr)。 */
     RELEASE_RUN(SelfDevPermission.BUDGET_OVERRIDE),
 
@@ -48,18 +46,12 @@ enum class GatedOperation(val permission: SelfDevPermission) {
     /** Task の投入(サーバー: /api/tasks と /api/selfdev/tasks の submit は SPEND_START。app.js は出し分けていない)。 */
     SUBMIT_TASK(SelfDevPermission.SPEND_START),
 
-    /** Goal の投入(app.js: can('GOAL_WRITE') で goal-form を出す / サーバー: POST /api/selfdev/goals は GOAL_WRITE)。 */
-    SUBMIT_GOAL(SelfDevPermission.GOAL_WRITE),
-
     /** プロジェクトの作成(サーバー: project_create は ORDER_MANAGE。プロジェクトの画面の作成フォームを出す)。 */
     CREATE_PROJECT(SelfDevPermission.ORDER_MANAGE),
 
     /** order の作成(app.js: can('ORDER_MANAGE') で order-create を出す / サーバー: order.create は ORDER_MANAGE)。 */
     CREATE_ORDER(SelfDevPermission.ORDER_MANAGE),
     ASSIGN_ORDER(SelfDevPermission.ORDER_ASSIGN),
-
-    /** Goal の再計画(app.js: can('GOAL_WRITE') で「再計画する」を出す / サーバー: goal.goal_replan は GOAL_WRITE)。 */
-    REPLAN_GOAL(SelfDevPermission.GOAL_WRITE),
 
     /** 記憶の一覧とナビ(app.js: memory-section の can('READ_TEXT')。サーバー: memory.list)。 */
     READ_MEMORY(SelfDevPermission.READ_TEXT),
@@ -87,6 +79,12 @@ enum class GatedOperation(val permission: SelfDevPermission) {
 
     /** 担当の管理(作成・ロール・有効化/無効化・メンバー・トークン)。担当の画面を見せる条件と同じ(サーバー: ASSIGNEE_MANAGE)。 */
     MANAGE_ASSIGNEE(SelfDevPermission.ASSIGNEE_MANAGE),
+
+    /** Task への依頼と、自分の依頼の取り消し(サーバー: request_submit・request_cancel は REQUEST_SUBMIT。ADR 0025)。 */
+    SUBMIT_TASK_REQUEST(SelfDevPermission.REQUEST_SUBMIT),
+
+    /** Task への依頼の承認・却下(サーバー: request_approve・request_reject は REQUEST_DECIDE。ADR 0025)。 */
+    DECIDE_TASK_REQUEST(SelfDevPermission.REQUEST_DECIDE),
 }
 
 private val ROLE_NAME = Regex("[A-Z_]{1,32}")

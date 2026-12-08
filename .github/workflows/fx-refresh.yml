@@ -1,12 +1,12 @@
 name: fx-refresh
 
-# kivra dev の為替(KIVRA_FX_USD_JPY / KIVRA_FX_AS_OF)を更新する PR を kigawa-net-k8s に作る。
-# 週 2 回(月・木 01:00 UTC)。基準日から 7 日で USD の呼び出しが止まるため、それより短い間隔にしている。
+# 手動のフォールバック。為替の自動更新は 2026-12-04 からアプリ自身が行う(ADR 0034、KIVRA_FX_REFRESH_ENABLED)。
+# アプリは Frankfurter の参考レートを 24 時間ごとに取得して DB に保存し、env の as-of より新しければ使う。
+# このワークフローは、アプリの自動更新を止めている間や、env をすぐ書き換えたいときだけ手で実行する
+# (Actions の "Run workflow")。定期実行はしない: 失敗しても為替は自動で更新され、通知だけが増えるため。
 # 大きな変動の警告(WARN_BIG_MOVE)が無いときだけ自動で squash マージする。警告があるときは人が確認してマージする。
 # 値の決め方は docs/runbook-selfdev.md §4.8 を参照。
 on:
-  schedule:
-    - cron: "0 1 * * 1,4"
   workflow_dispatch:
 
 permissions:
@@ -33,13 +33,18 @@ jobs:
       - uses: actions/checkout@v4
 
       # 静的 PAT ではなく、組織の GitHub Actions OIDC ブローカーから短命トークンを取得する(cd.yml と同じ)。
-      - name: Mint kigawa-net-k8s repo token
+      - name: Use the CI token
         id: k8s-token
-        uses: kigawa-net/kinfra/.github/actions/kigawa-net-app-token@dev
-        with:
-          owner: kigawa-net
-          repositories: kigawa-net-k8s
-          permissions: '{"contents":"write","pull_requests":"write"}'
+        env:
+          GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+        run: |
+          # 空のまま git checkout に進むと "could not read Username" という原因の分からないエラーになる。
+          # 何を設定すればよいかだけを先に出す（値は出さない）。
+          if [ -z "$GIT_TOKEN" ]; then
+            echo "::error::secrets.GIT_TOKEN が空です。kigawa-net/kigawa-net-k8s に書き込める PAT をこのリポジトリの Actions secrets に設定してください。空のままではマニフェストの PR を作れません（cd の deploy と fx-refresh が止まります）。"
+            exit 1
+          fi
+          echo "token=$GIT_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: checkout manifest repository
         uses: actions/checkout@v4
@@ -80,9 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
         run: |
-          existing=$(gh pr list --repo "${{ env.manifestRepository }}" --state open --limit 100 \
-            --json headRefName \
-            --jq '[.[] | select(.headRefName | startswith("${{ env.branchPrefix }}")) | .headRefName][0] // ""')
+          existing=$(curl -sf -H "Authorization: token ${GH_TOKEN}" \
+            "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls?state=open&limit=100" \
+            | jq -r --arg p "${{ env.branchPrefix }}" '[.[] | select(.head.ref | startswith($p)) | .head.ref][0] // ""')
           if [ -z "$existing" ]; then
             existing="${{ env.branchPrefix }}$(date -u +%Y-%m-%d)"
           fi
@@ -111,4 +116,4 @@ jobs:
           GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
           PR_NUMBER: ${{ steps.fx-pr.outputs.pull-request-number }}
         run: |
-          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash
+          curl -sf -X POST             -H "Authorization: token ${GH_TOKEN}"             -H "Content-Type: application/json"             -d '{"Do":"squash","delete_branch_after_merge":true}'             "https://git.kigawa.net/api/v1/repos/${{ env.manifestRepository }}/pulls/${PR_NUMBER}/merge"

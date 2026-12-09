@@ -1,19 +1,20 @@
-package net.kigawa.kivra.modification
+package net.kigawa.kivra.core.hierarchy
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
+/** §8 の改変フロー (main の ModificationFlowTest を型付きモデルに合わせたもの)。 */
 class ModificationFlowTest {
     private val parents = mapOf("activity:2" to "activity:1", "activity:1" to null)
 
     private fun request(status: ModificationStatus, expectedRevision: Long = 3L) = ModificationRequest(
-        id = "m1",
-        target = "activity:2",
-        requester = "activity:2",
-        approver = "activity:1",
+        id = ModificationRequestId("m1"),
+        target = EntityRef.Activity(ActivityId("activity:2")),
+        requester = EntityRef.Activity(ActivityId("activity:2")),
+        approver = EntityRef.Activity(ActivityId("activity:1")),
         expectedRevision = expectedRevision,
-        modification = "rename",
+        modification = Modification(ModificationKind.UPDATE, "name", "clarity"),
         reason = "clarity",
         status = status,
     )

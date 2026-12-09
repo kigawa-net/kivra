@@ -1,19 +1,20 @@
-package net.kigawa.kivra.permission
+package net.kigawa.kivra.core.hierarchy
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+/** §7.3 の割り当ての検査 (main の PermissionAssignmentTest を型付きモデルに合わせたもの)。 */
 class PermissionAssignmentTest {
 
-    private val read = ExecPerm("activity", "read")
-    private val write = ExecPerm("activity", "write")
-    private val delete = ExecPerm("activity", "delete")
+    private val read = ExecPerm(ResourceRef("activity"), setOf("read"))
+    private val write = ExecPerm(ResourceRef("activity"), setOf("write"))
+    private val delete = ExecPerm(ResourceRef("activity"), setOf("delete"))
 
-    private val domainAll = BindPerm.Domain(setOf(read, write, delete))
-    private val scopedReadWrite = BindPerm.Scoped(setOf(read, write))
-    private val scopedRead = BindPerm.Scoped(setOf(read))
+    private val domainAll = DomainBindPerm(setOf(read, write, delete))
+    private val scopedReadWrite = ScopedBindPerm(setOf(read, write))
+    private val scopedRead = ScopedBindPerm(setOf(read))
 
     @Test
     fun assignableRefusesPermissionOutsideHeldRange() {
@@ -39,7 +40,7 @@ class PermissionAssignmentTest {
 
     @Test
     fun grantRecordsGranter() {
-        val holder = BindPerm.Domain(setOf(read))
+        val holder = DomainBindPerm(setOf(read))
 
         val granted = grant(holder, read, domainAll).getOrThrow()
 
@@ -57,7 +58,7 @@ class PermissionAssignmentTest {
         // Each receives read and write from the scoped binding above it, and never delete.
         var granter: BindPerm = scopedReadWrite
         for (name in listOf("child activity B", "order A", "task A")) {
-            val holder = BindPerm.Scoped(setOf(read, write))
+            val holder = ScopedBindPerm(setOf(read, write))
             assertTrue(grant(holder, read, granter).isSuccess, name)
             assertTrue(grant(holder, write, granter).isSuccess, name)
             assertTrue(grant(holder, delete, granter).isFailure, name)

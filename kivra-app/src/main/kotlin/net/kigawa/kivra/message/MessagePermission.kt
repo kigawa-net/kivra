@@ -1,5 +1,7 @@
 package net.kigawa.kivra.message
 
+import net.kigawa.kivra.core.hierarchy.EntityRef
+
 /** Parent/child lookups needed to decide whether a [Message] may be sent. Implementations supply the data; the permission check does no I/O. */
 interface MessageHierarchy {
     /** The Activity that [order] belongs to, or null if unknown. */
@@ -12,7 +14,7 @@ interface MessageHierarchy {
     fun parentTaskOf(task: EntityRef.Task): EntityRef.Task?
 }
 
-/** Returns whether [sender] may send a [Message] to [recipient], following the send-permission table (基本設計§6.2). Plain logic: no I/O. */
+/** Returns whether [sender] may send a [net.kigawa.kivra.core.hierarchy.Message] to [recipient], following the send-permission table (基本設計§6.2). Plain logic: no I/O. */
 fun canSend(sender: EntityRef, recipient: EntityRef, hierarchy: MessageHierarchy): Boolean =
     when (sender) {
         is EntityRef.Activity -> when (recipient) {

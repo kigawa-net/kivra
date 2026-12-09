@@ -1,9 +1,9 @@
-package net.kigawa.kivra.activity
+package net.kigawa.kivra.core.hierarchy
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The §3.4 management table as [canManage] judges it. */
+/** The §3.4 management table as [canManage] judges it (main の ActivityManagementTest を型付きモデルに合わせたもの). */
 class ActivityManagementTest {
     private val parent = activity(id = "parent", parentId = null)
     private val actor = activity(id = "actor", parentId = "parent")
@@ -50,15 +50,15 @@ class ActivityManagementTest {
     }
 
     private fun activity(id: String, parentId: String?) = Activity(
-        id = id,
-        parentId = parentId,
+        id = ActivityId(id),
+        parentId = parentId?.let { ActivityId(it) },
         type = ActivityType.AI,
         name = id,
         description = "",
-        operation = null,
+        operation = OperationDefinition("noop"),
         domainBindPerms = emptySet(),
         scopedBindPerms = emptySet(),
         revision = 0,
-        status = "ACTIVE",
+        status = ActivityStatus.ACTIVE,
     )
 }

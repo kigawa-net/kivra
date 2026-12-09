@@ -114,6 +114,8 @@ internal fun dependenciesInScope(taskProjectId: String?, dependencyProjectIds: L
     dependencyProjectIds.all { it == taskProjectId }
 
 class SelfDevOperatorRepository(private val database: Database, private val clock: Clock = Clock.systemUTC()) {
+    /** Resolves owner keys to worker rows (V75/V76, ADR 0033 stage 1). Unmapped keys resolve to null: the old columns stay. */
+    private val workers = WorkerRepository(database)
     /** The newest-updated tasks, narrowed to [project] (ADR 0022 PR-D). The autonomous loops call the unnarrowed form. */
     fun listTasks(limit: Int, project: ProjectFilter = ProjectFilter.All): List<SelfDevTask> = transaction(database) {
         SelfDevTasksTable.selectAll()
@@ -153,8 +155,8 @@ class SelfDevOperatorRepository(private val database: Database, private val cloc
                 val project = (projectId ?: if (createdBy in SYSTEM_TASK_PRINCIPALS) projectIdOfRepo(targetRepo) else null)
                     ?: throw ProjectRequiredException("a task needs a project (ADR 0022)")
                 execUpdate(
-                    "INSERT INTO selfdev_tasks (task_id, created_by, idempotency_key, title, body, target_repo, state, dependencies, requires_approval, revision, attempts, version, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?)",
-                    taskId, createdBy, idempotencyKey, title, body, targetRepo, now, now, project,
+                    "INSERT INTO selfdev_tasks (task_id, created_by, created_by_worker_id, idempotency_key, title, body, target_repo, state, dependencies, requires_approval, revision, attempts, version, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?)",
+                    taskId, createdBy, workers.findIdByOwnerKey(createdBy), idempotencyKey, title, body, targetRepo, now, now, project,
                 )
                 taskIn(taskId) ?: error("vanished")
             }
@@ -199,8 +201,8 @@ class SelfDevOperatorRepository(private val database: Database, private val cloc
         val now = utcNow(clock)
         val key = if (current.runId == null) current.idempotencyKey else "ap:${current.taskId}:a${current.attempts}"
         val changed = execUpdate(
-            "UPDATE selfdev_tasks SET state = 'QUEUED', state_reason = 'OPERATOR_APPROVED', approved_by = ?, idempotency_key = ?, version = version + 1, updated_at = ? WHERE task_id = ? AND version = ? AND state = 'PENDING_APPROVAL'",
-            approver, key, now, taskId, expectedVersion)
+            "UPDATE selfdev_tasks SET state = 'QUEUED', state_reason = 'OPERATOR_APPROVED', approved_by = ?, approved_by_worker_id = ?, idempotency_key = ?, version = version + 1, updated_at = ? WHERE task_id = ? AND version = ? AND state = 'PENDING_APPROVAL'",
+            approver, workers.findIdByOwnerKey(approver), key, now, taskId, expectedVersion)
         if (changed != 1) return@transaction TaskTransition.StaleVersion
         TaskTransition.Moved(taskIn(taskId) ?: error("vanished"))
     }
@@ -468,8 +470,8 @@ class SelfDevOperatorRepository(private val database: Database, private val cloc
                 val dependencies = plan.dependsOn.map { ids[it - 1] }
                 execUpdate(
                     // A planned task inherits the root's project (ADR 0022). Its dependencies are planned tasks of the same root, so they share it.
-                    "INSERT INTO selfdev_tasks (task_id, created_by, idempotency_key, title, body, target_repo, state, state_reason, dependencies, requires_approval, parent_task_id, revision, attempts, version, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)",
-                    ids[index], current.createdBy, "plan:${current.taskId}:r$revision:${index + 1}", plan.title, plan.body, current.targetRepo,
+                    "INSERT INTO selfdev_tasks (task_id, created_by, created_by_worker_id, idempotency_key, title, body, target_repo, state, state_reason, dependencies, requires_approval, parent_task_id, revision, attempts, version, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)",
+                    ids[index], current.createdBy, workers.findIdByOwnerKey(current.createdBy), "plan:${current.taskId}:r$revision:${index + 1}", plan.title, plan.body, current.targetRepo,
                     plan.initialState.name, if (queued) AutopilotReason.AUTO_APPROVED.name else null,
                     JSON.encodeToString(ListSerializer(String.serializer()), dependencies), plan.requiresApproval, current.taskId, now, now,
                     project,

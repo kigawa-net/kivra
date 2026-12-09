@@ -162,7 +162,7 @@ fun operatorWriteFailureText(action: OperatorAction, failure: WriteFailure, code
 fun releaseConflictText(code: String?): String? = when (code) {
     "ACTIVE_ATTEMPT" -> "この Run には実行中（待ち・取得済み・実行中）の attempt があります。エージェントが動いているかもしれないため解放できません。attempt の状態とエージェントのログを確かめてください。"
     "TOO_RECENT" -> "この Run は最近まで更新されていました。一定時間（10 分）更新が無い Run だけ解放できます。しばらくしてからもう一度お試しください。"
-    "LEASE_HELD" -> "この Run は worker が掴んでいます。動いている可能性があるため解放できません。時間をおいて、もう一度お試しください。"
+    "LEASE_HELD" -> "この Run は実行中です。動いている可能性があるため解放できません。時間をおいて、もう一度お試しください。"
     "PR_BOUND" -> "この Run には PR が結び付いています。この操作では解放できません。"
     "NOT_DEVELOPING" -> "この Run は DEVELOPING ではなくなりました（状態が既に変わっています）。詳細を読み直してください。"
     else -> null
@@ -201,6 +201,6 @@ fun releaseTextsOf(kind: ReleaseKind): ReleaseTexts = when (kind) {
     )
     ReleaseKind.STUCK_DEVELOPING -> ReleaseTexts(
         title = "解放（止まった DEVELOPING の Run）",
-        explain = "この Run を CANCELLED にします。attempt が無く、一定時間（10 分）更新が無い Run だけ解放できます（attempt が有る Run、worker が掴んでいる Run、PR が結び付いた Run は解放できません）。先に attempt とエージェントのログを確かめてください。PR は閉じません・マージしません。解放は監査ログに残ります。",
+        explain = "この Run を CANCELLED にします。attempt が無く、一定時間（10 分）更新が無い Run だけ解放できます（attempt が有る Run、実行中の Run、PR が結び付いた Run は解放できません）。先に attempt とエージェントのログを確かめてください。PR は閉じません・マージしません。解放は監査ログに残ります。",
     )
 }

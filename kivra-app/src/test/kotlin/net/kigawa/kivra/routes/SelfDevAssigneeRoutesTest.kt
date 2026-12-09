@@ -27,7 +27,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.int
@@ -90,8 +92,8 @@ class SelfDevAssigneeRoutesTest {
         }
     }
 
-    private fun guardOf(mode: PermissionMode, lookup: AssigneeLookup?) =
-        PermissionGuard(PermissionService(mode, RolesDefault.OPERATOR, ENV_AI, ROOT_APPROVER, lookup))
+    private fun guardOf(mode: PermissionMode, lookup: AssigneeLookup?, kinds: ((String) -> net.kigawa.kivra.core.WorkerKind?)? = null) =
+        PermissionGuard(PermissionService(mode, RolesDefault.OPERATOR, ENV_AI, ROOT_APPROVER, lookup), workerKindOf = kinds)
 
     /** An ADMIN, an OPERATOR, an APPROVER, a VIEWER and an AI assignee, each bound to its key. */
     private fun seed(db: TestDb): SelfDevAssigneeRepository {
@@ -115,8 +117,12 @@ class SelfDevAssigneeRoutesTest {
     ) {
         val repo = if (mode == PermissionMode.OFF) null else SelfDevAssigneeRepository(db.database)
         val tokens = if (mode == PermissionMode.OFF) null else SelfDevAssigneeTokenRepository(db.database)
-        val guard = guardOf(mode, lookup ?: repo?.let { AssigneeStoreLookup(it) })
-        val deps = SelfDevAssigneeRouteDeps(StubAuth, guard, repo, tokens, issuer, limiter)
+        val workers = if (mode == PermissionMode.OFF) null else net.kigawa.kivra.db.WorkerRepository(db.database)
+        val guard = guardOf(
+            mode, lookup ?: repo?.let { AssigneeStoreLookup(it) },
+            kinds = workers?.let { w -> { key: String -> w.findKindByOwnerKey(key) } },
+        )
+        val deps = SelfDevAssigneeRouteDeps(StubAuth, guard, repo, tokens, issuer, limiter, workers = workers)
         application {
             install(ContentNegotiation) { json() }
             routing { configureSelfDevAssigneeRoutes(deps) }
@@ -237,6 +243,24 @@ class SelfDevAssigneeRoutesTest {
         assertEquals(HttpStatusCode.Unauthorized, send(HttpMethod.Get, "/api/selfdev/me", null, principal = null).status)
     }
 
+    @Test
+    fun `enforce - me carries the worker id and kind, and none when unmapped`() = testApplication {
+        val db = newDb()
+        seed(db)
+        setUp(db, PermissionMode.ENFORCE)
+        val workers = net.kigawa.kivra.db.WorkerRepository(db.database)
+        val me = send(HttpMethod.Get, "/api/selfdev/me", null, OPERATOR).obj()
+        assertEquals("OPERATOR", me.str("role"))
+        assertEquals(workers.findIdByOwnerKey(OPERATOR), me.str("workerId"))
+        assertEquals("HUMAN", me.str("kind"))
+        val ai = send(HttpMethod.Get, "/api/selfdev/me", null, DB_AI).obj()
+        assertEquals(workers.findIdByOwnerKey(DB_AI), ai.str("workerId"))
+        assertEquals("AI", ai.str("kind"))
+        val ghost = send(HttpMethod.Get, "/api/selfdev/me", null, UNBOUND).obj()
+        assertTrue(ghost["workerId"] is kotlinx.serialization.json.JsonNull)
+        assertTrue(ghost["kind"] is kotlinx.serialization.json.JsonNull)
+    }
+
     // ---- (b) enforce ----------------------------------------------------------------------------------------------------------
 
     @Test
@@ -250,7 +274,8 @@ class SelfDevAssigneeRoutesTest {
         assertEquals("ACTIVE", made.str("state"))
         assertEquals(0, made.getValue("version").jsonPrimitive.content.toInt())
         assertEquals(NAME_MARK, made.str("displayName"))
-        assertEquals(setOf("assigneeId", "displayName", "role", "state", "version", "memberCount", "activeTokenCount", "projectId"), made.keys)
+        assertEquals(setOf("assigneeId", "workerId", "displayName", "role", "state", "version", "memberCount", "activeTokenCount", "projectId"), made.keys)
+        assertEquals(id, made.str("workerId"))
 
         val list = send(HttpMethod.Get, "/api/selfdev/assignees", null).bodyAsText()
         assertTrue(list.contains(id))
@@ -336,19 +361,23 @@ class SelfDevAssigneeRoutesTest {
     // ---- (d) the AI is always refused -------------------------------------------------------------------------------------------
 
     @Test
-    fun `the environment AI and a database AI are refused in shadow and enforce, even when bound to an ADMIN`() {
+    fun `the AI role is refused in shadow and enforce, while the env key follows the store`() {
         for (mode in listOf(PermissionMode.SHADOW, PermissionMode.ENFORCE)) testApplication {
             val db = newDb()
             val repo = seed(db)
-            // the environment AI bound to an ADMIN assignee in the store: the role stays AI (ENV_AI_CONFLICT)
+            // the environment key bound to an ADMIN assignee: /me follows the store (ADMIN), but the assignee admin
+            // API keeps the env veto (permitsEffective refuses a legacy AI), so it stays forbidden there
             val admin = repo.list().single { it.role == AssigneeRole.ADMIN }
             assertIs<AssigneeResult.Moved<*>>(repo.bindMember(admin.assigneeId, ENV_AI, SEED))
             setUp(db, mode)
-            for (who in listOf(ENV_AI, DB_AI)) {
-                for (r in adminRoutes()) assertEquals(HttpStatusCode.Forbidden, send(r.method, r.path, r.body, who).status, "$mode $who ${r.path}")
-            }
             val me = send(HttpMethod.Get, "/api/selfdev/me", null, ENV_AI).obj()
-            assertEquals("AI", me.str("role"))
+            assertEquals("ADMIN", me.str("role"))
+            assertEquals("ASSIGNEE", me.str("source"))
+            for (r in adminRoutes()) assertEquals(HttpStatusCode.Forbidden, send(r.method, r.path, r.body, ENV_AI).status, "$mode ENV_AI ${r.path}")
+            // a database AI stays refused on every admin route in both modes
+            for (r in adminRoutes()) assertEquals(HttpStatusCode.Forbidden, send(r.method, r.path, r.body, DB_AI).status, "$mode DB_AI ${r.path}")
+            val aiMe = send(HttpMethod.Get, "/api/selfdev/me", null, DB_AI).obj()
+            assertEquals("AI", aiMe.str("role"))
         }
     }
 
@@ -539,7 +568,8 @@ class SelfDevAssigneeRoutesTest {
             val me = send(HttpMethod.Get, "/api/selfdev/me", null, key).obj()
             assertEquals("OPERATOR", me.str("role"))
             assertEquals("ASSIGNEE", me.str("source"))
-            assertFalse(me.toString().contains(id))
+            // /me names the caller's own worker (which is its assignee id while every worker is assignee-derived)
+            assertEquals(id, me.str("workerId"))
             assertFalse(me.toString().contains(NAME_MARK))
             val all = logs.text()
             assertFalse(all.contains(SUB_MARK), "sub in a log")
@@ -651,9 +681,11 @@ class SelfDevAssigneeRoutesTest {
     // ---- (j) /me -------------------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `me has the four fields only and no owner key, assignee id or display name`() = testApplication {
+    fun `me has the six fields only and no owner key, other assignee id or display name`() = testApplication {
         val db = newDb()
-        seed(db)
+        val repo = seed(db)
+        // the env key bound to the AI assignee, as RolesBootstrap seeds it (the env key alone grants nothing)
+        repo.bindMember(repo.list().single { it.role == AssigneeRole.AI }.assigneeId, ENV_AI, SEED)
         setUp(db, PermissionMode.ENFORCE)
         for ((who, role) in listOf(ADMIN to "ADMIN", OPERATOR to "OPERATOR", APPROVER to "APPROVER", VIEWER to "VIEWER", DB_AI to "AI", ENV_AI to "AI", UNBOUND to "OPERATOR")) {
             val res = send(HttpMethod.Get, "/api/selfdev/me", null, who)
@@ -661,19 +693,22 @@ class SelfDevAssigneeRoutesTest {
             assertEquals("no-store", res.headers["Cache-Control"])
             val text = res.bodyAsText()
             val json = Json.parseToJsonElement(text).jsonObject
-            assertEquals(setOf("mode", "role", "permissions", "source"), json.keys, who)
+            assertEquals(setOf("mode", "role", "permissions", "source", "workerId", "kind"), json.keys, who)
             assertEquals(role, json.str("role"), who)
             assertEquals("enforce", json.str("mode"))
             assertFalse(text.contains(who), who)
+            // /me names the caller's own worker (its assignee id while every worker is assignee-derived); nothing else leaks.
+            val ownWorker = (json["workerId"] as? JsonPrimitive)?.content
             for (a in SelfDevAssigneeRepository(db.database).list()) {
+                if (a.assigneeId == ownWorker) continue
                 assertFalse(text.contains(a.assigneeId))
                 assertFalse(text.contains(a.displayName))
             }
         }
         // a disabled person has no role
-        val repo = SelfDevAssigneeRepository(db.database)
-        val viewer = repo.list().single { it.role == AssigneeRole.VIEWER }
-        assertIs<AssigneeResult.Moved<*>>(repo.setState(viewer.assigneeId, net.kigawa.kivra.db.AssigneeState.DISABLED, viewer.version, SEED))
+        val adminRepo = SelfDevAssigneeRepository(db.database)
+        val viewer = adminRepo.list().single { it.role == AssigneeRole.VIEWER }
+        assertIs<AssigneeResult.Moved<*>>(adminRepo.setState(viewer.assigneeId, net.kigawa.kivra.db.AssigneeState.DISABLED, viewer.version, SEED))
         val off = send(HttpMethod.Get, "/api/selfdev/me", null, VIEWER).obj()
         assertEquals("NONE", off.str("role"))
         assertEquals("ASSIGNEE_DISABLED", off.str("source"))

@@ -127,6 +127,8 @@ class CodingAttemptRepository(
      * transaction, under the Run row lock. The actor is the agent's identifier. Only fixed codes go to the payload.
      */
     private val audit: AuditRepository? = null,
+    /** When set, claim records the agent's worker link (ADR 0033 stage 3); unknown agents leave NULL. */
+    private val workers: WorkerRepository? = null,
 ) {
 
     /**
@@ -176,14 +178,21 @@ class CodingAttemptRepository(
         return transaction(database) {
             val now = utcNow(clock)
             val runId = lockRunOf(attemptId) ?: return@transaction CodingAttemptResult.Refused(CodingRefusal.NOT_FOUND)
+            // The agent's worker is registered here (ADR 0033 stage 3): the same transaction then links it, so the
+            // foreign key always holds. A failing registration must not fail the claim (fail-open to NULL).
+            val holderWorkerId = try {
+                workers?.ensureAgentWorker(agent)
+            } catch (_: Exception) {
+                null
+            }
             val updated = execUpdate(
                 """
                 UPDATE coding_attempts
-                   SET state = 'CLAIMED', claimed_by = ?, lease_generation = lease_generation + 1,
+                   SET state = 'CLAIMED', claimed_by = ?, holder_worker_id = ?, lease_generation = lease_generation + 1,
                        lease_expires_at = ${DbTime.nowPlusSeconds()}, version = version + 1, updated_at = ?
                  WHERE attempt_id = ? AND state = 'QUEUED' AND queued_expires_at > ${DbTime.NOW}
                 """.trimIndent(),
-                agent, leaseTtl.seconds, now, attemptId,
+                agent, holderWorkerId, leaseTtl.seconds, now, attemptId,
             )
             if (updated != 1) return@transaction CodingAttemptResult.Refused(classify(this, attemptId, claiming = true))
             appendEvent(this, attemptId, "CLAIMED", now)
@@ -451,10 +460,17 @@ class CodingAttemptRepository(
     }
 
     private fun auditIn(tx: Transaction, runId: String, actor: String, action: String, attemptId: String, payload: String?) {
+        // A holder subject (the claiming agent once registered, a system holder) is prefixed and linked (ADR 0033
+        // decision 8). Anything unresolvable keeps its text: an unknown subject is never relabelled.
+        val (subject, workerId) = try {
+            workers?.findHolderWorkerId(actor)?.let { "holder:$actor" to it } ?: (actor to null)
+        } catch (_: Exception) {
+            actor to null
+        }
         audit?.append(
             tx,
             RunId(runId),
-            AuditEntry(actor = actor, action = action, result = "OK", resource = "coding_attempt:$attemptId", payload = payload),
+            AuditEntry(actor = subject, action = action, result = "OK", resource = "coding_attempt:$attemptId", payload = payload, workerId = workerId),
         )
     }
 

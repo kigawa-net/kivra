@@ -96,11 +96,14 @@ internal val MIGRATION_FILES = mapOf(
     72 to "V72__tenant_budget_settings.sql",
     73 to "V73__hierarchy.sql",
     74 to "V74__hierarchy_deps_deliveries_revisions.sql",
+    75 to "V75__workers.sql",
+    76 to "V76__worker_refs.sql",
+    77 to "V77__lease_holders.sql",
 )
 
-/** The versions applied on the full chain. V22 and V30 are never used on this branch (reserved gaps), so the list skips them. */
+/** The versions applied on the full chain. V22 and V30 are never used (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..74)).map { it.toString() }
+    ((1..21) + (23..29) + (31..77)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
@@ -377,7 +380,7 @@ class MigrationChainTest {
      * proposals. After V57 an assignee target and an AI proposal with a parameter are accepted, and an unknown kind or origin is refused.
      */
     @Test
-    fun `V57 keeps the V56 proposals, sets the Task rows' kind, and takes an assignee target and an AI origin`() =
+    fun `V57 keeps the V56 proposals, sets the Task rows' kind, and takes an assignee target and an AI origin`() {
         TestDb { ds -> migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 56 }.toIntArray()) }.use { db ->
             val projectId = Ulid.generate()
             val orderRow = Ulid.generate()
@@ -433,6 +436,249 @@ class MigrationChainTest {
                 }
             }
         }
+    }
+
+    /**
+     * V75 (ADR 0033 stage 1). Every assignee becomes one worker with the same id and a kind derived from its role
+     * (AI -> AI, anything else -> HUMAN); every owner key becomes a KEYCLOAK_SUB identity and every live token hash a
+     * TOKEN identity. A revoked token leaves no identity. Old writers' INSERTs still work (new tables only).
+     */
+    @Test
+    fun `V75 backfills one worker per assignee and identities for owner keys and live tokens`() {
+        TestDb { ds -> migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 74 }.toIntArray()) }.use { db ->
+            val opId = Ulid.generate()
+            val aiId = Ulid.generate()
+            val viewerId = Ulid.generate()
+            val liveHash = "b".repeat(64)
+            val revokedHash = "c".repeat(64)
+            transaction(db.database) {
+                execUpdate(
+                    "INSERT INTO selfdev_assignees (assignee_id, display_name, role, state, version, created_by, created_at, updated_at) " +
+                        "VALUES (?, 'op', 'OPERATOR', 'ACTIVE', 0, 'bootstrap', NOW(6), NOW(6)), " +
+                        "(?, 'ai', 'AI', 'ACTIVE', 0, 'bootstrap', NOW(6), NOW(6)), " +
+                        "(?, 'view', 'VIEWER', 'DISABLED', 0, 'bootstrap', NOW(6), NOW(6))",
+                    opId, aiId, viewerId,
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_assignee_members (owner_key, member_ref, assignee_id, created_at) VALUES " +
+                        "(?, ?, ?, NOW(6)), (?, ?, ?, NOW(6))",
+                    "owner-op", "d".repeat(16), opId, "owner-ai", "e".repeat(16), aiId,
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_assignee_tokens (token_id, assignee_id, token_hash, token_ref, created_by, created_at, expires_at, revoked_at) " +
+                        "VALUES (?, ?, ?, ?, 'bootstrap', NOW(6), TIMESTAMPADD(YEAR, 1, NOW(6)), NULL), " +
+                        "(?, ?, ?, ?, 'bootstrap', NOW(6), TIMESTAMPADD(YEAR, 1, NOW(6)), NOW(6))",
+                    Ulid.generate(), aiId, liveHash, "f".repeat(16),
+                    Ulid.generate(), aiId, revokedHash, "0".repeat(15) + "1",
+                )
+            }
+            runMigrations(db.dataSource)
+            classpathFlyway(db.dataSource).validate()
+            assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
+            fun worker(id: String) = transaction(db.database) {
+                execQuery("SELECT kind, display_name, state FROM workers WHERE worker_id = ?", id) {
+                    Triple(it.getString(1), it.getString(2), it.getString(3))
+                }.single()
+            }
+            assertEquals(Triple("HUMAN", "op", "ACTIVE"), worker(opId))
+            assertEquals(Triple("AI", "ai", "ACTIVE"), worker(aiId))
+            assertEquals(Triple("HUMAN", "view", "DISABLED"), worker(viewerId))
+            fun identities(id: String) = transaction(db.database) {
+                execQuery("SELECT identity_kind, subject FROM worker_identities WHERE worker_id = ? ORDER BY identity_kind", id) {
+                    it.getString(1) to it.getString(2)
+                }
+            }.toSet()
+            assertEquals(setOf("KEYCLOAK_SUB" to "owner-op"), identities(opId))
+            assertEquals(setOf("KEYCLOAK_SUB" to "owner-ai", "TOKEN" to liveHash), identities(aiId))
+            assertEquals(emptySet(), identities(viewerId))
+            // An unknown kind is refused.
+            assertFailsWith<Exception> {
+                transaction(db.database) {
+                    execUpdate(
+                        "INSERT INTO workers (worker_id, kind, display_name, state, created_at, updated_at) " +
+                            "VALUES (?, 'ROBOT', 'r', 'ACTIVE', NOW(6), NOW(6))",
+                        Ulid.generate(),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * V76 (ADR 0033 stage 1). Every subject column is a nullable FK to workers: old rows keep NULL, an unknown worker
+     * is refused, and an old Writer's INSERT (which does not name the new columns) still works after V76.
+     */
+    @Test
+    fun `V76 adds nullable worker references, keeps history NULL, and enforces the foreign keys`() {
+        TestDb { ds -> migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 75 }.toIntArray()) }.use { db ->
+            val projectId = Ulid.generate()
+            val assigneeId = Ulid.generate()
+            val orderId = Ulid.generate()
+            val eventId = Ulid.generate()
+            val requestId = Ulid.generate()
+            val taskId = Ulid.generate()
+            val actionId = Ulid.generate()
+            val assignmentId = Ulid.generate()
+            val auditId = Ulid.generate()
+            transaction(db.database) {
+                execUpdate("INSERT INTO projects (project_id, name, created_at, updated_at) VALUES (?, 'p', NOW(6), NOW(6))", projectId)
+                // The V75 backfill already ran inside migrateOnly, so this assignee has no worker row yet: one is made by hand.
+                execUpdate(
+                    "INSERT INTO selfdev_assignees (assignee_id, display_name, role, state, version, created_by, created_at, updated_at) " +
+                        "VALUES (?, 'op', 'OPERATOR', 'ACTIVE', 0, 'bootstrap', NOW(6), NOW(6))",
+                    assigneeId,
+                )
+                execUpdate(
+                    "INSERT INTO workers (worker_id, kind, display_name, state, version, created_at, updated_at) " +
+                        "VALUES (?, 'HUMAN', 'op', 'ACTIVE', 0, NOW(6), NOW(6))",
+                    assigneeId,
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_orders (order_id, parent_order_id, depth, root_slot, title, policy, target_repo, max_cycles, " +
+                        "cycles_started, consecutive_failed_cycles, state, expires_at, created_by, version, created_at, updated_at, project_id) " +
+                        "VALUES (?, NULL, 0, 1, 't', 'p', 'r', 1, 0, 0, 'PAUSED', NOW(6), 'op', 0, NOW(6), NOW(6), ?)",
+                    orderId, projectId,
+                )
+                // Old Writers' INSERTs: the worker columns are not named.
+                execUpdate(
+                    "INSERT INTO selfdev_order_events (event_id, order_id, kind, actor_kind, occurred_at) VALUES (?, ?, 'CREATED', 'HUMAN', NOW(6))",
+                    eventId, orderId,
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_order_stop_requests (request_id, order_id, requested_by, requester_kind, reason_code, order_version, " +
+                        "digest, state, expires_at, created_at) VALUES (?, ?, 'op', 'HUMAN', 'OPERATOR_REQUEST', 1, ?, 'CANCELLED', NOW(6), NOW(6))",
+                    requestId, orderId, "0".repeat(64),
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_tasks (task_id, created_by, idempotency_key, title, target_repo, state, dependencies, created_at, updated_at, project_id) " +
+                        "VALUES (?, 'op', ?, 'title', 'r', 'TASK_SUBMITTED', '[]', NOW(6), NOW(6), ?)",
+                    taskId, "idem-$taskId", projectId,
+                )
+                execUpdate(
+                    "INSERT INTO project_chat_actions (action_id, project_id, action_code, target_id, expected_version, state, active_key, proposed_at) " +
+                        "VALUES (?, ?, 'ORDER_START_CYCLE', ?, 1, 'PROPOSED', 1, NOW(6))",
+                    actionId, projectId, Ulid.generate(),
+                )
+                execUpdate(
+                    "INSERT INTO selfdev_order_assignments (assignment_id, order_id, assignee_id, assigned_by, assigned_at, active_slot) " +
+                        "VALUES (?, ?, ?, ?, NOW(6), 1)",
+                    assignmentId, orderId, assigneeId, "a".repeat(12),
+                )
+                execUpdate(
+                    "INSERT INTO audit_events (event_id, seq, occurred_at, actor, action, result, hash) " +
+                        "VALUES (?, 1, NOW(6), 'human:sub', 'RELEASE', 'OK', ?)",
+                    auditId, "1".repeat(64),
+                )
+            }
+            runMigrations(db.dataSource)
+            classpathFlyway(db.dataSource).validate()
+            assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
+            // The new columns exist and the history rows kept NULL.
+            assertEquals(1, db.columnCount("selfdev_order_events", "worker_id"))
+            assertEquals(1, db.columnCount("selfdev_order_stop_requests", "requester_worker_id"))
+            assertEquals(1, db.columnCount("selfdev_order_stop_requests", "decider_worker_id"))
+            assertEquals(1, db.columnCount("selfdev_tasks", "created_by_worker_id"))
+            assertEquals(1, db.columnCount("selfdev_tasks", "approved_by_worker_id"))
+            assertEquals(1, db.columnCount("audit_events", "worker_id"))
+            assertEquals(1, db.columnCount("selfdev_order_assignments", "assigned_by_worker_id"))
+            assertEquals(1, db.columnCount("project_chat_actions", "worker_id"))
+            fun <T> one(sql: String, id: String, read: (java.sql.ResultSet) -> T): T = transaction(db.database) {
+                execQuery(sql, id) { read(it) }.single()
+            }
+            assertNull(one("SELECT worker_id FROM selfdev_order_events WHERE event_id = ?", eventId) { it.getString(1) })
+            assertNull(one("SELECT requester_worker_id FROM selfdev_order_stop_requests WHERE request_id = ?", requestId) { it.getString(1) })
+            assertNull(one("SELECT created_by_worker_id FROM selfdev_tasks WHERE task_id = ?", taskId) { it.getString(1) })
+            assertNull(one("SELECT worker_id FROM audit_events WHERE event_id = ?", auditId) { it.getString(1) })
+            assertNull(one("SELECT assigned_by_worker_id FROM selfdev_order_assignments WHERE assignment_id = ?", assignmentId) { it.getString(1) })
+            assertNull(one("SELECT worker_id FROM project_chat_actions WHERE action_id = ?", actionId) { it.getString(1) })
+            // An unknown worker is refused; the known one is accepted.
+            assertFailsWith<Exception> {
+                transaction(db.database) {
+                    execUpdate("UPDATE selfdev_order_events SET worker_id = ? WHERE event_id = ?", Ulid.generate(), eventId)
+                }
+            }
+            transaction(db.database) {
+                execUpdate("UPDATE selfdev_order_events SET worker_id = ? WHERE event_id = ?", assigneeId, eventId)
+                execUpdate("UPDATE selfdev_order_stop_requests SET requester_worker_id = ? WHERE request_id = ?", assigneeId, requestId)
+                execUpdate("UPDATE selfdev_tasks SET created_by_worker_id = ? WHERE task_id = ?", assigneeId, taskId)
+                execUpdate("UPDATE audit_events SET worker_id = ? WHERE event_id = ?", assigneeId, auditId)
+                execUpdate("UPDATE selfdev_order_assignments SET assigned_by_worker_id = ? WHERE assignment_id = ?", assigneeId, assignmentId)
+                execUpdate("UPDATE project_chat_actions SET worker_id = ? WHERE action_id = ?", assigneeId, actionId)
+            }
+            // An old Writer's INSERT still works after V76 (the new columns are not named).
+            transaction(db.database) {
+                execUpdate(
+                    "INSERT INTO selfdev_order_events (event_id, order_id, kind, actor_kind, occurred_at) VALUES (?, ?, 'CREATED', 'AI', NOW(6))",
+                    Ulid.generate(), orderId,
+                )
+            }
+        }
+    }
+
+    /**
+     * V77 (ADR 0033 stage 3, slice 1). The holder columns are nullable FKs to workers: history rows keep NULL, an
+     * unknown worker is refused, and an old Writer's INSERT (which does not name the new columns) still works. The two
+     * system workers exist with the fixed ids the holder mapping uses.
+     */
+    @Test
+    fun `V77 adds nullable holder references and seeds the system workers`() {
+        TestDb { ds -> migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 76 }.toIntArray()) }.use { db ->
+            val runId = Ulid.generate()
+            transaction(db.database) {
+                execUpdate(
+                    """
+                    INSERT INTO development_runs
+                        (run_id, task_id, state, completion_mode, attempt, plan_revision, lease_generation, cancel_requested, version, created_at, updated_at)
+                    VALUES (?, 'task-holder', 'CREATED', 'RELEASE', 0, 0, 0, FALSE, 0, NOW(6), NOW(6))
+                    """.trimIndent(),
+                    runId,
+                )
+                execUpdate(
+                    "INSERT INTO coding_attempts (attempt_id, run_id, attempt_no, state, base_sha, queued_expires_at, version, created_at, updated_at) " +
+                        "VALUES (?, ?, 1, 'QUEUED', ?, TIMESTAMPADD(DAY, 1, NOW(6)), 0, NOW(6), NOW(6))",
+                    Ulid.generate(), runId, "a".repeat(40),
+                )
+            }
+            runMigrations(db.dataSource)
+            classpathFlyway(db.dataSource).validate()
+            assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
+            assertEquals(1, db.columnCount("development_runs", "holder_worker_id"))
+            assertEquals(1, db.columnCount("coding_attempts", "holder_worker_id"))
+            fun holder(table: String, idColumn: String, id: String) = transaction(db.database) {
+                execQuery("SELECT holder_worker_id FROM $table WHERE $idColumn = ?", id) { it.getString(1) }.single()
+            }
+            assertNull(holder("development_runs", "run_id", runId))
+            // The system seeds exist with the fixed ids.
+            fun worker(id: String) = transaction(db.database) {
+                execQuery("SELECT kind, display_name, state FROM workers WHERE worker_id = ?", id) {
+                    Triple(it.getString(1), it.getString(2), it.getString(3))
+                }.single()
+            }
+            assertEquals(Triple("SYSTEM", "orchestrator", "ACTIVE"), worker("00000000000000000000000001"))
+            assertEquals(Triple("SYSTEM", "selfdev-runner", "ACTIVE"), worker("00000000000000000000000002"))
+            // An unknown worker is refused; a known one is accepted.
+            assertFailsWith<Exception> {
+                transaction(db.database) {
+                    execUpdate("UPDATE development_runs SET holder_worker_id = ? WHERE run_id = ?", Ulid.generate(), runId)
+                }
+            }
+            transaction(db.database) {
+                execUpdate("UPDATE development_runs SET holder_worker_id = ? WHERE run_id = ?", "00000000000000000000000001", runId)
+            }
+            assertEquals("00000000000000000000000001", holder("development_runs", "run_id", runId))
+            // An old Writer's INSERT still works after V77 (the new columns are not named).
+            transaction(db.database) {
+                execUpdate(
+                    """
+                    INSERT INTO development_runs
+                        (run_id, task_id, state, completion_mode, attempt, plan_revision, lease_generation, cancel_requested, version, created_at, updated_at)
+                    VALUES (?, 'task-holder-old', 'CREATED', 'RELEASE', 0, 0, 0, FALSE, 0, NOW(6), NOW(6))
+                    """.trimIndent(),
+                    Ulid.generate(),
+                )
+            }
+        }
+    }
 
     @Test
     fun `a late migration is applied out of order without skipping or repairing history`() {

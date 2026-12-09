@@ -295,7 +295,7 @@ private suspend fun createOrder(deps: SelfDevOrderRouteDeps, call: ApplicationCa
     val created = try {
         deps.orders.assignments.atomic {
             val result = deps.orders.createRoot(caller.principal, title, policy, repo, maxCycles, projectId) as CreateRootResult.Created
-            request.assigneeId?.let { deps.orders.assignments.assign(result.order.orderId, it, operatorTag(caller.principal)) }
+            request.assigneeId?.let { deps.orders.assignments.assign(result.order.orderId, it, operatorTag(caller.principal), deps.orders.workerIdOf(caller.principal)) }
             result
         }
     } catch (e: InvalidOrderAssignment) { return call.respondAssignmentError(e) }
@@ -381,7 +381,7 @@ internal fun Route.configureSelfDevOrderRoutes(deps: SelfDevOrderRouteDeps) {
         if (!deps.permit(call, caller, Permission.ORDER_ASSIGN, "order.assign", projectId = order.projectId)) return@put
         val body = decodeOr<AssignOrderRequest>(call) ?: return@put
         try {
-            deps.orders.assignments.reassign(order.orderId, body.assigneeId, operatorTag(caller.principal))
+            deps.orders.assignments.reassign(order.orderId, body.assigneeId, operatorTag(caller.principal), deps.orders.workerIdOf(caller.principal))
         } catch (e: InvalidOrderAssignment) { return@put call.respondAssignmentError(e) }
         call.respond(deps.orders.get(order.orderId)!!.summary())
     }
@@ -834,7 +834,7 @@ internal fun SelfDevOrderRouteDeps.createChildAsOperator(
     val limits = ChildLimits(maxDepth = orderSettings.maxDepth, maxChildren = orderSettings.maxChildren, maxTree = orderSettings.maxTree)
     val r = orders.createChild(parentId, title, policy, orderBudgetJpy, idempotencyKey, principal, limits, maxCycles)
     if (r is ChildCreateResult.Created) {
-        assigneeId?.let { orders.assignments.assign(r.order.orderId, it, operatorTag(principal)) }
+        assigneeId?.let { orders.assignments.assign(r.order.orderId, it, operatorTag(principal), orders.workerIdOf(principal)) }
         operatorLog.info(
             "order operator action: action=CHILD_CREATED actor={} orderId={} parentOrderId={} depth={} result=ACTIVE",
             operatorTag(principal), r.order.orderId, parentId, r.order.depth,

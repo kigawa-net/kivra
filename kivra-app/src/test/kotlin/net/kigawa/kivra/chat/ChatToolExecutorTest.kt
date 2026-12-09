@@ -628,12 +628,19 @@ class ChatToolExecutorTest {
         val root = w.root()
         val member = net.kigawa.kivra.db.assignmentMember(w.db, w.project)
         w.orders.assignments.assign(root.orderId, member, "012345abcdef")
-        val invalid = net.kigawa.kivra.db.assignmentMember(w.db, w.project, role = "AI")
-        val turn = w.turn()
-        val refused = turn.call(ChatTool.ORDER_CREATE_CHILD, "title" to "Assigned child", "instruction" to "Do work", "assignee_id" to invalid)
+        // ADR 0024追補 (stage 4): an AI member takes the child order; the LLM approver stays refused.
+        // One creation per turn (CODE_CREATE_LIMIT), so each call gets its own turn.
+        val ai = net.kigawa.kivra.db.assignmentMember(w.db, w.project, role = "AI")
+        val aiChild = w.turn().call(ChatTool.ORDER_CREATE_CHILD, "title" to "AI child", "instruction" to "Do work", "assignee_id" to ai)
+        assertEquals(ChatToolStatus.OK, aiChild.status, aiChild.code)
+        val aiId = aiChild.data["order_id"]!!.jsonPrimitive.content
+        assertEquals(ai, w.orders.get(aiId)!!.assigneeId)
+        val llm = net.kigawa.kivra.db.assignmentMember(w.db, w.project, role = "AI_APPROVER")
+        val refused = w.turn().call(ChatTool.ORDER_CREATE_CHILD, "title" to "LLM child", "instruction" to "Do work", "assignee_id" to llm)
         assertEquals(ChatToolStatus.DENIED, refused.status)
         assertEquals("ASSIGNEE_AI", refused.code)
-        assertEquals(0, w.orders.get(root.orderId)!!.childCount)
+        assertEquals(1, w.orders.get(root.orderId)!!.childCount)
+        val turn = w.turn()
         val created = turn.call(ChatTool.ORDER_CREATE_CHILD, "title" to "Assigned child", "instruction" to "Do work", "assignee_id" to member)
         assertEquals(ChatToolStatus.OK, created.status, created.code)
         val id = created.data["order_id"]!!.jsonPrimitive.content

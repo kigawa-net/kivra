@@ -191,7 +191,7 @@ internal fun runExecutionDeps(
     reserveUsd: BigDecimal,
 ) = RunExecutionDeps(
     runs = runs,
-    attempts = CodingAttemptRepository(database),
+    attempts = CodingAttemptRepository(database, workers = net.kigawa.kivra.db.WorkerRepository(database)),
     monitor = CodingMonitorEventRepository(database),
     usage = CodingAttemptUsageRepository(database),
     gate = DefaultRunExecutionGate(runs, verifier, identity),

@@ -64,7 +64,8 @@ class DbCodingRunPort(
     }
 
     companion object {
-        const val ACTOR = "coding-runtime"
+        /** Audit-only actor of the runtime's own writes (ADR 0033 decision 8: the `system:` prefix). Never a lease owner. */
+        const val ACTOR = "system:coding-runtime"
         private const val OWNER = "coding-runtime"
         private val LEASE_TTL = Duration.ofMinutes(1)
     }

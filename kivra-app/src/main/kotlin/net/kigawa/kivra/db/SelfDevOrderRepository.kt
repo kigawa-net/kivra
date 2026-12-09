@@ -305,6 +305,12 @@ class SelfDevOrderRepository(
 
     val assignments = SelfDevOrderAssignmentRepository(database, clock)
 
+    /** Resolves owner keys to worker rows (V75/V76, ADR 0033 stage 1). Unmapped keys resolve to null: the old columns stay. */
+    private val workers = WorkerRepository(database)
+
+    /** The worker bound to [ownerKey], or null. Routes pass it where only an actor reference is stored (assignments). */
+    fun workerIdOf(ownerKey: String): String? = workers.findIdByOwnerKey(ownerKey)
+
     @Volatile
     private var stopRequestListener: StopRequestListener? = null
 
@@ -796,11 +802,11 @@ class SelfDevOrderRepository(
         try {
             execUpdate(
                 """
-                INSERT INTO selfdev_tasks (task_id, created_by, idempotency_key, title, body, target_repo, state, dependencies,
+                INSERT INTO selfdev_tasks (task_id, created_by, created_by_worker_id, idempotency_key, title, body, target_repo, state, dependencies,
                     requires_approval, revision, attempts, version, created_at, updated_at, order_id, cycle_no, project_id)
-                VALUES (?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?, ?, ?)
                 """.trimIndent(),
-                taskId, by.taskCreator, "order:$orderId:cycle:$cycleNo", current.title, current.policy, current.targetRepo, now, now,
+                taskId, by.taskCreator, workers.findIdByOwnerKey(by.taskCreator), "order:$orderId:cycle:$cycleNo", current.title, current.policy, current.targetRepo, now, now,
                 orderId, cycleNo, current.projectId,
             )
         } catch (e: Exception) {
@@ -1153,12 +1159,13 @@ class SelfDevOrderRepository(
             execUpdate(
                 """
                 INSERT INTO selfdev_order_stop_requests (request_id, order_id, requested_by, requester_kind, reason_code, order_version,
-                    digest, state, active_key, decided_by, decider_kind, decided_at, expires_at, created_at, target_is_root, tree_root_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 1, NULL, NULL, NULL, ?, ?, ?, ?)
+                    digest, state, active_key, decided_by, decider_kind, decided_at, expires_at, created_at, target_is_root, tree_root_id,
+                    requester_worker_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 1, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                 """.trimIndent(),
                 requestId, orderId, requestedBy, requesterKind.name, reason.name, newVersion,
                 orderStopDigest(requestId, orderId, subtree, reason), now.plus(stopTtl), now, if (current.parentOrderId == null) 1 else 0,
-                treeRootId,
+                treeRootId, workers.findIdByOwnerKey(requestedBy),
             )
             appendTreeEvent(current, "STOP_REQUESTED", current.state, OrderState.STOP_REQUESTED, OrderReason.STOP_REQUESTED.name, requesterKind, requestedBy, requestId, now)
             OrderResult.Moved(getRequestIn(requestId) ?: error("stop request vanished after insert"))
@@ -1217,10 +1224,11 @@ class SelfDevOrderRepository(
 
             val consumed = execUpdate(
                 """
-                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'HUMAN', decided_at = ?
+                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'HUMAN',
+                    decider_worker_id = ?, decided_at = ?
                  WHERE request_id = ? AND state = 'PENDING'
                 """.trimIndent(),
-                approverKey, now, requestId,
+                approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
             )
             if (consumed != 1) throw Rollback(OrderResult.Refused(OrderConflict.STOP_NOT_PENDING))
             if (!updateState(order.orderId, order.version, OrderState.STOPPED, reason, now)) {
@@ -1279,10 +1287,11 @@ class SelfDevOrderRepository(
 
             val consumed = execUpdate(
                 """
-                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'LLM', decided_at = ?
+                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'LLM',
+                    decider_worker_id = ?, decided_at = ?
                  WHERE request_id = ? AND state = 'PENDING'
                 """.trimIndent(),
-                approverKey, now, requestId,
+                approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
             )
             if (consumed != 1) throw Rollback(OrderResult.Refused(OrderConflict.STOP_NOT_PENDING))
             if (!updateState(order.orderId, order.version, OrderState.STOPPED, reason, now)) {
@@ -1658,17 +1667,19 @@ class SelfDevOrderRepository(
         payloadJson: String? = null,
     ) {
         // payload_json (V53) is named only when there is a payload, so an event without one is written the same way as before V53.
+        // worker_id (V76) is always named: an unmapped key (or none) stores NULL, and an old Writer's INSERT still fits.
         val payloadColumn = if (payloadJson != null) ", payload_json" else ""
         val payloadMark = if (payloadJson != null) ", ?" else ""
+        val workerId = actorKey?.let { workers.findIdByOwnerKey(it) }
         val args: List<Any?> = listOf(
-            Ulid.generate(clock), orderId, cycleNo, kind, from?.name, to?.name, reason, actor.name, actorKey?.let(::actorRef), requestId, now,
+            Ulid.generate(clock), orderId, cycleNo, kind, from?.name, to?.name, reason, actor.name, actorKey?.let(::actorRef), workerId, requestId, now,
             parentOrderId, depth, amountJpy,
         ) + listOfNotNull(payloadJson)
         execUpdate(
             """
-            INSERT INTO selfdev_order_events (event_id, order_id, cycle_no, kind, from_state, to_state, reason_code, actor_kind, actor_ref,
+            INSERT INTO selfdev_order_events (event_id, order_id, cycle_no, kind, from_state, to_state, reason_code, actor_kind, actor_ref, worker_id,
                 request_id, occurred_at, parent_order_id, depth, amount_jpy$payloadColumn)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$payloadMark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$payloadMark)
             """.trimIndent(),
             *args.toTypedArray(),
         )

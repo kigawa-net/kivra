@@ -72,7 +72,8 @@ class RestRolesTest {
     )
 
     private fun guard(mode: PermissionMode, log: GuardLog = FakeLog()): PermissionGuard {
-        val lookup = Lookup(roleOf.mapValues { AssigneeAccess(it.value, true) })
+        // The AI principal is bound to an AI assignee, as RolesBootstrap seeds it in production (ADR 0033: the env key alone grants nothing).
+        val lookup = Lookup(roleOf.mapValues { AssigneeAccess(it.value, true) } + (AI to AssigneeAccess(Role.AI, true)))
         val service = PermissionService(mode, RolesDefault.NONE, AI, ROOT, if (mode == PermissionMode.OFF) null else lookup)
         return PermissionGuard(service, log)
     }
@@ -175,7 +176,7 @@ class RestRolesTest {
         }
         val denies = log.lines.filter { it.startsWith("permission shadow: wouldDeny") }
         assertEquals(4, denies.size, denies.toString())
-        assertTrue(denies.all { it.contains("permission=BUDGET_OVERRIDE code=PERMISSION_DENIED source=ENV_AI role=AI route=") && it.contains("via=rest") })
+        assertTrue(denies.all { it.contains("permission=BUDGET_OVERRIDE code=PERMISSION_DENIED source=ASSIGNEE role=AI route=") && it.contains("via=rest") })
         assertTrue(denies.none { it.contains(AI) })
         assertEquals(
             setOf("selfdev_release", "selfdev_release_unbound_pr", "selfdev_release_stuck_developing", "budget_acknowledge"),

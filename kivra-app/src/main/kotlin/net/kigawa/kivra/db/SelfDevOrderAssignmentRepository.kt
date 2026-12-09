@@ -29,16 +29,19 @@ class SelfDevOrderAssignmentRepository(private val database: Database, private v
             it.getString(1) to it.getString(2)
         }.firstOrNull() ?: throw InvalidOrderAssignment("ASSIGNEE_NOT_FOUND")
         if (a.first != "ACTIVE") throw InvalidOrderAssignment("ASSIGNEE_DISABLED")
-        if (a.second in setOf("AI", "AI_APPROVER")) throw InvalidOrderAssignment("ASSIGNEE_AI")
-        val role = execQuery("SELECT role FROM project_members WHERE project_id = ? AND assignee_id = ? FOR UPDATE", projectId, assigneeId) {
+        // ADR 0024追補 (stage 4): AI workers take orders; only the LLM approver stays unassignable (it judges,
+        // it does not work orders). Assignment is information, never authorization: what the assignee may do is
+        // still decided by its role and the actor checks, not by this link.
+        if (a.second == "AI_APPROVER") throw InvalidOrderAssignment("ASSIGNEE_AI")
+        execQuery("SELECT role FROM project_members WHERE project_id = ? AND assignee_id = ? FOR UPDATE", projectId, assigneeId) {
             it.getString(1)
         }.firstOrNull() ?: throw InvalidOrderAssignment("ASSIGNEE_NOT_MEMBER")
-        if (role == "AI") throw InvalidOrderAssignment("ASSIGNEE_AI")
     }
 
-    fun assign(orderId: String, assigneeId: String, assignedBy: String): OrderAssignment = reassign(orderId, assigneeId, assignedBy)
+    fun assign(orderId: String, assigneeId: String, assignedBy: String, assignedByWorkerId: String? = null): OrderAssignment =
+        reassign(orderId, assigneeId, assignedBy, assignedByWorkerId)
 
-    fun reassign(orderId: String, newAssigneeId: String, assignedBy: String): OrderAssignment = transaction(database) {
+    fun reassign(orderId: String, newAssigneeId: String, assignedBy: String, assignedByWorkerId: String? = null): OrderAssignment = transaction(database) {
         require(assignedBy.matches(Regex("[0-9a-f]{12}"))) { "assignedBy must be an actor reference" }
         // Lock the order even when no assignment exists, so first assignments also serialize.
         val project = lockOrder(orderId)
@@ -48,8 +51,8 @@ class SelfDevOrderAssignmentRepository(private val database: Database, private v
         val now = utcNow(clock)
         close(orderId, now)
         val id = Ulid.generate(clock)
-        execUpdate("INSERT INTO selfdev_order_assignments (assignment_id, order_id, assignee_id, assigned_by, assigned_at, active_slot) VALUES (?, ?, ?, ?, ?, 1)",
-            id, orderId, newAssigneeId, assignedBy, now)
+        execUpdate("INSERT INTO selfdev_order_assignments (assignment_id, order_id, assignee_id, assigned_by, assigned_by_worker_id, assigned_at, active_slot) VALUES (?, ?, ?, ?, ?, ?, 1)",
+            id, orderId, newAssigneeId, assignedBy, assignedByWorkerId, now)
         OrderAssignment(id, orderId, newAssigneeId, assignedBy, now, null)
     }
 

@@ -355,6 +355,8 @@ data class ApiUnpricedReservation(
 @Serializable
 data class ApiAssignee(
     val assigneeId: String,
+    /** The worker id (ADR 0033 stage 2 parallel naming). Absent on old payloads. */
+    val workerId: String? = null,
     val displayName: String,
     val role: String,
     val state: String,
@@ -363,4 +365,7 @@ data class ApiAssignee(
     val activeTokenCount: Int,
     /** Null means unassigned to a project. */
     val projectId: String? = null,
-)
+) {
+    /** The worker-basis identity (ADR 0033 stage 2): the worker id when the server sends one, else the assignee id. */
+    val workerRef: String get() = workerId ?: assigneeId
+}

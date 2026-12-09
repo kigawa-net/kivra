@@ -12,6 +12,7 @@ import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevAutopilotControlRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.SqlLeaseStore
+import net.kigawa.kivra.db.WorkerRepository
 import net.kigawa.kivra.developer.DeveloperConfig
 import net.kigawa.kivra.developer.LlmDeveloper
 import net.kigawa.kivra.github.ForgejoAdapter
@@ -306,7 +307,7 @@ internal fun buildSelfDev(
     val runner = SelfDevRunner(
         config = config,
         runs = DbDevelopmentRunStore(runs),
-        leases = SqlLeaseStore(database),
+        leases = SqlLeaseStore(database, workers = WorkerRepository(database)),
         developer = developer,
         github = github,
         repoReader = reader,

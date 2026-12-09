@@ -19,6 +19,8 @@ data class AuditEntry(
     val approvalId: String? = null,
     val traceId: String? = null,
     val payload: String? = null,
+    /** The worker that performed the action (V76, ADR 0033). Null for history and for subjects with no worker. */
+    val workerId: String? = null,
 )
 
 /** The newest event of a run's chain. Copy it out of the database to detect truncation (see [AuditHeadAnchor]). */
@@ -72,6 +74,7 @@ open class AuditRepository(private val clock: Clock = Clock.systemUTC()) {
             it[result] = entry.result
             it[traceId] = entry.traceId
             it[payload] = entry.payload
+            it[AuditEventsTable.workerId] = entry.workerId
             it[AuditEventsTable.prevHash] = prevHash
             it[AuditEventsTable.hash] = hash
         }
@@ -105,6 +108,7 @@ open class AuditRepository(private val clock: Clock = Clock.systemUTC()) {
                     approvalId = row[AuditEventsTable.approvalId],
                     traceId = row[AuditEventsTable.traceId],
                     payload = row[AuditEventsTable.payload],
+                    workerId = row[AuditEventsTable.workerId],
                 )
                 val seq = row[AuditEventsTable.seq]
                 val expected = computeHash(prev, runId.value, seq, row[AuditEventsTable.occurredAt].toString(), entry)
@@ -116,6 +120,7 @@ open class AuditRepository(private val clock: Clock = Clock.systemUTC()) {
     }
 
     private fun computeHash(prev: String?, runId: String, seq: Long, occurredAt: String, e: AuditEntry): String {
+        // worker_id is linkage metadata, not chain content: old rows (NULL) must verify exactly as they were written.
         val canonical = listOf(
             prev.orEmpty(), runId, seq.toString(), occurredAt, e.actor, e.agentId.orEmpty(), e.action, e.resource.orEmpty(),
             e.decisionId.orEmpty(), e.approvalId.orEmpty(), e.result, e.traceId.orEmpty(), e.payload.orEmpty(),

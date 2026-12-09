@@ -73,6 +73,8 @@ class TaskRequestRoutesTest {
                     BOB to AssigneeAccess(Role.OPERATOR, true),
                     APPROVER to AssigneeAccess(Role.APPROVER, true),
                     VIEWER to AssigneeAccess(Role.VIEWER, true),
+                    // The env key alone grants nothing (ADR 0033 stage 2): the AI acts through its bound assignee.
+                    AI to AssigneeAccess(Role.AI, true),
                 ),
             ),
         ),

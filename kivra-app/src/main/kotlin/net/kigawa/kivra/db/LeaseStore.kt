@@ -28,20 +28,30 @@ private val TERMINAL_SQL = DevelopmentRunState.terminalNames.joinToString(",") {
 class SqlLeaseStore(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    /** When set, acquire records the holder's worker link (ADR 0033 stage 3); unknown holders leave NULL. */
+    private val workers: WorkerRepository? = null,
 ) : LeaseStore {
 
-    override fun acquire(runId: RunId, owner: String, ttl: Duration, grace: Duration): Lease? =
-        transaction(database) {
-            val lease = acquireInTx(runId, owner, ttl, grace) ?: return@transaction null
+    override fun acquire(runId: RunId, owner: String, ttl: Duration, grace: Duration): Lease? {
+        // Resolved outside the write transaction: a failing lookup must not fail the acquire (fail-open to NULL).
+        val holderWorkerId = try {
+            workers?.findHolderWorkerId(owner)
+        } catch (_: Exception) {
+            null
+        }
+        return transaction(database) {
+            val lease = acquireInTx(runId, owner, ttl, grace, holderWorkerId) ?: return@transaction null
             sweepStaleInFlight(lease, clock)
             lease
         }
+    }
 
-    private fun Transaction.acquireInTx(runId: RunId, owner: String, ttl: Duration, grace: Duration): Lease? {
+    private fun Transaction.acquireInTx(runId: RunId, owner: String, ttl: Duration, grace: Duration, holderWorkerId: String?): Lease? {
         val updated = execUpdate(
             """
             UPDATE development_runs
                SET lease_owner = ?,
+                   holder_worker_id = ?,
                    lease_generation = lease_generation + 1,
                    lease_expires_at = ${DbTime.nowPlusSeconds()},
                    version = version + 1
@@ -50,7 +60,7 @@ class SqlLeaseStore(
                AND hold_reason IS NULL
                AND (lease_owner IS NULL OR lease_expires_at < ${DbTime.nowMinusSeconds()})
             """.trimIndent(),
-            owner, ttl.seconds, runId.value, grace.seconds,
+            owner, holderWorkerId, ttl.seconds, runId.value, grace.seconds,
         )
         if (updated == 0) return null
         // The row is locked by our own UPDATE until commit, so this read is the generation we just assigned.
@@ -83,7 +93,7 @@ class SqlLeaseStore(
         execUpdate(
             """
             UPDATE development_runs
-               SET lease_owner = NULL, lease_expires_at = NULL, version = version + 1
+               SET lease_owner = NULL, lease_expires_at = NULL, holder_worker_id = NULL, version = version + 1
              WHERE lease_owner = ? AND state NOT IN ($TERMINAL_SQL)
             """.trimIndent(),
             owner,
@@ -94,7 +104,7 @@ class SqlLeaseStore(
         execUpdate(
             """
             UPDATE development_runs
-               SET lease_owner = NULL, lease_expires_at = NULL, version = version + 1
+               SET lease_owner = NULL, lease_expires_at = NULL, holder_worker_id = NULL, version = version + 1
              WHERE run_id = ? AND lease_owner = ? AND lease_generation = ?
             """.trimIndent(),
             lease.runId.value, lease.owner, lease.generation,

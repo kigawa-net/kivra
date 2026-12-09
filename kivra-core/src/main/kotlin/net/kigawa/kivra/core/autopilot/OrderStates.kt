@@ -12,8 +12,8 @@ import java.security.MessageDigest
 /** The state of an order. [STOPPED] is terminal. */
 enum class OrderState { ACTIVE, PAUSED, STOP_REQUESTED, STOPPED }
 
-/** Who asks for a change. [SYSTEM] is a safety guard or a timer; [HUMAN] is an operator who is not the AI principal; [AI] is the AI principal; [LLM] is the LLM stop approver (ADR 0021 L5). */
-enum class OrderActor { HUMAN, AI, SYSTEM, LLM }
+/** Who asks for a change. [SYSTEM] is a safety guard or a timer; [HUMAN] is an operator who is not the AI principal; [AI] is the AI principal; [AGENT] is a coding agent through the agent API (ADR 0033: it may request a stop, like the AI principal, and nothing else); [LLM] is the LLM stop approver (ADR 0021 L5). */
+enum class OrderActor { HUMAN, AI, AGENT, SYSTEM, LLM }
 
 /** Fixed reason codes (ADR 0015 sections 4.6 and 5.2). A reason is never free text. */
 enum class OrderReason {
@@ -98,10 +98,11 @@ private val NOT_RESUMABLE = setOf(OrderReason.LIMIT_REACHED, OrderReason.EXPIRED
  *
  * - ACTIVE -> PAUSED: an operator's pause, or a system guard's pause (see [SYSTEM_PAUSE_REASONS]).
  * - PAUSED -> ACTIVE: an operator's resume only, and not after a limit or an expiry unless [limitsLifted] (the extension lifted it).
- * - ACTIVE or PAUSED -> STOP_REQUESTED: a stop request, by an operator or by the AI principal.
+ * - ACTIVE or PAUSED -> STOP_REQUESTED: a stop request, by an operator, by the AI principal or by an agent.
  * - STOP_REQUESTED -> STOPPED: the approval, by an operator only (the approver's identity is checked by the caller). The reason is
  *   OPERATOR_STOPPED for the root and PARENT_STOPPED for a child.
- * - STOP_REQUESTED -> PAUSED: a rejection, a cancellation or an expiry (STOP_NOT_APPROVED), by an operator or the system.
+ * - STOP_REQUESTED -> PAUSED: a rejection, a cancellation or an expiry (STOP_NOT_APPROVED), by an operator, the system or
+ *   the LLM approver. Neither the AI principal nor an agent may reject a stop.
  * - STOPPED is terminal. There is no edge from ACTIVE or PAUSED to STOPPED here for a person or the AI principal: a stop always goes through a
  *   request. The exceptions are decided by [checkSubtreeStop] (a descendant of an approved stop) and [checkAutomaticStop] (the automatic
  *   child stop and its descendants), each inside its own transaction.
@@ -148,7 +149,7 @@ fun checkOrderTransition(
         }
         from == OrderState.STOP_REQUESTED && to == OrderState.PAUSED -> when {
             reason != OrderReason.STOP_NOT_APPROVED -> refused(OrderRefusal.REASON_NOT_ALLOWED)
-            actor == OrderActor.AI -> refused(OrderRefusal.ACTOR_NOT_ALLOWED)
+            actor == OrderActor.AI || actor == OrderActor.AGENT -> refused(OrderRefusal.ACTOR_NOT_ALLOWED)
             else -> allowed()
         }
         else -> refused(OrderRefusal.NO_EDGE)

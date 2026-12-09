@@ -13,6 +13,7 @@ import net.kigawa.kivra.auth.PermissionMode
 import net.kigawa.kivra.auth.PermissionService
 import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
+import net.kigawa.kivra.core.WorkerKind
 
 class PermissionGuardTest {
     private val ai = "1:i:ai"
@@ -37,8 +38,11 @@ class PermissionGuardTest {
         override fun invoke() = now
     }
 
-    private fun guard(mode: PermissionMode, lookup: Lookup?, log: Log = Log(), time: Time = Time(), default: RolesDefault = RolesDefault.OPERATOR) =
-        PermissionGuard(PermissionService(mode, default, ai, approver, lookup), log, time)
+    private fun guard(mode: PermissionMode, lookup: Lookup?, log: Log = Log(), time: Time = Time(), default: RolesDefault = RolesDefault.OPERATOR, kinds: Map<String, WorkerKind>? = null, failKinds: Boolean = false) =
+        PermissionGuard(
+            PermissionService(mode, default, ai, approver, lookup), log, time,
+            workerKindOf = kinds?.let { m -> { key: String -> m[key] } } ?: if (failKinds) ({ throw IllegalStateException("kinds down") }) else null,
+        )
 
     private fun PermissionGuard.allows(key: String, p: Permission, admin: Boolean = true, humanOnly: Boolean = false) =
         check(resolve(key, admin), p, "r", humanOnly = humanOnly) == GuardResult.Allow
@@ -69,7 +73,7 @@ class PermissionGuardTest {
 
     @Test
     fun `humanOnly refuses the AI in every mode even though it holds the permission`() {
-        val store = Lookup(mapOf("1:i:dbai" to AssigneeAccess(Role.AI, true)))
+        val store = Lookup(mapOf("1:i:dbai" to AssigneeAccess(Role.AI, true), ai to AssigneeAccess(Role.AI, true)))
         assertTrue(guard(PermissionMode.OFF, null).allows(ai, Permission.STOP_REQUEST))
         assertFalse(guard(PermissionMode.OFF, null).allows(ai, Permission.STOP_REQUEST, humanOnly = true))
         assertFalse(guard(PermissionMode.ENFORCE, store).allows(ai, Permission.STOP_REQUEST, humanOnly = true))
@@ -140,12 +144,19 @@ class PermissionGuardTest {
     }
 
     @Test
-    fun `an env AI conflict and a failing store are warned about, throttled, without the key`() {
+    fun `the store decides even for the env key, and a failing store is warned about, without the key`() {
         val log = Log()
         val time = Time()
-        val conflict = guard(PermissionMode.SHADOW, Lookup(mapOf(ai to AssigneeAccess(Role.ADMIN, true))), log, time)
-        repeat(3) { conflict.resolve(ai, true) }
-        assertEquals(listOf("W permission anomaly: source=ENV_AI_CONFLICT mode=SHADOW via=rest suppressed=0"), log.lines)
+        // the env key bound to an ADMIN assignee: the effective access follows the store, with no anomaly
+        // (the env key grants nothing by itself); shadow still acts on today's rules (legacy)
+        val admin = guard(PermissionMode.SHADOW, Lookup(mapOf(ai to AssigneeAccess(Role.ADMIN, true))), log, time)
+        repeat(3) { admin.resolve(ai, true) }
+        val access = admin.resolve(ai, true)
+        assertEquals(AccessSource.ASSIGNEE, PermissionGuardProbe.source(access))
+        assertTrue(access.isAi)
+        assertEquals(null, access.workerKind)
+        assertTrue(log.lines.none { it.contains("ENV_AI_CONFLICT") })
+        assertFalse(log.lines.any { it.contains(human) || it.contains(ai) })
         val log2 = Log()
         val failing = guard(PermissionMode.ENFORCE, Lookup(fail = true), log2, time)
         repeat(3) { failing.resolve(human, true) }
@@ -168,8 +179,61 @@ class PermissionGuardTest {
     @Test
     fun `GuardAccess does not print an identity`() {
         val g = guard(PermissionMode.OFF, null)
-        assertEquals("GuardAccess(isAi=false)", g.resolve(human, true).toString())
+        assertEquals("GuardAccess(isAi=false, workerKind=NONE)", g.resolve(human, true).toString())
         assertEquals(AccessSource.LEGACY_DEFAULT, g.resolve(human, true).let { PermissionGuardProbe.source(it) })
+    }
+
+    @Test
+    fun `the worker kind shadows the AI decision without changing it`() {
+        val log = Log()
+        // The store says AI, the worker says HUMAN: the decision follows the store, and the mismatch is logged once.
+        val g = guard(
+            PermissionMode.ENFORCE, Lookup(mapOf(ai to AssigneeAccess(Role.AI, true))),
+            log, kinds = mapOf(ai to WorkerKind.HUMAN),
+        )
+        val access = g.resolve(ai, true)
+        assertTrue(access.isAi)
+        assertEquals(WorkerKind.HUMAN, access.workerKind)
+        assertEquals(1, log.lines.count { it.startsWith("W permission anomaly: source=WORKER_KIND_MISMATCH") })
+        assertFalse(log.lines.any { it.contains(ai) })
+        g.resolve(ai, true)
+        assertEquals(1, log.lines.count { it.startsWith("W permission anomaly: source=WORKER_KIND_MISMATCH") })
+
+        // Agreement is silent and carried.
+        val log2 = Log()
+        val g2 = guard(
+            PermissionMode.ENFORCE, Lookup(mapOf(ai to AssigneeAccess(Role.AI, true))),
+            log2, kinds = mapOf(ai to WorkerKind.AI),
+        )
+        val access2 = g2.resolve(ai, true)
+        assertTrue(access2.isAi)
+        assertEquals(WorkerKind.AI, access2.workerKind)
+        assertEquals(emptyList(), log2.lines)
+
+        // No worker row: no kind, no log, the decision is unchanged.
+        val g3 = guard(PermissionMode.ENFORCE, Lookup(mapOf(human to AssigneeAccess(Role.OPERATOR, true))), Log(), kinds = emptyMap())
+        val access3 = g3.resolve(human, true)
+        assertFalse(access3.isAi)
+        assertEquals(null, access3.workerKind)
+
+        // A failing lookup degrades to no kind instead of failing the request.
+        val g4 = guard(PermissionMode.ENFORCE, Lookup(mapOf(human to AssigneeAccess(Role.OPERATOR, true))), Log(), failKinds = true)
+        val access4 = g4.resolve(human, true)
+        assertFalse(access4.isAi)
+        assertEquals(null, access4.workerKind)
+    }
+
+    @Test
+    fun `off never reads the worker store`() {
+        var calls = 0
+        val g = PermissionGuard(
+            PermissionService(PermissionMode.OFF, RolesDefault.OPERATOR, ai, approver, Lookup()),
+            workerKindOf = { calls++; WorkerKind.AI },
+        )
+        val access = g.resolve(ai, true)
+        assertTrue(access.isAi)
+        assertEquals(null, access.workerKind)
+        assertEquals(0, calls)
     }
 }
 

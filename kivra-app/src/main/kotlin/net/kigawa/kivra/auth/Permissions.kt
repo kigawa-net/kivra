@@ -229,17 +229,16 @@ class PermissionService(
         else -> PrincipalAccess(Role.OPERATOR, OPERATOR_PERMISSIONS, AccessSource.LEGACY_DEFAULT)
     }
 
+    /**
+     * SHADOW and ENFORCE: the assignee store decides (ADR 0033 stage 2). The AI principal env key is the seed only
+     * (RolesBootstrap binds it); here it grants nothing by itself: an unbound or differently-bound key gets exactly
+     * what the store says, and a failing or missing store denies everything (fail closed).
+     */
     private fun assigneeAccess(ownerKey: String, legacyAdmin: Boolean): PrincipalAccess {
-        val found: AssigneeAccess?
-        try {
-            found = assignees?.accessOf(ownerKey)
+        val found: AssigneeAccess? = try {
+            assignees?.accessOf(ownerKey)
         } catch (_: Exception) {
-            // The AI principal stays an AI even when the store is down: it can only lose permissions.
-            return if (ownerKey == aiPrincipal) aiAccess(AccessSource.ENV_AI, null) else FAILED
-        }
-        if (ownerKey == aiPrincipal) {
-            val conflict = found != null && (found.role != Role.AI)
-            return aiAccess(if (conflict) AccessSource.ENV_AI_CONFLICT else AccessSource.ENV_AI, found?.assigneeId)
+            return FAILED
         }
         if (assignees == null) return FAILED
         if (found == null) {
@@ -252,9 +251,6 @@ class PermissionService(
         if (!found.active) return PrincipalAccess(null, emptySet(), AccessSource.ASSIGNEE_DISABLED)
         return PrincipalAccess(found.role, ROLE_PERMISSIONS.getValue(found.role), AccessSource.ASSIGNEE, found.assigneeId)
     }
-
-    private fun aiAccess(source: AccessSource, assigneeId: String?) =
-        PrincipalAccess(Role.AI, ROLE_PERMISSIONS.getValue(Role.AI), source, assigneeId)
 
     /**
      * The project check of a request whose project is [projectId] (ADR 0022 PR-D). The global ADMIN (the assignee role ADMIN) always passes.

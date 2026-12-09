@@ -22,7 +22,9 @@ import net.kigawa.kivra.core.RunHaltedException
 import net.kigawa.kivra.core.RunId
 import net.kigawa.kivra.core.DevelopmentRunState
 import net.kigawa.kivra.core.VersionConflictException
+import net.kigawa.kivra.core.WorkerKind
 import net.kigawa.kivra.core.canTransitionTo
+import net.kigawa.kivra.selfdev.isOwnerKeyShape
 import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
@@ -283,6 +285,38 @@ class DevelopmentRunRepository(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val logger = LoggerFactory.getLogger(DevelopmentRunRepository::class.java)
+
+    /** Resolves owner keys to worker rows (V75/V76, ADR 0033 stage 1). Unmapped keys resolve to null. */
+    private val workers = WorkerRepository(database)
+
+    /**
+     * The audit subject of an admin action (ADR 0033 decision 8): the prefixed actor and the worker id. An owner key
+     * resolves to its worker's kind (`human:`, `ai:`, ...); a lease holder string (or the `agent-manager:` wrapper
+     * around one) resolves to its linked worker (`holder:`); anything else keeps its text with a null worker.
+     * A new prefix is only added when the subject maps to a worker: an unmapped subject stays exactly as it was,
+     * so an unknown subject is never relabelled.
+     */
+    private fun auditSubject(raw: String): Pair<String, String?> {
+        if (!isOwnerKeyShape(raw)) {
+            val holder = raw.removePrefix("agent-manager:")
+            val id = try {
+                workers.findHolderWorkerId(holder)
+            } catch (_: Exception) {
+                null
+            } ?: return raw to null
+            return "holder:$raw" to id
+        }
+        val id = workers.findIdByOwnerKey(raw) ?: return raw to null
+        val prefix = when (workers.findById(id)?.kind) {
+            WorkerKind.HUMAN -> "human"
+            WorkerKind.AI -> "ai"
+            WorkerKind.AGENT -> "agent"
+            WorkerKind.SYSTEM -> "system"
+            WorkerKind.LLM -> "llm"
+            null -> null
+        }
+        return ((prefix?.let { "$it:$raw" } ?: raw) to id)
+    }
 
     /** Creates a run in CREATED (version 0) with its audit and outbox events. [completionMode] is fixed for the run's lifetime. */
     fun create(taskId: String, actor: String, completionMode: RunCompletionMode, traceId: String? = null): DevelopmentRun {
@@ -1087,7 +1121,7 @@ class DevelopmentRunRepository(
             """
             UPDATE development_runs
                SET state = ?, state_reason = ?, version = version + 1, updated_at = ?,
-                   lease_owner = NULL, lease_expires_at = NULL
+                   lease_owner = NULL, lease_expires_at = NULL, holder_worker_id = NULL
              WHERE run_id = ? AND version = ? AND cancel_requested = TRUE
                AND (lease_owner IS NULL OR lease_expires_at <= ${DbTime.NOW})
             """.trimIndent(),
@@ -1097,7 +1131,8 @@ class DevelopmentRunRepository(
         val taskId = row[DevelopmentRunsTable.taskId]
         val traceId = row[DevelopmentRunsTable.traceId]
         val payload = transitionPayload(taskId, from, DevelopmentRunState.CANCELLED)
-        audit.append(this, runId, AuditEntry(actor = actor, action = "RUN_TRANSITION", result = "OK", resource = "task:$taskId", traceId = traceId, payload = payload))
+        val (subject, workerId) = auditSubject(actor)
+        audit.append(this, runId, AuditEntry(actor = subject, action = "RUN_TRANSITION", result = "OK", resource = "task:$taskId", traceId = traceId, payload = payload, workerId = workerId))
         outbox.append(this, runId, row[DevelopmentRunsTable.version] + 1, "RunStateChanged", payload, traceId)
         true
     }
@@ -1125,10 +1160,11 @@ class DevelopmentRunRepository(
             DevelopmentRunState.CANCELLED.name, OPERATOR_RELEASED_REASON, utcNow(clock), runId.value, version, DevelopmentRunState.UNKNOWN.name,
         )
         if (updated != 1) throw VersionConflictException("run $runId changed concurrently")
+        val (subject, workerId) = auditSubject(operator)
         audit.append(
             this, runId,
             AuditEntry(
-                actor = operator, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId,
+                actor = subject, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId, workerId = workerId,
                 payload = buildJsonObject {
                     put("taskId", taskId)
                     put("from", DevelopmentRunState.UNKNOWN.name)
@@ -1174,10 +1210,11 @@ class DevelopmentRunRepository(
             DevelopmentRunState.PULL_REQUEST.name,
         )
         if (updated != 1) throw VersionConflictException("run $runId changed concurrently")
+        val (subject, workerId) = auditSubject(operator)
         audit.append(
             this, runId,
             AuditEntry(
-                actor = operator, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId,
+                actor = subject, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId, workerId = workerId,
                 payload = buildJsonObject {
                     put("taskId", taskId)
                     put("from", DevelopmentRunState.PULL_REQUEST.name)
@@ -1243,10 +1280,11 @@ class DevelopmentRunRepository(
             DevelopmentRunState.DEVELOPING.name,
         )
         if (updated != 1) throw VersionConflictException("run $runId changed concurrently")
+        val (subject, workerId) = auditSubject(operator)
         audit.append(
             this, runId,
             AuditEntry(
-                actor = operator, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId,
+                actor = subject, action = "RUN_RELEASED", result = "OK", resource = "task:$taskId", traceId = traceId, workerId = workerId,
                 payload = buildJsonObject {
                     put("taskId", taskId)
                     put("from", DevelopmentRunState.DEVELOPING.name)
@@ -1433,7 +1471,8 @@ class DevelopmentRunRepository(
             if (updated != 1) throw VersionConflictException("run $runId changed concurrently")
             val taskId = row[DevelopmentRunsTable.taskId]
             val traceId = row[DevelopmentRunsTable.traceId]
-            audit.append(this, runId, AuditEntry(actor = actor, action = action, result = "OK", resource = "task:$taskId", traceId = traceId))
+            val (subject, workerId) = auditSubject(actor)
+            audit.append(this, runId, AuditEntry(actor = subject, action = action, result = "OK", resource = "task:$taskId", traceId = traceId, workerId = workerId))
             outbox.append(this, runId, version + 1, eventType, buildJsonObject { put("taskId", taskId); put("state", from.name) }.toString(), traceId)
         }
     }

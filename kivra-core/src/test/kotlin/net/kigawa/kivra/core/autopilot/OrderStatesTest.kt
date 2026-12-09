@@ -31,7 +31,7 @@ class OrderStatesTest {
                 it != OrderReason.LIMIT_REACHED && it != OrderReason.EXPIRED
             },
         )
-        for (actor in listOf(OrderActor.HUMAN, OrderActor.AI, OrderActor.LLM)) {
+        for (actor in listOf(OrderActor.HUMAN, OrderActor.AI, OrderActor.AGENT, OrderActor.LLM)) {
             add(Edge(OrderState.ACTIVE, OrderState.STOP_REQUESTED, OrderReason.STOP_REQUESTED, actor))
             add(Edge(OrderState.PAUSED, OrderState.STOP_REQUESTED, OrderReason.STOP_REQUESTED, actor))
         }
@@ -108,6 +108,34 @@ class OrderStatesTest {
         assertEquals(
             OrderTransitionDecision.Refused(OrderRefusal.ACTOR_NOT_ALLOWED),
             checkOrderTransition(OrderState.STOP_REQUESTED, OrderState.PAUSED, OrderReason.STOP_NOT_APPROVED, OrderActor.AI, OrderReason.STOP_REQUESTED),
+        )
+    }
+
+    @Test
+    fun `an agent may request a stop and nothing else`() {
+        assertEquals(
+            OrderTransitionDecision.Allowed,
+            checkOrderTransition(OrderState.ACTIVE, OrderState.STOP_REQUESTED, OrderReason.STOP_REQUESTED, OrderActor.AGENT, null),
+        )
+        for (edge in allowedEdges.filter { it.actor == OrderActor.AGENT }) {
+            assertEquals(OrderState.STOP_REQUESTED, edge.to, "An agent may only enter STOP_REQUESTED: $edge")
+        }
+        // Approval, resume, pause and rejection are refused for an agent.
+        assertEquals(
+            OrderTransitionDecision.Refused(OrderRefusal.ACTOR_NOT_ALLOWED),
+            checkOrderTransition(OrderState.STOP_REQUESTED, OrderState.STOPPED, OrderReason.OPERATOR_STOPPED, OrderActor.AGENT, OrderReason.STOP_REQUESTED),
+        )
+        assertEquals(
+            OrderTransitionDecision.Refused(OrderRefusal.ACTOR_NOT_ALLOWED),
+            checkOrderTransition(OrderState.PAUSED, OrderState.ACTIVE, OrderReason.OPERATOR_RESUMED, OrderActor.AGENT, OrderReason.OPERATOR_PAUSED),
+        )
+        assertEquals(
+            OrderTransitionDecision.Refused(OrderRefusal.ACTOR_NOT_ALLOWED),
+            checkOrderTransition(OrderState.ACTIVE, OrderState.PAUSED, OrderReason.OPERATOR_PAUSED, OrderActor.AGENT, null),
+        )
+        assertEquals(
+            OrderTransitionDecision.Refused(OrderRefusal.ACTOR_NOT_ALLOWED),
+            checkOrderTransition(OrderState.STOP_REQUESTED, OrderState.PAUSED, OrderReason.STOP_NOT_APPROVED, OrderActor.AGENT, OrderReason.STOP_REQUESTED),
         )
     }
 

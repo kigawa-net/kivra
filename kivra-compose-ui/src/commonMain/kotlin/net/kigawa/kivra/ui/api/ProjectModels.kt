@@ -121,7 +121,10 @@ data class ApiBackfillTable(val table: String, val matched: Long, val updated: L
 
 /** `GET /api/projects/{id}/members`(server `ProjectMemberResponse`)の一人分。state は ACTIVE か DISABLED。 */
 @Serializable
-data class ApiProjectMember(val assigneeId: String, val displayName: String, val role: String, val state: String, val assignable: Boolean = false)
+data class ApiProjectMember(val assigneeId: String, /** The worker id (ADR 0033 stage 2 parallel naming). Absent on old payloads. */ val workerId: String? = null, val displayName: String, val role: String, val state: String, val assignable: Boolean = false) {
+    /** The worker-basis identity (ADR 0033 stage 2): the worker id when the server sends one, else the assignee id. */
+    val workerRef: String get() = workerId ?: assigneeId
+}
 
 /** `POST /api/projects/{id}/members/import-all`(server `ImportAllResponse`)。件数だけ。 */
 @Serializable

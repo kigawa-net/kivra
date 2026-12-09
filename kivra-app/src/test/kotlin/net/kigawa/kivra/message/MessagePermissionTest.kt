@@ -1,19 +1,23 @@
 package net.kigawa.kivra.message
 
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.OrderId
+import net.kigawa.kivra.core.hierarchy.TaskId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class MessagePermissionTest {
-    private val a1 = EntityRef.Activity("A1")
-    private val a2 = EntityRef.Activity("A2")
-    private val o1 = EntityRef.Order("O1")
-    private val o2 = EntityRef.Order("O2")
-    private val o9 = EntityRef.Order("O9")
-    private val t1 = EntityRef.Task("T1")
-    private val t2 = EntityRef.Task("T2")
-    private val t3 = EntityRef.Task("T3")
+    private val a1 = EntityRef.Activity(ActivityId("A1"))
+    private val a2 = EntityRef.Activity(ActivityId("A2"))
+    private val o1 = EntityRef.Order(OrderId("O1"))
+    private val o2 = EntityRef.Order(OrderId("O2"))
+    private val o9 = EntityRef.Order(OrderId("O9"))
+    private val t1 = EntityRef.Task(TaskId("T1"))
+    private val t2 = EntityRef.Task(TaskId("T2"))
+    private val t3 = EntityRef.Task(TaskId("T3"))
 
     /** O9 is deliberately missing from every map, so it has no known Activity or parent. */
     private val hierarchy = object : MessageHierarchy {

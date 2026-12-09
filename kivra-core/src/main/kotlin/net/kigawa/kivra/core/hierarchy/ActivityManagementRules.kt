@@ -1,9 +1,14 @@
-package net.kigawa.kivra.activity
+package net.kigawa.kivra.core.hierarchy
 
-/** The operation name that marks an [Activity] as holding a Root Operation. */
+/**
+ * §3.4 の Activity 管理表。main 由来の `activity.canManage` を、このブランチの [Activity](型付き ID、状態は enum、
+ * Operation は非 null)で判定できるように移したもの(ADR 0036 A-2c)。
+ *
+ * 純粋関数。ここでは I/O も承認の記録もしない。
+ */
 const val ROOT_OPERATION_NAME = "root"
 
-/** An action one [Activity] takes on another, one row of the management table (§3.4). */
+/** ある [Activity] が別の [Activity] に取る操作 (§3.4 の管理表の行)。 */
 enum class ManagementAction {
     CREATE_CHILD,
     MODIFY_CHILD,
@@ -16,14 +21,14 @@ enum class ManagementAction {
     MODIFY_SIBLING,
 }
 
-/** The result of [canManage]. */
 enum class ManagementDecision { ALLOW, REQUIRE_PARENT_APPROVAL, DENY }
 
 /**
- * Judges whether [actor] may take [action] on [target] (§3.4). Pure: no side effects, no I/O.
+ * [actor] が [target] に [action] を行えるかを判定する (§3.4)。
  *
- * Self-modification needs parent approval unless the actor holds a Root Operation.
- * Modifying a parent or a sibling is always denied.
+ * - 子 Activity・自身の Order への操作は許可。
+ * - 自己改変は Root Operation を持つ場合だけ許可、それ以外は親の承認を要する。
+ * - 親・兄弟の改変は常に拒否。
  */
 fun canManage(actor: Activity, target: Activity, action: ManagementAction): ManagementDecision =
     when (action) {
@@ -42,4 +47,4 @@ fun canManage(actor: Activity, target: Activity, action: ManagementAction): Mana
         ManagementAction.MODIFY_SIBLING -> ManagementDecision.DENY
     }
 
-private fun Activity.holdsRootOperation(): Boolean = operation?.name == ROOT_OPERATION_NAME
+private fun Activity.holdsRootOperation(): Boolean = operation.kind == ROOT_OPERATION_NAME

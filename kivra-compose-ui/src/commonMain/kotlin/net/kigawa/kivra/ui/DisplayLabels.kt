@@ -288,6 +288,42 @@ fun assigneeStateText(code: String): String {
 fun countText(value: Int): String = if (value >= 0) value.toString() else "不明"
 
 /**
+ * Hierarchy の実体種別 (サーバー `parseEntityRef` の kind: ACTIVITY / ORDER / TASK)。
+ * 表に無い値はそのまま出す。
+ */
+fun hierarchyEntityKindText(kind: String): String = when (kind) {
+    "ACTIVITY" -> "Activity"
+    "ORDER" -> "Order"
+    "TASK" -> "Task"
+    else -> kind.ifEmpty { "（不明）" }
+}
+
+/** Hierarchy Message の用途 (サーバー `MessageType` §6.3)。表に無い値はそのまま出す。 */
+fun hierarchyMessageTypeText(type: String): String = when (type) {
+    "INFO_SHARE" -> "情報共有"
+    "QUESTION" -> "質問"
+    "RESPONSE" -> "応答"
+    "REQUEST" -> "作業依頼"
+    "PROPOSAL" -> "提案"
+    "REPORT" -> "報告"
+    "NOTIFY" -> "通知"
+    else -> type.ifEmpty { "（不明）" }
+}
+
+/** 自己改変要求の状態 (サーバー `ModificationStatus`)。表に無い値はそのまま出す。 */
+fun hierarchyModificationStatusText(status: String): StateText = when (status) {
+    "REQUESTED" -> StateText("承認待ち", "承認者が判断するまで何も変わりません")
+    "APPROVED" -> StateText("承認済み", "適用待ちです。Revision が進んでいると適用できません")
+    "REJECTED" -> StateText("却下", "終端の状態です。元に戻せません")
+    "APPLIED" -> StateText("適用済み", "終端の状態です")
+    else -> StateText(if (status.isEmpty()) "（不明）" else status, "不明な状態です")
+}
+
+/** Hierarchy の id の形 (サーバー `HIERARCHY_ID_SHAPE`: 1〜64 文字の英数と `_-.`)。送信前の簡易検査用。 */
+fun isHierarchyId(value: String): Boolean =
+    value.length in 1..64 && value.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' || it == '.' }
+
+/**
  * 円の表示。整数部を 3 桁区切りにして「円」を付ける(旧 UI の moneyText の範囲: 数字と小数点だけの文字列)。
  * 数字の形でない値は「（不明）」。
  */

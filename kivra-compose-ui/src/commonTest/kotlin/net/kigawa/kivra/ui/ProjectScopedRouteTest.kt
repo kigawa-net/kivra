@@ -181,7 +181,7 @@ class ProjectScopedRouteTest {
         assertEquals(1, sections.size)
         assertEquals(null, sections.single().title)
         assertEquals(
-            listOf(NavDestination.Home, NavDestination.Projects),
+            listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities),
             sections.single().items.map { it.dest },
         )
         assertTrue(sections.single().items.all { it.target == Route.Page(it.dest) })

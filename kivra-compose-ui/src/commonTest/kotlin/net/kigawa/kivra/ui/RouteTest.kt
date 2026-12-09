@@ -16,6 +16,7 @@ class RouteTest {
     fun globalListRoutesKeepTheirNames() {
         assertEquals(Route.Page(NavDestination.Operations), parseRoute("#/operations"))
         assertEquals(Route.Page(NavDestination.Projects), parseRoute("#/projects"))
+        assertEquals(Route.Page(NavDestination.Activities), parseRoute("#/activities"))
         assertEquals(Route.Page(NavDestination.Budget), parseRoute("#/budget"))
         assertEquals(Route.Page(NavDestination.Autopilot), parseRoute("#/autopilot"))
         assertEquals(Route.Page(NavDestination.Assignees), parseRoute("#/assignees"))
@@ -115,5 +116,29 @@ class RouteTest {
         assertTrue(parseRoute("#/operations/%ZZ") is Route.Invalid)
         assertTrue(parseRoute("#/operations/op1/extra") is Route.Invalid)
         assertEquals(Route.OperationDetail("op1", "p1", NodeKind.PROJECT), parseRoute("#/projects/p1/operations/op1"))
+    }
+
+    @Test
+    fun hierarchyRoutesRoundTripWithoutAProject() {
+        val activity = Route.ActivityDetail("a1")
+        assertEquals(activity, parseRoute("#/activities/a1"))
+        assertEquals("#/activities/a1", activity.toHash())
+        val order = Route.HierarchyOrderDetail("a1", "o1")
+        assertEquals(order, parseRoute("#/activities/a1/orders/o1"))
+        assertEquals("#/activities/a1/orders/o1", order.toHash())
+        val task = Route.HierarchyTaskDetail("a1", "o1", "t1")
+        assertEquals(task, parseRoute("#/activities/a1/orders/o1/tasks/t1"))
+        assertEquals("#/activities/a1/orders/o1/tasks/t1", task.toHash())
+        assertEquals(task, parseRoute(task.toHash()))
+        assertTrue(parseRoute("#/activities/a1/orders") is Route.Invalid)
+        assertTrue(parseRoute("#/activities/a1/orders/o1/tasks") is Route.Invalid)
+        assertEquals(NavDestination.Activities, activity.nav)
+        assertEquals(null, activity.projectIdOrNull)
+        assertEquals(activity, activity.withProjectOf(Route.ProjectPage("p1", NavDestination.Tasks)))
+        val mod = Route.HierarchyModificationDetail("m1")
+        assertEquals(mod, parseRoute("#/modifications/m1"))
+        assertEquals("#/modifications/m1", mod.toHash())
+        assertEquals(mod, parseRoute(mod.toHash()))
+        assertEquals(NavDestination.Activities, mod.nav)
     }
 }

@@ -10,6 +10,7 @@ class ProjectScopedRouteTest {
     @Test
     fun projectPagesParseUnderTheProjectId() {
         assertEquals(Route.ProjectPage("p1", NavDestination.Dashboard), parseRoute("#/projects/p1/dashboard"))
+        assertEquals(Route.ProjectPage("p1", NavDestination.Activities), parseRoute("#/projects/p1/activities"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Tasks), parseRoute("#/projects/p1/tasks"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Goals), parseRoute("#/projects/p1/goals"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Orders), parseRoute("#/projects/p1/orders"))
@@ -188,7 +189,7 @@ class ProjectScopedRouteTest {
         assertEquals(1, sections.size)
         assertEquals(null, sections.single().title)
         assertEquals(
-            listOf(NavDestination.Home, NavDestination.Projects),
+            listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities, NavDestination.Messages),
             sections.single().items.map { it.dest },
         )
         assertTrue(sections.single().items.all { it.target == Route.Page(it.dest) })

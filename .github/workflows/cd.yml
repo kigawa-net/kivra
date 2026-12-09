@@ -219,46 +219,64 @@ jobs:
           token: ${{ steps.k8s-token.outputs.token }}
           path: manifests
 
-      - name: Update YAML File
-        run: |
-          MANIFEST=./manifests/${{ env.name }}/dev/${{ env.name }}.yaml
-          if [ ! -f "$MANIFEST" ]; then
-            echo "::error::$MANIFEST が manifest repo にありません。k8s 側の PR を先にマージしてください。"
-            exit 1
-          fi
-          yq -i '.spec.template.spec.containers[0].image = "${{ env.dockerRepository }}/${{ env.name }}:${{ needs.build.outputs.tag }}"' \
-            "$MANIFEST"
-
-      - name: Create or update manifest pull request
-        id: manifest-pr
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ steps.k8s-token.outputs.token }}
-          path: manifests
-          base: main
-          branch: deploy/${{ env.name }}/dev
-          add-paths: ${{ env.name }}/dev/${{ env.name }}.yaml
-          commit-message: "deploy ${{ env.name }} ${{ needs.build.outputs.tag }} to dev"
-          title: "deploy(${{ env.name }}): dev ${{ needs.build.outputs.tag }}"
-          body: |
-            Automated manifest update for ${{ env.name }} dev.
-            Source commit: ${{ github.sha }}
-            Image: ${{ env.dockerRepository }}/${{ env.name }}:${{ needs.build.outputs.tag }}
-
-            dev 向けのため、cd ワークフローが自動で squash マージする (ArgoCD が反映する)。
-          delete-branch: true
-
-      # dev のイメージタグ更新だけを自動マージする。人間の承認を待たない (dev 限定)。
-      # 差分が無く PR が作られなかった場合 (pull-request-number が空) は何もしない。
-      - name: Merge manifest pull request (dev)
-        if: steps.manifest-pr.outputs.pull-request-number != ''
+      # manifest repo のタグ更新は、ビルド後に最新の main から行う。
+      # NOTE: peter-evans/create-pull-request と gh は Forgejo の runner では
+      # 動かない (API エンドポイントの不一致で SSL エラーになる) ため、
+      # git と curl で直接 PR を作る (admin-panel / recl と同じ方式)。
+      - name: Promote image tag through a fresh manifest PR
+        shell: bash
         env:
-          GH_TOKEN: ${{ steps.k8s-token.outputs.token }}
-          PR_NUMBER: ${{ steps.manifest-pr.outputs.pull-request-number }}
+          GIT_TOKEN: ${{ steps.k8s-token.outputs.token }}
+          IMAGE: ${{ env.dockerRepository }}/${{ env.name }}:${{ needs.build.outputs.tag }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REPO: kigawa-net/kigawa-net-k8s
+          API: https://git.kigawa.net/api/v1
         run: |
-          # The manifest pull request is opened on GitHub (the checkout above is GitHub, and ArgoCD reads it), so it is
-          # merged there too. The Forgejo endpoint this used to call answered 401/22 for a GitHub token.
-          gh pr merge "$PR_NUMBER" --repo "${{ env.manifestRepository }}" --squash --delete-branch
+          set -euo pipefail
+          cd manifests
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@kigawa.net"
+
+          api() {
+            local method="$1" path="$2" body="${3:-}"
+            if [ -n "$body" ]; then
+              curl -sf -X "$method" -H "Authorization: token ${GIT_TOKEN}" -H "Content-Type: application/json" -d "$body" "${API}${path}"
+            else
+              curl -sf -X "$method" -H "Authorization: token ${GIT_TOKEN}" "${API}${path}"
+            fi
+          }
+
+          for attempt in 1 2; do
+            git fetch origin main
+            branch="deploy-kivra-dev-${RUN_ID}-${RUN_ATTEMPT}-${attempt}"
+            git checkout -B "$branch" origin/main
+            if [ ! -f kivra/dev/kivra.yaml ]; then
+              echo "kivra/dev/kivra.yaml が manifest repo にありません"
+              exit 1
+            fi
+            yq -i ".spec.template.spec.containers[0].image = \"${IMAGE}\"" kivra/dev/kivra.yaml
+            if git diff --quiet -- kivra/dev/kivra.yaml; then
+              echo "Image tag already deployed"
+              exit 0
+            fi
+            git add kivra/dev/kivra.yaml
+            git commit -m "deploy kivra ${IMAGE} to dev"
+            git push origin "$branch"
+            pr_json="$(api POST "/repos/${REPO}/pulls" "{\"base\":\"main\",\"head\":\"${branch}\",\"title\":\"deploy kivra dev ${IMAGE}\",\"body\":\"Automated manifest update for kivra dev. Source commit: ${SOURCE_SHA}. Image: ${IMAGE}.\"}")" || { echo "PR create failed"; continue; }
+            pr_num="$(printf '%s' "$pr_json" | sed -n 's/.*"number":\([0-9]*\).*/\1/p' | head -1)"
+            if api POST "/repos/${REPO}/pulls/${pr_num}/merge" '{"Do":"squash","delete_branch_after_merge":true}'; then
+              echo "Promoted ${IMAGE}"
+              exit 0
+            fi
+            echo "Manifest PR merge failed on attempt $attempt; closing stale PR and retrying from latest main"
+            api PATCH "/repos/${REPO}/pulls/${pr_num}" '{"state":"closed"}' || true
+            api DELETE "/repos/${REPO}/branches/${branch}" || true
+          done
+
+          echo "ERROR: manifest promotion failed after conflict recovery"
+          exit 1
 
   # kivra-agent 本体と egress プロキシのイメージタグを、manifest repo の kivra/dev-agent に反映する(dev 限定)。
   # deploy-dev と同じ方式(manifest repo に PR を作って自動マージ)。別ジョブなので、agent 側の失敗が kivra 本体のデプロイを止めない。

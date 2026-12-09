@@ -1,0 +1,147 @@
+# 19. Control Center UI (Activity Tree 中心の修正版)
+
+- 対応: ユーザー提案「Kivra UI設計」(2026-12-08) の修正版
+- 状態: ドラフト (docs/design/16-site-structure.md 改訂2 + docs/design/18-activity-order-task-hierarchy.md 実装中を前提)
+- 日付: 2026-12-08
+
+本書は提案書のコンセプト (Activity Graph 中心・チャットを主軸にしない・権限/承認の可視化) を維持し、
+技術・API・ナビゲーションの記述を現行実装に合わせて修正する。
+
+## 1. 修正一覧 (提案書 → 本書)
+
+| 提案書の記述 | 修正 |
+|---|---|
+| UI Framework React / TypeScript | **Compose Multiplatform (Wasm)** (`kivra-compose-ui` + `kivra-web`)。React への置き換えはしない |
+| UI Components shadcn/ui / Radix, Styling Tailwind | **Material3** (`KivraTheme`)。Tailwind/shadcn は使わない |
+| Activity Graph React Flow, 自動配置 ELK.js | Compose Canvas で自前描画。React Flow / ELK.js は使わない (Wasm・CSP の制約 §5) |
+| 状態管理 Zustand, APIキャッシュ TanStack Query | `remember` + `LaunchedEffect` + `ApiClient` (現行)。新規ライブラリは足さない |
+| リアルタイム WebSocket / SSE | 現行はポーリング (`ApiClient` + 1秒 tick + `shouldAutoRefresh`)。SSE/WS は後続 |
+| ログ xterm.js, エディタ Monaco | 未導入。必要になれば Compose `Text` + 選択 (`SelectableText`) で代替し、JS ライブラリは CSP 審査後に判断 |
+| テーブル TanStack Table | Material3 + 自前 (`ProjectSummaryRules` 等の純粋関数 + screens) |
+| 「バックエンドには接続していない」 | **誤り**。Hierarchy API は実装済み (§2)。未接続なのは Activity Tree の UI だけ |
+| ダークテーマ `#101216` 等の CSS パレット | Material3 `colorScheme` に写像する。Canvas 描画のためブラウザ CSS 変数は使えない (§5) |
+| ナビ 10項目 (Overview/Activities/Orders/.../Resources) | 現行は docs/design/16 §2 のプロジェクト中心 (Home/Projects/Dashboard/Tasks/Goals/Orders/Approvals/Memory/Assignees/Budget + 全体の Budget/Autopilot)。本書 §3 で対応付け |
+
+## 2. 使えるバックエンド (実装済み・要認証)
+
+`KIVRA_AUTH_MODE` 設定時のみ登録。読み取り READ、作成 ORDER_MANAGE。ID はサーバ採番 UUID。
+
+| 機能 | API |
+|---|---|
+| Activity 一覧・作成・取得 | `GET /api/hierarchy/activities?parentId=`、`POST /api/hierarchy/activities`、`GET /api/hierarchy/activities/{id}` |
+| Order 一覧・作成・取得 | `GET /api/hierarchy/orders?activityId=`、`POST /api/hierarchy/orders`、`GET /api/hierarchy/orders/{id}` |
+| Task 一覧・作成・取得 | `GET /api/hierarchy/tasks?orderId=`、`POST /api/hierarchy/tasks`、`GET /api/hierarchy/tasks/{id}` |
+| 子一覧 | `GET /api/hierarchy/activities/{id}/children`、`GET /api/hierarchy/orders/{id}/children`、`GET /api/hierarchy/tasks/{id}/children` |
+| Message 送信・一覧・受領 | `POST /api/hierarchy/messages`、`GET /api/hierarchy/messages?recipientKind=&recipientId=` / `?conversationId=`、`POST /api/hierarchy/messages/{id}/acknowledge` |
+| Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET /api/hierarchy/modifications?targetKind=&targetId=`、`GET .../{id}`、`GET .../{id}/revisions`、`POST .../{id}/decide`、`POST .../{id}/apply` |
+| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`、`DELETE /api/hierarchy/bindings` |
+| 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
+| 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
+| Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
+| MCP (AI 向け) | `kivra_hierarchy_activity_get/order_get/task_get`、`..._create`、`message_send/message_list`、`modification_request/modification_decide` |
+
+制約 (docs/design/18 §暫定):
+
+- Activity/Order status は暫定値。Task に revision なし。子一覧・更新・削除の tool/route は未提供。
+- `domain_binds` / `scoped_binds` / `exec_perms` は JSON (`resource/actions/constraints`、最大 50件)。
+- テキスト (名称・説明・本文) は `KIVRA_MCP_HIERARCHY_TEXT_ENABLED` 時のみ運用者に返却。
+- Poller は noop のみ (`KIVRA_HIERARCHY_POLL_ENABLED`)。振る舞い本体は未配線。
+
+## 3. ナビゲーション対応付け (提案書 §2 → 現行16 + 本書の追加)
+
+提案書の「Workspace/Activity Tree/Orders/Tasks/Messages/Approvals/Permissions/Runs/Audit/Resources」を、
+現行のプロジェクト中心構造を壊さずに載せる。
+
+| 提案書 | 現行 (16) | 方針 |
+|---|---|---|
+| Overview | Home (`#/`) + Dashboard (`#/projects/<id>/dashboard`) | Home は全体サマリのまま残す。Activity 横断の稼働は Dashboard の Activity カード (状態別件数 + Activity ページへの入口) に足した |
+| Activities | なし | **追加**: `#/activities` (全体の Activity Tree) + `#/projects/<id>/activities` (V70 の `project_id` で絞る。無所属は全体の画面で見る) |
+| Orders | Order (`#/projects/<id>/orders`) = 継続ループの order | Hierarchy Order と名前衝突あり。要確認: 現行 order と hierarchy order の統合か別立てか。本書では別立て (hierarchy は `#/activities/...` 配下) |
+| Tasks | Task = Run 一覧 (`#/projects/<id>/tasks`) | 同上。hierarchy task は `#/activities/...` 配下 |
+| Messages | なし | **追加**: Activity/Order 詳細のタブ + `#/activities/<aid>/messages`。API は `recipientKind+recipientId` / `conversationId` |
+| Approvals | 承認 (`stop-requests`) | Modification 承認 (`decide`/`apply`) を別キューで追加。既存の停止要求承認と混ぜない |
+| Permissions | なし (担当 Assignees のみ) | **追加**: Activity/Order 詳細の Perms タブ。DomainBind / ScopedBind の表示 + `revokeDetailed` 影響範囲 |
+| Runs | Run 詳細 | Task 詳細の Runs タブに接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`) |
+| Audit | Dashboard activity + `docs/dashboard-audit.md` | 流用。新規 API なし |
+| Resources | 予算 (全体/配下) | 流用。新規 API なし |
+
+URL 追加案 (hash、16 §3 の流儀):
+
+- `#/activities` (全体の Tree)
+- `#/activities/<activityId>` (Activity 詳細: Children/Orders/Messages/Perms/History タブ)
+- `#/activities/<aid>/orders/<oid>` (Order 詳細: 子Order/Task/Message/Bind/改変履歴)
+- `#/activities/<aid>/orders/<oid>/tasks/<tid>` (Task 詳細: 子Task/ExecPerm/Run/ログ/成果物)
+
+`Route.kt` / `Navigation.kt` に追加し、`resolveLegacy`・`breadcrumbs`・`sidebarSections` は 16 の規則に従う。
+詳細 URL は projectId を持たない (hierarchy に projectId が無いため)。
+
+## 4. 画面別の修正
+
+### 4.1 メイン (Control Center)
+
+- 3ペイン (左: Tree / 中央: 選択エンティティ / 右: Inspector) を目標とするが、現行は 2ペイン
+  (`PermanentDrawerSheet` 200.dp + 本文)。右 Inspector は後続で追加し、狭い画面では出さない (16 §5 のドロワー化の方針を継続)。
+- 中央のタブ (Overview/Orders/Messages/Perms 等) は `FilterChip`/`TabRow` で実装 (現行 `ProjectLinks` と同じ部品)。
+- 数値 (Orders 12 / Running 4 等) は固定デモ値を置かない。`dashboard` / hierarchy 一覧から数える。読めない項目は「取得できません」(16 §6 と同じ)。
+
+### 4.2 Activity Graph
+
+- React Flow / ELK.js は使わない。Compose `Canvas` + 手動配置 (Tree は深さ×順序の整列配置) から始める。
+- 表示モード (Hierarchy/Messages/Permissions/Execution/Budget) は Graph の重ね合わせではなく **フィルタ** として実装:
+  Hierarchy=親子、Messages=通信経路 (messages API)、Permissions=継承経路 (bindings)、Execution=ACTIVE のみ、Budget=dashboard の spend。
+- 8 Activities 等の固定値は置かない。一覧 API (`activities.all()` / `childrenOf`) から作る。
+
+### 4.3 Message 画面
+
+- Slack 型の会話 UI は Compose `LazyColumn` で実装。送信主体 (Activity/Order/Task) を明示し、送信可否はサーバの送信権限 (§6.2 `resolveMessageRelation`) に従う。UI 側で勝手に許可しない。
+- `conversationId` / `recipientKind+recipientId` の 50件上限をページング表示する。
+
+### 4.4 権限エディタ
+
+- DomainBind / ScopedBind の表は `covers` 判定 (同一 resource + actions 部分集合 + 制約 ⊆) を表示するだけ。割当は `grant` (範囲検証あり) のみ。
+- 親から未割当の権限はチェックボックス無効化 + 付与元・制約・失効影響 (`revokeDetailed` の件数) を表示。失効は Control Plane の安全動作であり自己改変承認は要さない (18 §権限割り当て管理)。
+- Perms タブに割当記録 (`GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`) の一覧と失効 (`DELETE /api/hierarchy/bindings`) を接続済み。失効ボタンは ORDER_MANAGE のみ表示し、結果に失効件数と巻き戻し範囲 (`stripped`) を出す。最終判定はサーバー。
+
+### 4.5 承認画面
+
+- Modification (`request/decide/apply`) 専用キュー。`concurrency: 2 → 4` のような diff は閉じたパス集合 (Activity: name/description/status、Order: title/description/status) のみ。Task 対象・CREATE_CHILD/DELETE・未知パスは拒否 (18 §外部公開)。
+- 承認者はサーバ解決 (`resolveRequestApprover`)。UI は承認可能なものだけ出すが、最終判定はサーバ (`decide` は承認者本人のみ)。
+- Activities 画面に承認待ち (REQUESTED) の一覧を出す。一覧 API は対象指定なし (`GET /api/hierarchy/modifications`) でも全件返す。
+
+## 5. 制約 (Compose Wasm 版の継承)
+
+- 配信: `GET /ui/compose` (`kivra-web` が `kivra-compose-ui` の Wasm 成果物を同梱)。`/ui`・`/` は 302。CSP は `default-src 'none'; script-src 'self'; ...` + `nosniff`/`no-referrer`/`no-store`。インライン style・外部 CDN は不可。
+- 認証: 画面自体に秘密なし (`/ui/compose` は認証なし)。呼ぶ `/api/*` は Task API と同じ認証 (本番 oidc-jwt)。`KIVRA_AUTH_MODE` 未設定なら UI ルートごと 404。
+- フォント: Canvas 描画のため同梱 Noto Sans JP (`KivraTheme`) を `preload` してから描く。システムフォント依存の CSS 指定はしない。
+- 色: 提案書 §9 のパレットは Material3 に写像する (例: Root #64748b / User #2563eb / AI #818cf8 / System #d97706 / Order #0d9488 / Task #a8556f を `colorScheme` の seed・`tertiary` 等に割当)。CSS 変数として持たない。
+- ハッシュルーティング (`#/activities/...`) で履歴同期。`documentTitleOf`・`breadcrumbs` に追加。
+
+## 6. 後続 (本書では決めない)
+
+1. ~~現行 order/task (project 紐付き) と hierarchy order/task (project 紐なし) の統合可否~~
+   → hierarchy Activity に project_id を追加し (V70)、`#/projects/<id>/activities` で結線済み。
+   Order/Task は Activity 鎖で project を解決する (自テーブルに列は持たない)。残件: 現行 order/task との統合可否の判断自体。
+2. Activity Tree の永続 Polling / reactive 駆動 (`OperationController` ハンドラ未配線)。
+3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
+   → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
+4. SSE/WS への切替 (現行ポーリングの負荷を見て)。
+
+## 7. 実装状況 (Phase 1〜7、2026-12-09〜10)
+
+提案書の Phase 1〜7 を `kivra-compose-ui` に実装した (未コミット、他作業の hierarchy 基盤の上に載る)。
+純粋ロジックは commonMain＋単体試験、描画は実サーバ＋headless Chrome で確認済み。
+
+| Phase | 内容 | 主なファイル |
+|---|---|---|
+| 1 Workspace Shell | Title/Activity/Explorer/Inspector/Bottom/Status、タブ、Identity Selector（表示専用） | `WorkspaceShellRules.kt`、`App.kt` |
+| 2 Entity 管理 | 詳細の Overview タブ、Inspector のエンティティ結線 | `EntityOverviewRules.kt`、`HierarchyScreens.kt` |
+| 3 Communication | Messages ワークスペース（`#/messages`、受信/会話/送信、受領） | `MessageRules.kt`、`MessagesScreen.kt`、`Navigation.kt` |
+| 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
+| 5 Execution | Run 状態概要・終端・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
+| 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
+| 7 Customization | レイアウト・タブの端末保存/復元、コマンドパレット、Ctrl+B/J/P/K | `WorkspaceShellRules.kt`（永続化部）、`BrowserBridge.kt` |
+
+バックエンドの制約で UI だけではできないもの: grant 用 POST（割当は作成時付与・失効のみ）、
+受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、Budget レイヤー、Canvas ノードの直接操作。
+複数 Workspace の名前管理は範囲外（単一 Workspace の復元のみ）。
+`wasmJsBrowserTest` は当該マシンでは karma が Chrome を捕捉できず失敗する（環境要因。jvmTest は緑）。

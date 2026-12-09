@@ -49,10 +49,10 @@ class NodeTest {
         val projectChild = operationRoute("child", projectParent)
         val operationChild = operationRoute("child", operationParent)
         assertNotEquals(projectChild.toHash(), operationChild.toHash())
-        // サイドナビは常にホーム・プロジェクトの 2 項目だけ(親の Operation 一覧への節は出さない)。
-        val twoItems = listOf(NavDestination.Home, NavDestination.Projects)
-        assertEquals(twoItems, sidebarSections(projectChild).single().items.map { it.dest })
-        assertEquals(twoItems, sidebarSections(operationChild).single().items.map { it.dest })
+        // サイドナビは常にホーム・プロジェクト・Activity・メッセージの 4 項目だけ(親の Operation 一覧への節は出さない)。
+        val fourItems = listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities, NavDestination.Messages)
+        assertEquals(fourItems, sidebarSections(projectChild).single().items.map { it.dest })
+        assertEquals(fourItems, sidebarSections(operationChild).single().items.map { it.dest })
     }
 
     @Test

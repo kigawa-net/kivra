@@ -73,11 +73,15 @@ import net.kigawa.kivra.routes.configureKillSwitchRoutes
 import net.kigawa.kivra.routes.configureObservabilityRoutes
 import net.kigawa.kivra.routes.configureTaskApiRoutes
 import net.kigawa.kivra.routes.configureTaskRequestRoutes
+import net.kigawa.kivra.routes.configureHierarchyCommsRoutes
+import net.kigawa.kivra.routes.configureHierarchyRoutes
+import net.kigawa.kivra.routes.configureHierarchyRunRoutes
 import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
 import net.kigawa.kivra.routes.configureProjectRoutes
 import net.kigawa.kivra.routes.configureRunViewRoutes
+import net.kigawa.kivra.routes.configureScheduleCallbackRoutes
 import net.kigawa.kivra.routes.PermissionGuard
 import net.kigawa.kivra.routes.SelfDevGoalRouteDeps
 import net.kigawa.kivra.routes.configureSelfDevAdminRoutes
@@ -113,6 +117,7 @@ import net.kigawa.kivra.selfdev.memory.SuppressShadow
 import net.kigawa.kivra.selfdev.memory.SuppressShadowSettings
 import net.kigawa.kivra.mcp.McpSettings
 // McpGoalDeps and McpGoalSubmitDeps removed in V40
+import net.kigawa.kivra.mcp.McpHierarchyDeps
 import net.kigawa.kivra.mcp.McpOrderDeps
 import net.kigawa.kivra.mcp.McpTokenAuth
 import net.kigawa.kivra.mcp.buildMcpRouteDeps
@@ -142,6 +147,7 @@ import net.kigawa.kivra.scheduler.AiSchedulerConfig
 import net.kigawa.kivra.scheduler.InMemoryTriggerDedupStore
 import net.kigawa.kivra.scheduler.JobNaming
 import net.kigawa.kivra.scheduler.ScheduleClient
+import net.kigawa.kivra.scheduler.ScheduleTriggerHandler
 import net.kigawa.kivra.scheduler.ScheduleTriggerKind
 import net.kigawa.kivra.scheduler.aiSchedulerHttpClient
 import org.slf4j.LoggerFactory
@@ -377,11 +383,64 @@ internal fun Application.appModule(env: Map<String, String>) {
         )
     }
     // Goal tools over MCP temporarily removed pending Task model migration (V40)
+    // The hierarchy tools (Activity / Order / Task reads and creations) serve only while the hierarchy switch is on.
+    val hierarchyActivities = net.kigawa.kivra.db.DbActivityStore(database, java.time.Clock.systemUTC())
+    val hierarchyOrders = net.kigawa.kivra.db.DbOrderStore(database, java.time.Clock.systemUTC())
+    val hierarchyTasks = net.kigawa.kivra.db.DbTaskStore(database, java.time.Clock.systemUTC())
+    val hierarchyMessages = net.kigawa.kivra.core.hierarchy.MessageService(
+        net.kigawa.kivra.db.DbMessageStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbMessageDeliveryStore(database, java.time.Clock.systemUTC()),
+    )
+    val hierarchyModifications = net.kigawa.kivra.core.hierarchy.ModificationManager(
+        net.kigawa.kivra.db.DbModificationStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbModificationRevisionStore(database, java.time.Clock.systemUTC()),
+    )
+    // §7.6 割り当て元の記録: 作成成功時に割り当てを残す (検証は従来通り、記録のみ追加)。
+    val hierarchyBindings = net.kigawa.kivra.db.DbBindingStore(database, java.time.Clock.systemUTC())
+    val hierarchyPermissions = net.kigawa.kivra.core.hierarchy.PermissionManager(hierarchyBindings)
+    val hierarchyActivityManager = net.kigawa.kivra.core.hierarchy.ActivityManager(hierarchyActivities, hierarchyBindings)
+    val hierarchyOrderManager = net.kigawa.kivra.core.hierarchy.OrderManager(hierarchyActivities, hierarchyOrders, hierarchyBindings)
+    val hierarchyTaskManager = net.kigawa.kivra.core.hierarchy.TaskManager(hierarchyOrders, hierarchyTasks, hierarchyBindings)
+    val hierarchyRunManager = net.kigawa.kivra.core.hierarchy.TaskRunManager(
+        hierarchyTasks,
+        net.kigawa.kivra.db.DbTaskRunStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbArtifactStore(database),
+    )
+    // 失効で権限を失った Task の実行中 Run は CANCELLED で閉じる (§19 権限失効の実行中 Run への反映)。
+    val hierarchyRevocations = net.kigawa.kivra.core.hierarchy.RevocationService(
+        hierarchyPermissions, hierarchyActivities, hierarchyOrders, hierarchyTasks, hierarchyRunManager,
+    )
+    val hierarchyDependencies = net.kigawa.kivra.core.hierarchy.DependencyService(
+        hierarchyOrders,
+        hierarchyTasks,
+        net.kigawa.kivra.db.DbOrderDependencyStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbTaskDependencyStore(database, java.time.Clock.systemUTC()),
+    )
+    val hierarchyModificationApplier = net.kigawa.kivra.core.hierarchy.ModificationApplier(
+        hierarchyActivities, hierarchyOrders, hierarchyModifications, hierarchyTasks,
+    )
     val mcpDeps = buildMcpRouteDeps(
         mcpSettings, env, runs, selfDevSettings.config?.repo, guard = permissionGuard,
         // The assignee token entrance exists only while the roles are on (ADR 0020 addendum, T2); off creates and reads nothing.
         tokenAuth = if (rolesSettings.mode == PermissionMode.OFF) null else McpTokenAuth.forDatabase(database, rolesSettings.mode),
         selfDevEnabled = selfDevSettings.enabled, maxActiveSelfDev = selfDevSettings.maxActiveRuns, projects = projectRepo,
+        hierarchy = if (mcpSettings.hierarchyEnabled) McpHierarchyDeps(
+            hierarchyActivityManager,
+            hierarchyOrderManager,
+            hierarchyTaskManager,
+            hierarchyMessages,
+            hierarchyModifications,
+            hierarchyActivities,
+            hierarchyOrders,
+            hierarchyTasks,
+            hierarchyDependencies,
+            hierarchyModificationApplier,
+            hierarchyRunManager,
+            hierarchyPermissions,
+            hierarchyRevocations,
+            textEnabled = mcpSettings.hierarchyTextEnabled,
+            projectExists = { projectRepo.get(it) != null },
+        ) else null,
         // The order tools serve only while the orders answer (the same condition as the REST routes' requireEnabled).
         orders = orderRepo?.takeIf { autopilotSettings.config != null }?.let {
             McpOrderDeps(
@@ -396,6 +455,17 @@ internal fun Application.appModule(env: Map<String, String>) {
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
         // Goal tools temporarily removed pending Task model migration (V40)
     )
+    // The polling driver of hierarchy activities (operation.kind == polling). Off unless KIVRA_HIERARCHY_POLL_ENABLED=true.
+    // Behaviorless without a registered polling handler: polling activities are then refused and logged, not executed.
+    // Shared with the ai-scheduler trigger below: an external wake-up ticks the same poller.
+    val hierarchyPoller = net.kigawa.kivra.hierarchy.HierarchyPoller(
+        hierarchyActivities,
+        net.kigawa.kivra.core.hierarchy.OperationController(),
+        net.kigawa.kivra.hierarchy.HierarchyPollSettings.fromEnv(env).interval,
+    )
+    if (net.kigawa.kivra.hierarchy.HierarchyPollSettings.fromEnv(env).enabled) {
+        hierarchyPoller.start(this)
+    }
     selfDevParts?.worker?.start(this)
     selfDevParts?.planWorker?.start(this)
     // ADR 0014 S1: the shadow judgement of the automatic merge. Started only with its switch on (the watch is null otherwise).
@@ -528,6 +598,9 @@ internal fun Application.appModule(env: Map<String, String>) {
     // It polls fusha-task for tasks, admits them through RunAdmission, and dispatches to AgentManager.
     // AgentManager is nullable: without a TrustedEvidenceAuthority, it cannot run agents, but the Orchestrator
     // still polls and admits tasks (they will stay in CREATED state until AgentManager is wired).
+    // ai-scheduler callback targets (design #3 section 11, Phase C5 delivery). Assigned when the block below
+    // runs; empty when the orchestrator is off (callbacks then 404 for every job).
+    var scheduleCallbackTargets: Map<String, net.kigawa.kivra.routes.ScheduleCallbackTarget> = emptyMap()
     if (orchestratorSettings.enabled) {
         val fushaConfig = FushaTaskConfigLoader.from(environment.config)
         val fushaAdapter = FushaTaskAdapter(
@@ -689,12 +762,56 @@ internal fun Application.appModule(env: Map<String, String>) {
                     )
                     logger.info("scheduler: registered reaper job {}, cron={}", reaperJobName, schedulerSettings.reaperCron)
 
+                    // Register the hierarchy-poll job. Delivery runs through POST /api/scheduler/callback
+                    // (at-least-once; the SchedulePoller poll loop stays unwired). Until a callback arrives,
+                    // the internal HierarchyPoller above remains the driver, and HierarchyScheduleTrigger
+                    // is the sink a delivery calls.
+                    val hierarchyPollJobName = JobNaming.build(envName, "hierarchy-poll")
+                    val hierarchyPollSpec = net.kigawa.kivra.core.JobSpec(
+                        name = hierarchyPollJobName,
+                        cron = schedulerSettings.tickCron,
+                        runAt = null,
+                    )
+                    schedClient.upsertJob(
+                        spec = hierarchyPollSpec,
+                        key = net.kigawa.kivra.core.IdempotencyKey("scheduler:hierarchy-poll-job"),
+                        writer = net.kigawa.kivra.core.ScheduleWriterLease("orchestrator", 1),
+                    )
+                    logger.info("scheduler: registered hierarchy-poll job {}, cron={}", hierarchyPollJobName, schedulerSettings.tickCron)
+
                 } catch (e: Exception) {
                     logger.warn("scheduler: failed to register jobs, ai-scheduler may be unavailable, exception={}",
                         e.javaClass.simpleName)
                 }
             }
         }
+
+    // ai-scheduler callback targets (design #3 section 11, Phase C5 delivery).
+    // Only jobs with a wired local sink are exposed; the reaper has no local
+    // Reaper yet, so its callbacks 404 until the reaper is wired.
+    if (schedulerSettings.enabled) {
+        val callbackEnv = schedulerSettings.env ?: "dev"
+        val callbackTickJob = JobNaming.build(callbackEnv, "orchestrator-tick")
+        val callbackHierarchyJob = JobNaming.build(callbackEnv, "hierarchy-poll")
+        scheduleCallbackTargets = mapOf(
+            callbackTickJob to net.kigawa.kivra.routes.ScheduleCallbackTarget(
+                ref = net.kigawa.kivra.core.JobRef(callbackTickJob),
+                handler = ScheduleTriggerHandler(
+                    InMemoryTriggerDedupStore(),
+                    allowInMemoryForDev = true,
+                    sink = orchestrator,
+                ),
+            ),
+            callbackHierarchyJob to net.kigawa.kivra.routes.ScheduleCallbackTarget(
+                ref = net.kigawa.kivra.core.JobRef(callbackHierarchyJob),
+                handler = ScheduleTriggerHandler(
+                    InMemoryTriggerDedupStore(),
+                    allowInMemoryForDev = true,
+                    sink = net.kigawa.kivra.hierarchy.HierarchyScheduleTrigger(hierarchyPoller),
+                ),
+            ),
+        )
+    }
     }
 
     // OIDC session persistence: set up before routing so the session-aware identity is available to all API routes.
@@ -733,6 +850,12 @@ internal fun Application.appModule(env: Map<String, String>) {
     routing {
         configureHealthRoutes()
         configureReadyRoutes(ReadinessChecker(dataSource))
+        configureScheduleCallbackRoutes(
+            net.kigawa.kivra.routes.ScheduleCallbackDeps(
+                scheduleCallbackTargets,
+                schedulerSettings.callbackSecret,
+            ),
+        )
         // Phase C6: Kill Switch API (design #3 section 9)
         configureKillSwitchRoutes(killSwitch)
         if (devPreviewEnabled) {
@@ -743,6 +866,34 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo)
             configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo)
             configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard)
+            configureHierarchyRoutes(
+                hierarchyActivityManager,
+                hierarchyOrderManager,
+                hierarchyTaskManager,
+                hierarchyDependencies,
+                taskApiIdentityWithSession,
+                permissionGuard,
+                projectExists = { projectRepo.get(it) != null },
+                permissions = hierarchyPermissions,
+                revocations = hierarchyRevocations,
+                taskRuns = hierarchyRunManager,
+            )
+            configureHierarchyRunRoutes(
+                hierarchyTasks,
+                hierarchyRunManager,
+                taskApiIdentityWithSession,
+                permissionGuard,
+            )
+            configureHierarchyCommsRoutes(
+                hierarchyActivities,
+                hierarchyOrders,
+                hierarchyTasks,
+                hierarchyMessages,
+                hierarchyModifications,
+                hierarchyModificationApplier,
+                taskApiIdentityWithSession,
+                permissionGuard,
+            )
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,
                 backfill = ProjectBackfillRepository(database),

@@ -16,6 +16,7 @@ class McpSettingsTest {
         override fun get(key: String): String? {
             val allowedWhileOff = setOf(
                 McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_GOAL_READ_ENABLED, McpSettings.ENV_GOAL_STOP_ENABLED, McpSettings.ENV_GOAL_SUBMIT_ENABLED, McpSettings.ENV_GOAL_TEXT_ENABLED,
+                McpSettings.ENV_HIERARCHY_ENABLED, McpSettings.ENV_HIERARCHY_TEXT_ENABLED,
             )
             if ((key.startsWith("KIVRA_MCP_") || key == McpSettings.ENV_AGENT_ROLE) && key !in allowedWhileOff) {
                 throw AssertionError("an MCP variable was read while the endpoint is off")
@@ -152,5 +153,17 @@ class McpSettingsTest {
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_GOAL_TEXT_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_GOAL_TEXT_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_GOAL_TEXT_ENABLED to "yes")) }
+    }
+
+    @Test
+    fun `the hierarchy switch defaults to off, and the text switch needs it`() {
+        assertFalse(McpSettings.fromEnv(enabledEnv).hierarchyEnabled)
+        assertFalse(McpSettings.fromEnv(enabledEnv).hierarchyTextEnabled)
+        val on = McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_ENABLED to "true") + (McpSettings.ENV_HIERARCHY_TEXT_ENABLED to "true"))
+        assertTrue(on.hierarchyEnabled)
+        assertTrue(on.hierarchyTextEnabled)
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_TEXT_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_HIERARCHY_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_ENABLED to "yes")) }
     }
 }

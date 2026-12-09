@@ -1,18 +1,22 @@
 package net.kigawa.kivra.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -21,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,6 +38,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +65,12 @@ val LocalAutopilotAvailability = compositionLocalOf { AutopilotAvailability.LOAD
 
 /** プロジェクトの一覧(id から名前を引く。作成フォームの表示などに使う)。[KivraAppContent] が入れる。 */
 val LocalProjects = compositionLocalOf { emptyList<ApiProject>() }
+
+/**
+ * 現在の操作主体(提案書 §5 Identity Selector)。表示専用で、権限の判定は [LocalCallerPermissions] のまま。
+ * バックエンドに acting-as は無いため、サーバーへの要求は変わらない。
+ */
+val LocalActingAs = compositionLocalOf<ActingIdentity?> { null }
 
 /** 時刻の表示(端末の地域の `HH:MM:SS`)。 */
 private val clockText: (Long) -> String = { formatClock(it.toDouble()) }
@@ -171,6 +183,7 @@ fun KivraApp() {
             roleHeader = roleHeaderOf(me),
             pendingApprovals = pendingApprovals,
             budgetVisible = budgetVisible,
+            me = me,
         )
     }
 }
@@ -184,6 +197,7 @@ private fun KivraAppContent(
     roleHeader: RoleHeader?,
     pendingApprovals: Int?,
     budgetVisible: Boolean,
+    me: ApiMe?,
 ) {
     val perms = LocalCallerPermissions.current
     // 画面のルート。ブラウザのハッシュと双方向に同期する: 読み込み時に解釈し、遷移時に書き、戻る/進むで読み直す。
@@ -256,8 +270,30 @@ private fun KivraAppContent(
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var commandPaletteOpen by remember { mutableStateOf(false) }
+    // Phase 1 Workspace Shell: ペインの開閉・Activity Bar・タブ・操作主体は UI 側の状態(サーバーには持たない)。
+    // Phase 7: レイアウトとタブはこの端末に保存し、次回に復元する。
+    var shell by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
+    var tabs by remember { mutableStateOf(decodeWorkspaceTabs(loadWorkspaceTabs())) }
+    var actingAs by remember { mutableStateOf<ActingIdentity?>(null) }
+    LaunchedEffect(route) { tabs = tabs.openTab(route.toHash()) }
+    LaunchedEffect(shell) { saveShellLayout(encodeShellLayout(shell)) }
+    LaunchedEffect(tabs) { saveWorkspaceTabs(encodeWorkspaceTabs(tabs)) }
+    // キーボードショートカット(Ctrl/Cmd + B/J/P/K)。ブラウザと競合する組み合わせは preventDefault 済み。
+    val currentShell = rememberUpdatedState(shell)
+    LaunchedEffect(Unit) {
+        addModifiedKeyListener { key ->
+            when (shellShortcutOf(key)) {
+                ShellShortcut.TOGGLE_EXPLORER -> shell = currentShell.value.toggleExplorer()
+                ShellShortcut.TOGGLE_BOTTOM -> shell = currentShell.value.toggleBottom()
+                ShellShortcut.SEARCH -> searchOpen = true
+                ShellShortcut.COMMAND -> commandPaletteOpen = true
+                null -> Unit
+            }
+        }
+    }
 
-    CompositionLocalProvider(LocalProjects provides projects) {
+    CompositionLocalProvider(LocalProjects provides projects, LocalActingAs provides actingAs) {
         // フォント(日本語)の読み込みを待ってから描く。テーマは KivraTheme が MaterialTheme に渡す。
         KivraTheme {
             if (searchOpen) {
@@ -267,10 +303,55 @@ private fun KivraAppContent(
                     onNavigate = navigate
                 )
             }
+            if (commandPaletteOpen) {
+                val dismissPalette = { commandPaletteOpen = false }
+                ShellCommandPalette(
+                    onDismiss = dismissPalette,
+                    commands = listOf(
+                        ShellCommandAction("検索を開く", "Ctrl+P") { searchOpen = true; dismissPalette() },
+                        ShellCommandAction("ホームへ移動", "全体") { navigate(Route.Page(NavDestination.Home)); dismissPalette() },
+                        ShellCommandAction("プロジェクト一覧へ移動", "全体") { navigate(Route.Page(NavDestination.Projects)); dismissPalette() },
+                        ShellCommandAction("Activity へ移動", "全体") { navigate(Route.Page(NavDestination.Activities)); dismissPalette() },
+                        ShellCommandAction("メッセージへ移動", "全体") { navigate(Route.Page(NavDestination.Messages)); dismissPalette() },
+                        ShellCommandAction("Explorer の表示切替", "Ctrl+B") { shell = shell.toggleExplorer(); dismissPalette() },
+                        ShellCommandAction("Inspector の表示切替", "") { shell = shell.toggleInspector(); dismissPalette() },
+                        ShellCommandAction("Bottom Panel の表示切替", "Ctrl+J") { shell = shell.toggleBottom(); dismissPalette() },
+                        ShellCommandAction("更新", "") { onRefresh(); dismissPalette() },
+                    ),
+                )
+            }
             Surface(modifier = Modifier.fillMaxSize()) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Title Bar (高さ44px): 検索・コマンド・操作主体の切替。
+                    ShellTitleBar(
+                        me = me,
+                        actingAs = actingAs,
+                        onActingAsChange = { actingAs = it },
+                        onSearch = { searchOpen = true },
+                        onCommand = { commandPaletteOpen = true },
+                        onToggleExplorer = { shell = shell.toggleExplorer() },
+                        onToggleInspector = { shell = shell.toggleInspector() },
+                        onToggleBottom = { shell = shell.toggleBottom() },
+                    )
+                    // Workspace のタブ(開いた Route の履歴。選択で戻る)。
+                    ShellTabsRow(
+                        tabs = tabs,
+                        onSelect = { hash -> navigate(parseRoute(hash)) },
+                        onClose = { hash -> tabs = tabs.closeTab(hash) },
+                    )
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        // Activity Bar (幅48px): 機能切替。Graph は Activity 画面へも案内する。
+                        ShellActivityBar(
+                            activity = shell.activity,
+                            onSelect = { next ->
+                                shell = shell.selectActivity(next)
+                                if (next == ShellActivity.GRAPH) navigate(Route.Page(NavDestination.Activities))
+                            },
+                        )
                     // サイドナビ: ホーム・プロジェクト一覧、プロジェクト名のリンク、全体の節。プロジェクト配下の項目はダッシュボードのリンクから開く。
-                    PermanentDrawerSheet(modifier = Modifier.width(200.dp)) {
+                    // Explorer ペイン (幅260px。折りたたみ可能)。
+                    if (shell.explorerVisible) {
+                    PermanentDrawerSheet(modifier = Modifier.width(EXPLORER_WIDTH_DP.dp)) {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
                             // プロジェクトの切替。ヘッダーと同じく、今の画面の種類を引き継ぐ。
@@ -417,6 +498,8 @@ private fun KivraAppContent(
                                     onNavigate = navigate,
                                     onProjectsChanged = { projectsReload += 1 },
                                 )
+                                NavDestination.Activities -> ActivitiesScreen(navigate)
+                                NavDestination.Messages -> MessagesScreen()
                                 NavDestination.Budget -> BudgetScreen()
                                 NavDestination.Operations -> OperationsScreen(navigate)
                                 NavDestination.Autopilot -> AutopilotScreen()
@@ -425,6 +508,7 @@ private fun KivraAppContent(
                             }
                             is Route.ProjectPage -> when (r.dest) {
                                 NavDestination.Dashboard -> ProjectDashboardScreen(r.projectId, navigate)
+                                NavDestination.Activities -> ProjectActivitiesScreen(r.projectId, navigate)
                                 NavDestination.Operations -> OperationsScreen(navigate, NodeRef(r.projectId, NodeKind.PROJECT))
                                 NavDestination.Tasks -> TasksScreen(r.projectId, navigate)
                                 NavDestination.Goals -> GoalsScreen(r.projectId, navigate)
@@ -448,6 +532,10 @@ private fun KivraAppContent(
                             is Route.GoalDetail -> GoalDetailScreen(r.taskId, navigate)
                             is Route.OrderDetail -> OrderDetailScreen(r.orderId, navigate)
                             is Route.OrderCycles -> OrderCyclesScreen(r.orderId, navigate)
+                            is Route.ActivityDetail -> ActivityDetailScreen(r.activityId, navigate)
+                            is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
+                            is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.orderId, r.taskId)
+                            is Route.HierarchyModificationDetail -> HierarchyModificationScreen(r.requestId)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,
@@ -455,10 +543,33 @@ private fun KivraAppContent(
                             )
                         }
                     }
+                    } // Explorer ペインの if
+                    // Inspector (幅320px。折りたたみ可能。選択対象の概要。詳細の編集は Phase 2 以降)。
+                    if (shell.inspectorVisible) {
+                        ShellInspectorPanel(
+                            route = route,
+                            actingAsLabel = actingAs?.label ?: "Operator",
+                            connection = connection,
+                            pendingApprovals = pendingApprovals,
+                        )
+                    }
                 }
+                // Bottom Panel (高さ可変。ログ・Message・Terminal は Phase 3/5 で接続)。
+                if (shell.bottomVisible) {
+                    ShellBottomPanel(connection = connection, lastRefreshText = lastRefreshText)
+                }
+                // Status Bar (高さ24px): 稼働状態・予算・通知。
+                ShellStatusBar(
+                    connection = connection,
+                    pendingApprovals = pendingApprovals,
+                    budgetVisible = budgetVisible,
+                    lastRefreshText = lastRefreshText,
+                    actingAsLabel = actingAs?.label ?: "Operator",
+                )
             }
         }
     }
+}
 }
 
 /** セッション切れの案内(旧 UI の session-banner と同じ趣旨)。再読み込みでサインインし直す。 */
@@ -549,4 +660,278 @@ internal fun ProjectLinks(items: List<NavItem>, approvalsBadge: String?, current
             )
         }
     }
+}
+
+/*
+ * Phase 1 Workspace Shell の部品(提案書 §1 §5)。サイズは WorkspaceShellRules の定数に従う。
+ * Inspector・Bottom・Status の中身は概要の表示だけで、編集・ログの結線は Phase 2 以降。
+ */
+
+/** Title Bar (高さ44px): 検索・コマンド・ペイン切替・操作主体。 */
+@Composable
+internal fun ShellTitleBar(
+    me: ApiMe?,
+    actingAs: ActingIdentity?,
+    onActingAsChange: (ActingIdentity?) -> Unit,
+    onSearch: () -> Unit,
+    onCommand: () -> Unit,
+    onToggleExplorer: () -> Unit,
+    onToggleInspector: () -> Unit,
+    onToggleBottom: () -> Unit,
+) {
+    var identityExpanded by remember { mutableStateOf(false) }
+    val options = remember(me) { actingAsOptions(me, emptyList()) }
+    Row(
+        modifier = Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT_DP.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onToggleExplorer) { Text("左欄") }
+        Text("Kivra", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
+        TextButton(onClick = onSearch) { Text("検索") }
+        TextButton(onClick = onCommand) { Text("コマンド") }
+        TextButton(onClick = onToggleInspector) { Text("右欄") }
+        TextButton(onClick = onToggleBottom) { Text("下欄") }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            TextButton(onClick = { identityExpanded = !identityExpanded }) {
+                Text("Acting as ${actingAs?.label ?: "Operator"}")
+            }
+            DropdownMenu(expanded = identityExpanded, onDismissRequest = { identityExpanded = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = {
+                            onActingAsChange(if (option.kind == ActingKind.OPERATOR) null else option)
+                            identityExpanded = false
+                        },
+                    )
+                }
+                // Root の選択は運用者に限定(提案書 §5)。権限の判定は Operator のままで、表示だけが変わる。
+                if (!canActAsRoot(me)) {
+                    DropdownMenuItem(
+                        text = { Text("Root は運用者のみ (表示のみ)") },
+                        onClick = { identityExpanded = false },
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+/** Activity Bar (幅48px): 機能切替。 */
+@Composable
+internal fun ShellActivityBar(activity: ShellActivity, onSelect: (ShellActivity) -> Unit) {
+    Column(modifier = Modifier.width(ACTIVITY_BAR_WIDTH_DP.dp).padding(vertical = 8.dp)) {
+        ShellActivity.entries.forEach { item ->
+            TextButton(onClick = { onSelect(item) }) {
+                Text(
+                    text = shortActivityLabel(item),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item == activity) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    VerticalDivider()
+}
+
+/** Activity Bar の短い表示(幅48px に収める)。 */
+internal fun shortActivityLabel(item: ShellActivity): String = when (item) {
+    ShellActivity.EXPLORER -> "Ex"
+    ShellActivity.GRAPH -> "Gr"
+    ShellActivity.APPROVALS -> "Ap"
+    ShellActivity.PERMISSIONS -> "Pm"
+    ShellActivity.EXECUTIONS -> "Rn"
+    ShellActivity.SETTINGS -> "St"
+}
+
+/** Workspace のタブ(開いた Route の履歴)。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ShellTabsRow(tabs: WorkspaceTabs, onSelect: (String) -> Unit, onClose: (String) -> Unit) {
+    if (tabs.open.isEmpty()) return
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.open.forEach { hash ->
+            val title = documentTitleOf(parseRoute(hash)).removePrefix("Kivra — ").take(20)
+            FilterChip(
+                selected = tabs.selected == hash,
+                onClick = { onSelect(hash) },
+                label = { Text(title) },
+            )
+            TextButton(onClick = { onClose(hash) }) { Text("×") }
+        }
+    }
+    HorizontalDivider()
+}
+
+/** Inspector (幅320px): 選択対象の概要。編集は Phase 2 以降で、ここでは表示だけ。 */
+@Composable
+internal fun ShellInspectorPanel(
+    route: Route,
+    actingAsLabel: String,
+    connection: String,
+    pendingApprovals: Int?,
+) {
+    VerticalDivider()
+    Column(
+        modifier = Modifier.width(INSPECTOR_WIDTH_DP.dp).fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surface)
+            .verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Inspector", style = MaterialTheme.typography.titleMedium)
+        Text(inspectorTargetText(route), style = MaterialTheme.typography.bodyMedium)
+        ShellInspectorEntity(route)
+        Text(
+            "Acting as $actingAsLabel (表示のみ。権限は Operator のまま)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(connection, style = MaterialTheme.typography.bodySmall)
+        pendingApprovals?.let { Text("承認待ち: $it 件", style = MaterialTheme.typography.bodySmall) }
+        Text(
+            "権限の割当・継承の表示は Phase 4 で接続。失効の影響範囲もここに出す。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Inspector のエンティティ表示(Route の対象を API で読む。読めなければ LoadedView が文言を出す)。 */
+@Composable
+private fun ShellInspectorEntity(route: Route) {
+    when (route) {
+        is Route.ActivityDetail -> {
+            val state = rememberLoad(route.activityId) { ApiClient.getHierarchyActivity(route.activityId) }
+            LoadedView(state) { a ->
+                DetailRow("名前", a.name)
+                DetailRow("種別", a.type)
+                DetailRow("状態", a.status)
+                DetailRow("Revision", a.revision.toString())
+                DetailRow("親", a.parentId ?: "—")
+                DetailRow("Bind", "${a.domainBinds.size + a.scopedBinds.size} 件")
+            }
+        }
+        is Route.HierarchyOrderDetail -> {
+            val state = rememberLoad(route.orderId) { ApiClient.getHierarchyOrder(route.orderId) }
+            LoadedView(state) { o ->
+                DetailRow("要求", o.title)
+                DetailRow("状態", o.status)
+                DetailRow("Revision", o.revision.toString())
+                DetailRow("親 Order", o.parentId ?: "—")
+                DetailRow("Bind", "${o.domainBinds.size + o.scopedBinds.size} 件")
+            }
+        }
+        is Route.HierarchyTaskDetail -> {
+            val state = rememberLoad(route.taskId) { ApiClient.getHierarchyTask(route.taskId) }
+            LoadedView(state) { t ->
+                DetailRow("指示", t.title)
+                DetailRow("状態", t.status)
+                DetailRow("親 Task", t.parentId ?: "—")
+                DetailRow("実行権限", "${t.execPerms.size} 件")
+            }
+        }
+        else -> Unit
+    }
+}
+
+/** Inspector の対象の 1 行(Route から決まる)。 */
+internal fun inspectorTargetText(route: Route): String = when (route) {
+    is Route.ActivityDetail -> "Activity ${route.activityId}"
+    is Route.HierarchyOrderDetail -> "Order ${route.orderId} (Activity ${route.activityId})"
+    is Route.HierarchyTaskDetail -> "Task ${route.taskId} (Order ${route.orderId})"
+    is Route.HierarchyModificationDetail -> "Modification ${route.requestId}"
+    is Route.RunDetail -> "Run ${route.runId}"
+    is Route.GoalDetail -> "Goal ${route.taskId}"
+    is Route.OrderDetail -> "order ${route.orderId}"
+    is Route.OperationDetail -> "Operation ${route.operationId}"
+    is Route.ProjectPage -> "${route.projectId} / ${route.dest.label}"
+    is Route.Page -> route.dest.label
+    else -> "選択なし"
+}
+
+/** Bottom Panel: ログ・Message・Terminal は Phase 3/5 で接続。 */
+@Composable
+internal fun ShellBottomPanel(connection: String, lastRefreshText: String) {
+    HorizontalDivider()
+    Column(modifier = Modifier.fillMaxWidth().height(120.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Text("Bottom Panel (表示のみ)", style = MaterialTheme.typography.titleSmall)
+        Text("$connection · $lastRefreshText", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "ログ・Message・Terminal の結線は Phase 3/5。直接入力は別途介入権限が必要。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Status Bar (高さ24px): 稼働状態・予算・通知。 */
+@Composable
+internal fun ShellStatusBar(
+    connection: String,
+    pendingApprovals: Int?,
+    budgetVisible: Boolean,
+    lastRefreshText: String,
+    actingAsLabel: String,
+) {
+    HorizontalDivider()
+    Row(
+        modifier = Modifier.fillMaxWidth().height(STATUS_BAR_HEIGHT_DP.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(connection, style = MaterialTheme.typography.labelSmall)
+        pendingApprovals?.let { Text("承認待ち $it 件", style = MaterialTheme.typography.labelSmall) }
+        if (budgetVisible) Text("予算: 取得済み", style = MaterialTheme.typography.labelSmall)
+        Text(lastRefreshText, style = MaterialTheme.typography.labelSmall)
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Text("Acting as $actingAsLabel", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** コマンドパレットの 1 項目。実行後の後始末(閉じる等)は呼び出し側が [run] に入れる。 */
+internal data class ShellCommandAction(val label: String, val hint: String, val run: () -> Unit)
+
+/** コマンドパレット (Ctrl+K)。入力で絞り込み、選ぶと実行する。 */
+@Composable
+private fun ShellCommandPalette(onDismiss: () -> Unit, commands: List<ShellCommandAction>) {
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    val shown = if (q.isEmpty()) commands else commands.filter { it.label.contains(q) || it.hint.contains(q, ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        title = { Text("コマンド") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("コマンドを絞り込む") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (shown.isEmpty()) Text("該当なし", style = MaterialTheme.typography.bodySmall)
+                shown.forEach { command ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clickable { command.run() }.padding(vertical = 8.dp),
+                    ) {
+                        Text(command.label, style = MaterialTheme.typography.bodyMedium)
+                        if (command.hint.isNotEmpty()) {
+                            Text(
+                                command.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        },
+    )
 }

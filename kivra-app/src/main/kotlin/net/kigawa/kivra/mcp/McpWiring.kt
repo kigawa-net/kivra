@@ -34,6 +34,8 @@ fun buildMcpRouteDeps(
     tasks: SelfDevOperatorRepository? = null,
     guard: PermissionGuard? = null,
     tokenAuth: McpTokenAuth? = null,
+    /** The hierarchy (Activity / Order / Task) tools ([McpHierarchyTools]). Set only while the hierarchy switch is on. */
+    hierarchy: McpHierarchyDeps? = null,
     /** The projects a write tool may assign a run to (ADR 0022). Required while the MCP write switch is on. */
     projects: ProjectRepository? = null,
 ): McpRouteDeps? {
@@ -53,7 +55,8 @@ fun buildMcpRouteDeps(
         // The requeue (ADR 0015 amendment 2026-11-18), and the approve, skip and replan (amendment 2026-11-19) need the write switch and the
         // autopilot, as the REST routes need the autopilot.
         (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it).tools() } ?: emptyList() else emptyList()) +
-        (if (settings.goalReadEnabled) tasks?.let { McpTaskTools(it, settings.goalTextEnabled).tools() } ?: emptyList() else emptyList())
+        (if (settings.goalReadEnabled) tasks?.let { McpTaskTools(it, settings.goalTextEnabled).tools() } ?: emptyList() else emptyList()) +
+        (hierarchy?.let { McpHierarchyTools(it).tools(settings.writeEnabled) } ?: emptyList())
     return McpRouteDeps(
         settings = settings,
         verifier = McpJwtVerifier(oidc, jwkProvider ?: RefreshingJwkProvider(oidc.jwksUrl), settings.agentRole),

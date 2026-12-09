@@ -15,6 +15,7 @@ data class SchedulerSettings(
     val env: String?,
     val tickCron: String?,
     val reaperCron: String?,
+    val callbackSecret: String?,
 ) {
     companion object {
         private const val ENV_ENABLED = "KIVRA_SCHEDULER_ENABLED"
@@ -22,10 +23,11 @@ data class SchedulerSettings(
         private const val ENV_ENV = "KIVRA_SCHEDULER_ENV"
         private const val ENV_TICK_CRON = "KIVRA_SCHEDULER_TICK_CRON"
         private const val ENV_REAPER_CRON = "KIVRA_SCHEDULER_REAPER_CRON"
+        const val ENV_CALLBACK_SECRET = "KIVRA_SCHEDULER_CALLBACK_SECRET"
 
         fun fromEnv(env: Map<String, String>): SchedulerSettings {
             val enabled = env[ENV_ENABLED]?.toBooleanStrict() ?: false
-            if (!enabled) return SchedulerSettings(enabled = false, null, null, null, null)
+            if (!enabled) return SchedulerSettings(enabled = false, null, null, null, null, callbackSecret(env))
 
             val baseUrl = env[ENV_BASE_URL]
             val envName = env[ENV_ENV] ?: "dev"
@@ -42,7 +44,11 @@ data class SchedulerSettings(
                 env = envName,
                 tickCron = tickCron,
                 reaperCron = reaperCron,
+                callbackSecret = callbackSecret(env),
             )
         }
+
+        private fun callbackSecret(env: Map<String, String>): String? =
+            env[ENV_CALLBACK_SECRET]?.takeIf { it.isNotBlank() }
     }
 }

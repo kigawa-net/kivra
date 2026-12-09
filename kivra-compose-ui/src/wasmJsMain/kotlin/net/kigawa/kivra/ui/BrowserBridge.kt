@@ -37,3 +37,25 @@ internal fun loadLastProjectId(): String? = storageGet(LAST_PROJECT_KEY).takeIf 
 
 /** 最後に選んだプロジェクトの id を覚える。 */
 internal fun saveLastProjectId(projectId: String) = storageSet(LAST_PROJECT_KEY, projectId)
+
+private const val SHELL_LAYOUT_KEY = "kivra.shellLayout"
+private const val WORKSPACE_TABS_KEY = "kivra.workspaceTabs"
+
+/** Workspace Shell の開閉状態の保存形。無い・読めないときは空。 */
+internal fun loadShellLayout(): String = storageGet(SHELL_LAYOUT_KEY)
+
+/** Workspace Shell の開閉状態を覚える。 */
+internal fun saveShellLayout(encoded: String) = storageSet(SHELL_LAYOUT_KEY, encoded)
+
+/** Workspace のタブの保存形。無い・読めないときは空。 */
+internal fun loadWorkspaceTabs(): String = storageGet(WORKSPACE_TABS_KEY)
+
+/** Workspace のタブを覚える。 */
+internal fun saveWorkspaceTabs(encoded: String) = storageSet(WORKSPACE_TABS_KEY, encoded)
+
+/**
+ * 修飾キー(Ctrl/Cmd)+キーの通知を登録する。ブラウザと競合する組み合わせ(Ctrl+J のダウンロード等)は
+ * preventDefault してから呼ぶ。入力欄での通常の文字入力には触らない(修飾キー付きだけを拾う)。
+ */
+@JsFun("(listener) => { window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && ['b', 'j', 'p', 'k'].includes(e.key.toLowerCase())) { e.preventDefault(); listener(e.key.toLowerCase()); } }); }")
+internal external fun addModifiedKeyListener(listener: (String) -> Unit)

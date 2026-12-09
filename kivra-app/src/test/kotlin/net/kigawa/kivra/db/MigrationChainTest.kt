@@ -94,11 +94,13 @@ internal val MIGRATION_FILES = mapOf(
     70 to "V70__selfdev_breaker_auto_resume.sql",
     71 to "V71__claude_accounts.sql",
     72 to "V72__tenant_budget_settings.sql",
+    73 to "V73__hierarchy.sql",
+    74 to "V74__hierarchy_deps_deliveries_revisions.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used on this branch (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..72)).map { it.toString() }
+    ((1..21) + (23..29) + (31..74)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.

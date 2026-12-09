@@ -81,6 +81,30 @@ sealed interface Route {
         override val nav: NavDestination? get() = Orders
     }
 
+    /**
+     * Hierarchy Activity の詳細 (docs/design/19 §3)。
+     * `#/activities/<activityId>`。project を持たない (hierarchy に project 紐付けは無い)。
+     */
+    data class ActivityDetail(val activityId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
+    /**
+     * Hierarchy Order の詳細。`#/activities/<activityId>/orders/<orderId>`。
+     * [activityId] はパンくず表示用。取得は orderId のみで行う。
+     */
+    data class HierarchyOrderDetail(val activityId: String, val orderId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
+    /**
+     * Hierarchy Task の詳細。`#/activities/<activityId>/orders/<orderId>/tasks/<taskId>`。
+     * 取得は taskId のみで行う。
+     */
+    data class HierarchyTaskDetail(val activityId: String, val orderId: String, val taskId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
     /** 解釈できないハッシュ(id のパーセント符号化が壊れている等)。画面に「リンクが正しくありません」と出す。 */
     data class Invalid(val hash: String) : Route {
         override val nav: NavDestination? get() = null
@@ -139,6 +163,16 @@ private fun globalDetailRoute(kind: String, id: String, rest: List<String>): Rou
     rest.isEmpty() && kind == "runs" -> Route.RunDetail(id)
     rest.isEmpty() && kind == "orders" -> Route.OrderDetail(id)
     rest == listOf("cycles") && kind == "orders" -> Route.OrderCycles(id)
+    // Hierarchy Activity 詳細: `#/activities/<activityId>` (rest が空)。
+    rest.isEmpty() && kind == "activities" -> Route.ActivityDetail(id)
+    // Hierarchy Order 詳細: `#/activities/<activityId>/orders/<orderId>`。
+    rest.size == 2 && rest[0] == "orders" && kind == "activities" ->
+        percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyOrderDetail(id, it) }
+    // Hierarchy Task 詳細: `#/activities/<activityId>/orders/<orderId>/tasks/<taskId>`。
+    rest.size == 4 && rest[0] == "orders" && rest[2] == "tasks" && kind == "activities" ->
+        percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { orderId ->
+            percentDecode(rest[3])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyTaskDetail(id, orderId, it) }
+        }
     else -> null
 }
 
@@ -172,6 +206,10 @@ fun Route.toHash(): String = when (this) {
     is Route.OperationChildren -> "#/operations/${percentEncode(operationId)}/operations"
     is Route.OrderDetail -> detailHash(projectId, "orders", orderId)
     is Route.OrderCycles -> detailHash(projectId, "orders", orderId) + "/cycles"
+    is Route.ActivityDetail -> "#/activities/${percentEncode(activityId)}"
+    is Route.HierarchyOrderDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}"
+    is Route.HierarchyTaskDetail ->
+        "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
     is Route.Invalid -> "#/"
 }
 
@@ -262,6 +300,24 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             projectId,
             Orders,
             listOf(Crumb(orderId, Route.OrderDetail(orderId, projectId)), Crumb("cycles", null)),
+        )
+        is Route.ActivityDetail -> listOf(
+            Crumb("全体", null),
+            Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
+            Crumb(activityId, null),
+        )
+        is Route.HierarchyOrderDetail -> listOf(
+            Crumb("全体", null),
+            Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
+            Crumb(activityId, Route.ActivityDetail(activityId)),
+            Crumb(orderId, null),
+        )
+        is Route.HierarchyTaskDetail -> listOf(
+            Crumb("全体", null),
+            Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
+            Crumb(activityId, Route.ActivityDetail(activityId)),
+            Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
+            Crumb(taskId, null),
         )
     }
 }

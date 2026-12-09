@@ -419,6 +419,7 @@ private fun KivraAppContent(
                                 )
                                 NavDestination.Budget -> BudgetScreen()
                                 NavDestination.Operations -> OperationsScreen(navigate)
+                                NavDestination.Activities -> ActivitiesScreen(navigate)
                                 NavDestination.Autopilot -> AutopilotScreen()
                                 NavDestination.Assignees -> AssigneesScreen(null)
                                 else -> Unit
@@ -446,6 +447,9 @@ private fun KivraAppContent(
                             is Route.OperationDetail -> OperationDashboardScreen(r.operationId, r.operationParent, navigate)
                             is Route.OrderDetail -> OrderDetailScreen(r.orderId, navigate)
                             is Route.OrderCycles -> OrderCyclesScreen(r.orderId)
+                            is Route.ActivityDetail -> ActivityDetailScreen(r.activityId, navigate)
+                            is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
+                            is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.taskId)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,

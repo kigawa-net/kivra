@@ -85,6 +85,12 @@ enum class GatedOperation(val permission: SelfDevPermission) {
 
     /** Task への依頼の承認・却下(サーバー: request_approve・request_reject は REQUEST_DECIDE。ADR 0025)。 */
     DECIDE_TASK_REQUEST(SelfDevPermission.REQUEST_DECIDE),
+
+    /**
+     * Hierarchy (Activity / Order / Task) の作成・Message の送信・改変の申請と決定 (サーバー: hierarchy_* は ORDER_MANAGE)。
+     * 送信可否・承認者の一致はサーバーが判定する (fail-closed)。UI の出し分けは UX のため。
+     */
+    MANAGE_HIERARCHY(SelfDevPermission.ORDER_MANAGE),
 }
 
 private val ROLE_NAME = Regex("[A-Z_]{1,32}")

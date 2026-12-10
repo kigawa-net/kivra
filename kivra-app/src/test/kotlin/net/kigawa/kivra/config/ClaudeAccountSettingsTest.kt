@@ -3,12 +3,14 @@ package net.kigawa.kivra.config
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ClaudeAccountSettingsTest {
     @Test
     fun `unset and an empty array both provide no accounts`() {
         assertEquals(emptyList(), ClaudeAccountSettings.fromEnv(emptyMap()).available)
+        assertFalse(ClaudeAccountSettings.fromEnv(emptyMap()).contains("demo"))
         assertEquals(emptyList(), settings("[]").available)
     }
 
@@ -17,6 +19,8 @@ class ClaudeAccountSettingsTest {
         val longId = "9" + "a-".repeat(31)
         val accounts = settings("""[{"id":"a","label":"最初"},{"id":"$longId","label":"Second"}]""")
         assertEquals(listOf(ClaudeAccountOption("a", "最初"), ClaudeAccountOption(longId, "Second")), accounts.available)
+        assertTrue(accounts.contains("a"))
+        assertTrue(accounts.contains(longId))
     }
 
     @Test
@@ -24,13 +28,16 @@ class ClaudeAccountSettingsTest {
         val invalidValues = listOf(
             "",
             "[",
+            "not json",
             "{}",
             """[{"id":1,"label":"First"}]""",
             """[{"id":"demo","label":false}]""",
             """[{"id":"demo"}]""",
+            """[{"id":"demo","label":"First","extra":"x"}]""",
             """[{"id":"demo","label":"  "}]""",
             """[{"id":"Demo","label":"First"}]""",
             """[{"id":"-demo","label":"First"}]""",
+            """[{"id":"demo_a","label":"First"}]""",
             """[{"id":"demo/a","label":"First"}]""",
             """[{"id":"${"a".repeat(64)}","label":"First"}]""",
             """[{"id":"demo","label":"First"},{"id":"demo","label":"Second"}]""",

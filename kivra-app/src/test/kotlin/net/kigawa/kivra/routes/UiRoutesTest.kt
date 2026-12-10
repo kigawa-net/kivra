@@ -62,6 +62,25 @@ class UiRoutesTest {
     }
 
     @Test
+    fun `the favicon is served at the root default and under ui compose without a 404`() = testApplication {
+        application { routing { configureUiRoutes() } }
+        val svg = composeResource("favicon.svg")
+
+        for (path in listOf("/favicon.ico", "/ui/compose/favicon.svg")) {
+            val response = client.get(path)
+            assertEquals(HttpStatusCode.OK, response.status, path)
+            assertEquals("image/svg+xml", response.headers["Content-Type"], path)
+            assertEquals(svg, response.bodyAsText(), path)
+            assertEquals("nosniff", response.headers["X-Content-Type-Options"], path)
+            assertEquals(EXPECTED_COMPOSE_CSP, response.headers["Content-Security-Policy"], path)
+            assertTrue(
+                response.headers["Cache-Control"]?.contains("max-age=") == true,
+                "$path: favicon should be cacheable, got ${response.headers["Cache-Control"]}",
+            )
+        }
+    }
+
+    @Test
     fun `ui and ui slash redirect to the compose ui with a fixed relative location`() = testApplication {
         application { routing { configureUiRoutes() } }
         val noFollow = createClient { followRedirects = false }

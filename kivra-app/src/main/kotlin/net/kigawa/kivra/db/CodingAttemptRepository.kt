@@ -185,14 +185,29 @@ class CodingAttemptRepository(
             } catch (_: Exception) {
                 null
             }
-            val updated = execUpdate(
-                """
-                UPDATE coding_attempts
-                   SET state = 'CLAIMED', claimed_by = ?, holder_worker_id = ?, lease_generation = lease_generation + 1,
-                       lease_expires_at = ${DbTime.nowPlusSeconds()}, version = version + 1, updated_at = ?
-                 WHERE attempt_id = ? AND state = 'QUEUED' AND queued_expires_at > ${DbTime.NOW}
-                """.trimIndent(),
-                agent, holderWorkerId, leaseTtl.seconds, now, attemptId,
+            val updated = legacyWorkerFallback(
+                block = {
+                    execUpdate(
+                        """
+                        UPDATE coding_attempts
+                           SET state = 'CLAIMED', claimed_by = ?, holder_worker_id = ?, lease_generation = lease_generation + 1,
+                               lease_expires_at = ${DbTime.nowPlusSeconds()}, version = version + 1, updated_at = ?
+                         WHERE attempt_id = ? AND state = 'QUEUED' AND queued_expires_at > ${DbTime.NOW}
+                        """.trimIndent(),
+                        agent, holderWorkerId, leaseTtl.seconds, now, attemptId,
+                    )
+                },
+                fallback = {
+                    execUpdate(
+                        """
+                        UPDATE coding_attempts
+                           SET state = 'CLAIMED', claimed_by = ?, lease_generation = lease_generation + 1,
+                               lease_expires_at = ${DbTime.nowPlusSeconds()}, version = version + 1, updated_at = ?
+                         WHERE attempt_id = ? AND state = 'QUEUED' AND queued_expires_at > ${DbTime.NOW}
+                        """.trimIndent(),
+                        agent, leaseTtl.seconds, now, attemptId,
+                    )
+                },
             )
             if (updated != 1) return@transaction CodingAttemptResult.Refused(classify(this, attemptId, claiming = true))
             appendEvent(this, attemptId, "CLAIMED", now)

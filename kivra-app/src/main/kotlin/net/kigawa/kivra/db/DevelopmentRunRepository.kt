@@ -1117,15 +1117,31 @@ class DevelopmentRunRepository(
         val row = lockRun(runId) ?: return@transaction false
         val from = storedStateOrRefuse(runId.value, row[DevelopmentRunsTable.state])
         if (!row[DevelopmentRunsTable.cancelRequested] || !from.canTransitionTo(DevelopmentRunState.CANCELLED)) return@transaction false
-        val updated = execUpdate(
-            """
-            UPDATE development_runs
-               SET state = ?, state_reason = ?, version = version + 1, updated_at = ?,
-                   lease_owner = NULL, lease_expires_at = NULL, holder_worker_id = NULL
-             WHERE run_id = ? AND version = ? AND cancel_requested = TRUE
-               AND (lease_owner IS NULL OR lease_expires_at <= ${DbTime.NOW})
-            """.trimIndent(),
-            DevelopmentRunState.CANCELLED.name, "CANCEL_REQUESTED", utcNow(clock), runId.value, row[DevelopmentRunsTable.version],
+        val updated = legacyWorkerFallback(
+            block = {
+                execUpdate(
+                    """
+                    UPDATE development_runs
+                       SET state = ?, state_reason = ?, version = version + 1, updated_at = ?,
+                           lease_owner = NULL, lease_expires_at = NULL, holder_worker_id = NULL
+                     WHERE run_id = ? AND version = ? AND cancel_requested = TRUE
+                       AND (lease_owner IS NULL OR lease_expires_at <= ${DbTime.NOW})
+                    """.trimIndent(),
+                    DevelopmentRunState.CANCELLED.name, "CANCEL_REQUESTED", utcNow(clock), runId.value, row[DevelopmentRunsTable.version],
+                )
+            },
+            fallback = {
+                execUpdate(
+                    """
+                    UPDATE development_runs
+                       SET state = ?, state_reason = ?, version = version + 1, updated_at = ?,
+                           lease_owner = NULL, lease_expires_at = NULL
+                     WHERE run_id = ? AND version = ? AND cancel_requested = TRUE
+                       AND (lease_owner IS NULL OR lease_expires_at <= ${DbTime.NOW})
+                    """.trimIndent(),
+                    DevelopmentRunState.CANCELLED.name, "CANCEL_REQUESTED", utcNow(clock), runId.value, row[DevelopmentRunsTable.version],
+                )
+            },
         )
         if (updated != 1) return@transaction false
         val taskId = row[DevelopmentRunsTable.taskId]

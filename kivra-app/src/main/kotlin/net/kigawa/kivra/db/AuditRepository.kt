@@ -49,35 +49,59 @@ fun interface AuditHeadAnchor {
 open class AuditRepository(private val clock: Clock = Clock.systemUTC()) {
 
     open fun append(tx: Transaction, runId: RunId, entry: AuditEntry): String = with(tx) {
-        val last = AuditEventsTable
-            .selectAll()
-            .where { AuditEventsTable.runId eq runId.value }
-            .orderBy(AuditEventsTable.seq, SortOrder.DESC)
-            .limit(1)
-            .firstOrNull()
-        val seq = (last?.get(AuditEventsTable.seq) ?: 0L) + 1
-        val prevHash = last?.get(AuditEventsTable.hash)
+        // The previous row without worker_id: selectAll would name it and fail on a pre-V76 schema.
+        val last: Pair<Long, String?>? = legacyWorkerFallback(
+            block = {
+                AuditEventsTable.selectAll()
+                    .where { AuditEventsTable.runId eq runId.value }
+                    .orderBy(AuditEventsTable.seq, SortOrder.DESC)
+                    .limit(1)
+                    .firstOrNull()?.let { it[AuditEventsTable.seq] to it[AuditEventsTable.hash] }
+            },
+            fallback = {
+                execQuery(
+                    "SELECT seq, hash FROM audit_events WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
+                    runId.value,
+                ) { it.getLong(1) to it.getString(2) }.firstOrNull()
+            },
+        )
+        val seq = (last?.first ?: 0L) + 1
+        val prevHash = last?.second
         val occurredAt = utcNow(clock)
         val eventId = Ulid.generate(clock)
         val hash = computeHash(prevHash, runId.value, seq, occurredAt.toString(), entry)
-        AuditEventsTable.insert {
-            it[AuditEventsTable.eventId] = eventId
-            it[AuditEventsTable.runId] = runId.value
-            it[AuditEventsTable.seq] = seq
-            it[AuditEventsTable.occurredAt] = occurredAt
-            it[actor] = entry.actor
-            it[agentId] = entry.agentId
-            it[action] = entry.action
-            it[resource] = entry.resource
-            it[decisionId] = entry.decisionId
-            it[approvalId] = entry.approvalId
-            it[result] = entry.result
-            it[traceId] = entry.traceId
-            it[payload] = entry.payload
-            it[AuditEventsTable.workerId] = entry.workerId
-            it[AuditEventsTable.prevHash] = prevHash
-            it[AuditEventsTable.hash] = hash
-        }
+        legacyWorkerFallback(
+            block = {
+                AuditEventsTable.insert {
+                    it[AuditEventsTable.eventId] = eventId
+                    it[AuditEventsTable.runId] = runId.value
+                    it[AuditEventsTable.seq] = seq
+                    it[AuditEventsTable.occurredAt] = occurredAt
+                    it[actor] = entry.actor
+                    it[agentId] = entry.agentId
+                    it[action] = entry.action
+                    it[resource] = entry.resource
+                    it[decisionId] = entry.decisionId
+                    it[approvalId] = entry.approvalId
+                    it[result] = entry.result
+                    it[traceId] = entry.traceId
+                    it[payload] = entry.payload
+                    it[AuditEventsTable.workerId] = entry.workerId
+                    it[AuditEventsTable.prevHash] = prevHash
+                    it[AuditEventsTable.hash] = hash
+                }
+            },
+            fallback = {
+                // The pre-V76 column list: the link is lost, the chain content is identical.
+                execUpdate(
+                    "INSERT INTO audit_events (event_id, run_id, seq, occurred_at, actor, agent_id, action, resource, " +
+                        "decision_id, approval_id, result, trace_id, payload, prev_hash, hash) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    eventId, runId.value, seq, occurredAt, entry.actor, entry.agentId, entry.action, entry.resource,
+                    entry.decisionId, entry.approvalId, entry.result, entry.traceId, entry.payload, prevHash, hash,
+                )
+            },
+        )
         eventId
     }
 

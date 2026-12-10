@@ -226,4 +226,35 @@ class WorkerRepositoryTest {
             assertEquals("ghost-holder" to null, auditOf(run3.runId.value, "RUN_HOLD"))
         }
     }
+
+    @Test
+    fun `an old schema without worker artifacts degrades linkage to NULL`() {
+        TestDb(::migrateBeforeContract).use { db ->
+            val workers = WorkerRepository(db.database)
+            // Reads resolve to null without throwing, and the nested lookups do not poison the caller's transaction.
+            assertNull(workers.findIdByOwnerKey("owner-op"))
+            assertNull(workers.findIdByIdentity("AGENT_SUB", "agent-1"))
+            assertNull(workers.findHolderWorkerId("orchestrator:1"))
+            assertNull(workers.ensureAgentWorker("agent-1"))
+            // Writers keep working: the worker link is lost, everything else is written.
+            val projectId = ProjectRepository(db.database, java.time.Clock.systemUTC()).create("Old schema", null).projectId
+            val task = SelfDevOperatorRepository(db.database).submitTask("owner-op", "k", "t", null, "r", projectId)
+            assertTrue(task is SelfDevSubmitResult.Created, "submit: $task")
+            val run = db.runs.create("task-old-schema", "owner-op", RunCompletionMode.RELEASE)
+            db.runs.hold(run.runId, "r", "orchestrator:1")
+            // The old audit_events has no worker_id column: the actor keeps its raw text, and there is no link to check.
+            val actor = transaction(db.database) {
+                execQuery("SELECT actor FROM audit_events WHERE run_id = ? AND action = 'RUN_HOLD'", run.runId.value) {
+                    it.getString(1)
+                }.single()
+            }
+            assertEquals("orchestrator:1", actor)
+            // Leases work without the holder link (the old development_runs has no holder_worker_id column).
+            // A separate run: the held one above cannot be acquired by design.
+            val run2 = db.runs.create("task-old-schema-2", "owner-op", RunCompletionMode.RELEASE)
+            val leases = SqlLeaseStore(db.database, workers = workers)
+            val lease = assertNotNull(leases.acquire(run2.runId, "orchestrator:1", java.time.Duration.ofSeconds(30)))
+            assertTrue(leases.release(lease))
+        }
+    }
 }

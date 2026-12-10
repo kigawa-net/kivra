@@ -800,14 +800,29 @@ class SelfDevOrderRepository(
         val cycleNo = current.cyclesStarted + 1
         val taskId = Ulid.generate(clock)
         try {
-            execUpdate(
-                """
-                INSERT INTO selfdev_tasks (task_id, created_by, created_by_worker_id, idempotency_key, title, body, target_repo, state, dependencies,
-                    requires_approval, revision, attempts, version, created_at, updated_at, order_id, cycle_no, project_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?, ?, ?)
-                """.trimIndent(),
-                taskId, by.taskCreator, workers.findIdByOwnerKey(by.taskCreator), "order:$orderId:cycle:$cycleNo", current.title, current.policy, current.targetRepo, now, now,
-                orderId, cycleNo, current.projectId,
+            legacyWorkerFallback(
+                block = {
+                    execUpdate(
+                        """
+                        INSERT INTO selfdev_tasks (task_id, created_by, created_by_worker_id, idempotency_key, title, body, target_repo, state, dependencies,
+                            requires_approval, revision, attempts, version, created_at, updated_at, order_id, cycle_no, project_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        taskId, by.taskCreator, workers.findIdByOwnerKey(by.taskCreator), "order:$orderId:cycle:$cycleNo", current.title, current.policy, current.targetRepo, now, now,
+                        orderId, cycleNo, current.projectId,
+                    )
+                },
+                fallback = {
+                    execUpdate(
+                        """
+                        INSERT INTO selfdev_tasks (task_id, created_by, idempotency_key, title, body, target_repo, state, dependencies,
+                            requires_approval, revision, attempts, version, created_at, updated_at, order_id, cycle_no, project_id)
+                        VALUES (?, ?, ?, ?, ?, ?, 'TASK_SUBMITTED', '[]', TRUE, 0, 0, 0, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        taskId, by.taskCreator, "order:$orderId:cycle:$cycleNo", current.title, current.policy, current.targetRepo, now, now,
+                        orderId, cycleNo, current.projectId,
+                    )
+                },
             )
         } catch (e: Exception) {
             // The cycle's number or its idempotency key is taken: the cycle already exists, so none is started twice.
@@ -1156,16 +1171,32 @@ class SelfDevOrderRepository(
             val descendants = lockDescendants(orderId)
             val subtree = listOf(orderId to newVersion) + descendants.map { it.orderId to it.version }
             val requestId = Ulid.generate(clock)
-            execUpdate(
-                """
-                INSERT INTO selfdev_order_stop_requests (request_id, order_id, requested_by, requester_kind, reason_code, order_version,
-                    digest, state, active_key, decided_by, decider_kind, decided_at, expires_at, created_at, target_is_root, tree_root_id,
-                    requester_worker_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 1, NULL, NULL, NULL, ?, ?, ?, ?, ?)
-                """.trimIndent(),
-                requestId, orderId, requestedBy, requesterKind.name, reason.name, newVersion,
-                orderStopDigest(requestId, orderId, subtree, reason), now.plus(stopTtl), now, if (current.parentOrderId == null) 1 else 0,
-                treeRootId, workers.findIdByOwnerKey(requestedBy),
+            legacyWorkerFallback(
+                block = {
+                    execUpdate(
+                        """
+                        INSERT INTO selfdev_order_stop_requests (request_id, order_id, requested_by, requester_kind, reason_code, order_version,
+                            digest, state, active_key, decided_by, decider_kind, decided_at, expires_at, created_at, target_is_root, tree_root_id,
+                            requester_worker_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 1, NULL, NULL, NULL, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        requestId, orderId, requestedBy, requesterKind.name, reason.name, newVersion,
+                        orderStopDigest(requestId, orderId, subtree, reason), now.plus(stopTtl), now, if (current.parentOrderId == null) 1 else 0,
+                        treeRootId, workers.findIdByOwnerKey(requestedBy),
+                    )
+                },
+                fallback = {
+                    execUpdate(
+                        """
+                        INSERT INTO selfdev_order_stop_requests (request_id, order_id, requested_by, requester_kind, reason_code, order_version,
+                            digest, state, active_key, decided_by, decider_kind, decided_at, expires_at, created_at, target_is_root, tree_root_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 1, NULL, NULL, NULL, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        requestId, orderId, requestedBy, requesterKind.name, reason.name, newVersion,
+                        orderStopDigest(requestId, orderId, subtree, reason), now.plus(stopTtl), now, if (current.parentOrderId == null) 1 else 0,
+                        treeRootId,
+                    )
+                },
             )
             appendTreeEvent(current, "STOP_REQUESTED", current.state, OrderState.STOP_REQUESTED, OrderReason.STOP_REQUESTED.name, requesterKind, requestedBy, requestId, now)
             OrderResult.Moved(getRequestIn(requestId) ?: error("stop request vanished after insert"))
@@ -1222,13 +1253,27 @@ class SelfDevOrderRepository(
                 if (sub is OrderTransitionDecision.Refused) throw Rollback(OrderResult.Refused(OrderConflict.valueOf(sub.reason.name)))
             }
 
-            val consumed = execUpdate(
-                """
-                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'HUMAN',
-                    decider_worker_id = ?, decided_at = ?
-                 WHERE request_id = ? AND state = 'PENDING'
-                """.trimIndent(),
-                approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
+            val consumed = legacyWorkerFallback(
+                block = {
+                    execUpdate(
+                        """
+                        UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'HUMAN',
+                            decider_worker_id = ?, decided_at = ?
+                         WHERE request_id = ? AND state = 'PENDING'
+                        """.trimIndent(),
+                        approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
+                    )
+                },
+                fallback = {
+                    execUpdate(
+                        """
+                        UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'HUMAN',
+                            decided_at = ?
+                         WHERE request_id = ? AND state = 'PENDING'
+                        """.trimIndent(),
+                        approverKey, now, requestId,
+                    )
+                },
             )
             if (consumed != 1) throw Rollback(OrderResult.Refused(OrderConflict.STOP_NOT_PENDING))
             if (!updateState(order.orderId, order.version, OrderState.STOPPED, reason, now)) {
@@ -1285,13 +1330,27 @@ class SelfDevOrderRepository(
                 if (sub is OrderTransitionDecision.Refused) throw Rollback(OrderResult.Refused(OrderConflict.valueOf(sub.reason.name)))
             }
 
-            val consumed = execUpdate(
-                """
-                UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'LLM',
-                    decider_worker_id = ?, decided_at = ?
-                 WHERE request_id = ? AND state = 'PENDING'
-                """.trimIndent(),
-                approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
+            val consumed = legacyWorkerFallback(
+                block = {
+                    execUpdate(
+                        """
+                        UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'LLM',
+                            decider_worker_id = ?, decided_at = ?
+                         WHERE request_id = ? AND state = 'PENDING'
+                        """.trimIndent(),
+                        approverKey, workers.findIdByOwnerKey(approverKey), now, requestId,
+                    )
+                },
+                fallback = {
+                    execUpdate(
+                        """
+                        UPDATE selfdev_order_stop_requests SET state = 'CONSUMED', active_key = NULL, decided_by = ?, decider_kind = 'LLM',
+                            decided_at = ?
+                         WHERE request_id = ? AND state = 'PENDING'
+                        """.trimIndent(),
+                        approverKey, now, requestId,
+                    )
+                },
             )
             if (consumed != 1) throw Rollback(OrderResult.Refused(OrderConflict.STOP_NOT_PENDING))
             if (!updateState(order.orderId, order.version, OrderState.STOPPED, reason, now)) {
@@ -1668,6 +1727,7 @@ class SelfDevOrderRepository(
     ) {
         // payload_json (V53) is named only when there is a payload, so an event without one is written the same way as before V53.
         // worker_id (V76) is always named: an unmapped key (or none) stores NULL, and an old Writer's INSERT still fits.
+        // On a pre-V76 schema the column is absent: the legacy INSERT (without it) is used instead.
         val payloadColumn = if (payloadJson != null) ", payload_json" else ""
         val payloadMark = if (payloadJson != null) ", ?" else ""
         val workerId = actorKey?.let { workers.findIdByOwnerKey(it) }
@@ -1675,13 +1735,28 @@ class SelfDevOrderRepository(
             Ulid.generate(clock), orderId, cycleNo, kind, from?.name, to?.name, reason, actor.name, actorKey?.let(::actorRef), workerId, requestId, now,
             parentOrderId, depth, amountJpy,
         ) + listOfNotNull(payloadJson)
-        execUpdate(
-            """
-            INSERT INTO selfdev_order_events (event_id, order_id, cycle_no, kind, from_state, to_state, reason_code, actor_kind, actor_ref, worker_id,
-                request_id, occurred_at, parent_order_id, depth, amount_jpy$payloadColumn)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$payloadMark)
-            """.trimIndent(),
-            *args.toTypedArray(),
+        legacyWorkerFallback(
+            block = {
+                execUpdate(
+                    """
+                    INSERT INTO selfdev_order_events (event_id, order_id, cycle_no, kind, from_state, to_state, reason_code, actor_kind, actor_ref, worker_id,
+                        request_id, occurred_at, parent_order_id, depth, amount_jpy$payloadColumn)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$payloadMark)
+                    """.trimIndent(),
+                    *args.toTypedArray(),
+                )
+            },
+            fallback = {
+                execUpdate(
+                    """
+                    INSERT INTO selfdev_order_events (event_id, order_id, cycle_no, kind, from_state, to_state, reason_code, actor_kind, actor_ref,
+                        request_id, occurred_at, parent_order_id, depth, amount_jpy$payloadColumn)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$payloadMark)
+                    """.trimIndent(),
+                    // args[9] is the worker id, absent on an old schema.
+                    *args.filterIndexed { index, _ -> index != 9 }.toTypedArray(),
+                )
+            },
         )
     }
 

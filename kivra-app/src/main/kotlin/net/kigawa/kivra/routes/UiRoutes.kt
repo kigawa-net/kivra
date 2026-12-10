@@ -26,6 +26,7 @@ private val HTML_TYPE = ContentType.parse("text/html; charset=utf-8")
 private val JS_TYPE = ContentType.parse("text/javascript; charset=utf-8")
 private val WASM_TYPE = ContentType.parse("application/wasm")
 private val CSS_TYPE = ContentType.parse("text/css; charset=utf-8")
+private val ICON_TYPE = ContentType.Image.SVG
 
 /** Types served from composeResources/. Fonts use the registered font types (font/ttf and so on); anything else is not served. */
 private val COMPOSE_RESOURCE_TYPES: Map<String, ContentType> = mapOf(
@@ -123,6 +124,13 @@ internal fun Route.configureUiRoutes() {
     composeJs?.let { res ->
         get("/ui/compose/kivra-web.js") { call.respondCompose(res.bytes, JS_TYPE) }
     }
+
+    // The favicon: browsers request /favicon.ico by default, and index.html links to /ui/compose/favicon.svg.
+    // Both serve the same same-origin SVG (img-src 'self' allows it), so neither answers 404.
+    loadUiResourceOrNull("compose/favicon.svg")?.let { icon ->
+        get("/ui/compose/favicon.svg") { call.respondIcon(icon) }
+        get("/favicon.ico") { call.respondIcon(icon) }
+    }
     
     // Serve any .wasm file under /ui/compose/ (lazy loading)
     get("/ui/compose/{wasmFile}") {
@@ -188,4 +196,13 @@ private suspend fun ApplicationCall.respondCompose(bytes: ByteArray, contentType
     response.header("Referrer-Policy", "no-referrer")
     response.header("Cache-Control", "no-store")
     respondBytes(bytes, contentType)
+}
+
+/** The favicon is static, so browsers may cache it (unlike the HTML/JS/Wasm, which are no-store). */
+private suspend fun ApplicationCall.respondIcon(bytes: ByteArray) {
+    response.header("Content-Security-Policy", COMPOSE_UI_CSP)
+    response.header("X-Content-Type-Options", "nosniff")
+    response.header("Referrer-Policy", "no-referrer")
+    response.header("Cache-Control", "public, max-age=86400")
+    respondBytes(bytes, ICON_TYPE)
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -256,6 +257,26 @@ private fun KivraAppContent(
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    // Workspace Shell の状態。この端末に保存し、次回に復元する (Phase 7)。
+    var layout by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
+    var tabs by remember { mutableStateOf(decodeWorkspaceTabs(loadWorkspaceTabs())) }
+    var commandOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(layout) { saveShellLayout(encodeShellLayout(layout)) }
+    LaunchedEffect(tabs) { saveWorkspaceTabs(encodeWorkspaceTabs(tabs)) }
+    // 今の画面をタブに記録する (最大 8 件で古いものから詰める)。
+    LaunchedEffect(route) { tabs = tabs.openTab(route.toHash()) }
+    // ショートカット (Ctrl/Cmd + B/J/P/K)。ブラウザと競合しないものだけ。
+    LaunchedEffect(Unit) {
+        addShellKeyListener { key ->
+            when (shellShortcutOf(key)) {
+                ShellShortcut.TOGGLE_EXPLORER -> layout = layout.toggleExplorer()
+                ShellShortcut.TOGGLE_BOTTOM -> layout = layout.toggleBottom()
+                ShellShortcut.SEARCH -> searchOpen = true
+                ShellShortcut.COMMAND -> commandOpen = true
+                null -> Unit
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalProjects provides projects) {
         // フォント(日本語)の読み込みを待ってから描く。テーマは KivraTheme が MaterialTheme に渡す。
@@ -267,10 +288,48 @@ private fun KivraAppContent(
                     onNavigate = navigate
                 )
             }
+            if (commandOpen) {
+                ShellCommandPalette(
+                    onDismiss = { commandOpen = false },
+                    onNavigate = { navigate(it); commandOpen = false },
+                    onToggleExplorer = { layout = layout.toggleExplorer() },
+                    onToggleInspector = { layout = layout.toggleInspector() },
+                    onToggleBottom = { layout = layout.toggleBottom() },
+                )
+            }
             Surface(modifier = Modifier.fillMaxSize()) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    ShellTitleBar(
+                        tabs = tabs,
+                        onSelectTab = { hash ->
+                            val parsed = parseRoute(hash)
+                            if (parsed !is Route.Invalid && parsed !is Route.Legacy) navigate(parsed)
+                            else tabs = tabs.selectTab(hash)
+                        },
+                        onCloseTab = { tabs = tabs.closeTab(it) },
+                        onToggleExplorer = { layout = layout.toggleExplorer() },
+                        onToggleInspector = { layout = layout.toggleInspector() },
+                        onToggleBottom = { layout = layout.toggleBottom() },
+                        onSearch = { searchOpen = true },
+                        onCommand = { commandOpen = true },
+                    )
+                    Row(modifier = Modifier.fillMaxSize().weight(1f)) {
+                    // Activity Bar (48dp)。Explorer に出す見出しの切替。同じ項目の選び直しでは閉じない。
+                    Column(modifier = Modifier.width(ACTIVITY_BAR_WIDTH_DP.dp)) {
+                        ShellActivity.entries.forEach { activity ->
+                            TextButton(onClick = { layout = layout.selectActivity(activity) }) {
+                                Text(
+                                    text = activity.label.take(2),
+                                    color = if (layout.activity == activity) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    VerticalDivider()
                     // サイドナビ: ホーム・プロジェクト一覧、プロジェクト名のリンク、全体の節。プロジェクト配下の項目はダッシュボードのリンクから開く。
-                    PermanentDrawerSheet(modifier = Modifier.width(200.dp)) {
+                    if (layout.explorerVisible) {
+                    PermanentDrawerSheet(modifier = Modifier.width(EXPLORER_WIDTH_DP.dp)) {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
                             // プロジェクトの切替。ヘッダーと同じく、今の画面の種類を引き継ぐ。
@@ -322,6 +381,7 @@ private fun KivraAppContent(
                                 }
                             }
                         }
+                    }
                     }
                     // Row の中の縦の区切り。HorizontalDivider は幅を残り全部取るので、後ろの weight の本文が幅 0 になっていた。
                     VerticalDivider()
@@ -420,6 +480,7 @@ private fun KivraAppContent(
                                 NavDestination.Budget -> BudgetScreen()
                                 NavDestination.Operations -> OperationsScreen(navigate)
                                 NavDestination.Activities -> ActivitiesScreen(navigate)
+                                NavDestination.Messages -> MessagesScreen()
                                 NavDestination.Autopilot -> AutopilotScreen()
                                 NavDestination.Assignees -> AssigneesScreen(null)
                                 else -> Unit
@@ -457,9 +518,127 @@ private fun KivraAppContent(
                             )
                         }
                     }
+                    // Inspector (320dp)。今の画面の要点だけ。狭い画面では閉じる。
+                    if (layout.inspectorVisible) {
+                        VerticalDivider()
+                        Column(modifier = Modifier.width(INSPECTOR_WIDTH_DP.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                            Text(
+                                text = "Inspector",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = explorerTitleOf(layout.activity),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = route.toHash(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            roleHeader?.let { role ->
+                                Text(role.roleText, style = MaterialTheme.typography.bodySmall)
+                                role.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    }
+                    // Bottom Panel。接続と更新の状態だけ。ログ・Terminal は未配線。
+                    if (layout.bottomVisible) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(connection, style = MaterialTheme.typography.bodySmall)
+                            Text(lastRefreshText, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    ShellStatusBar(connection = connection, lastRefreshText = lastRefreshText)
                 }
             }
         }
+    }
+}
+
+/** Workspace Shell の Title Bar (44dp)。タブの選択・終了とペイン操作、検索・コマンドを開く。 */
+@Composable
+private fun ShellTitleBar(
+    tabs: WorkspaceTabs,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onToggleExplorer: () -> Unit,
+    onToggleInspector: () -> Unit,
+    onToggleBottom: () -> Unit,
+    onSearch: () -> Unit,
+    onCommand: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT_DP.dp).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Kivra", style = MaterialTheme.typography.titleSmall)
+        tabs.open.takeLast(8).forEach { hash ->
+            FilterChip(
+                selected = tabs.selected == hash,
+                onClick = { onSelectTab(hash) },
+                label = { Text(hash.take(18)) },
+            )
+            TextButton(onClick = { onCloseTab(hash) }) { Text("×") }
+        }
+        TextButton(onClick = onToggleExplorer) { Text("Explorer") }
+        TextButton(onClick = onToggleInspector) { Text("Inspector") }
+        TextButton(onClick = onToggleBottom) { Text("Bottom") }
+        TextButton(onClick = onSearch) { Text("検索") }
+        TextButton(onClick = onCommand) { Text("コマンド") }
+    }
+    HorizontalDivider()
+}
+
+/** コマンドパレット。全体の行き先への移動とペインの切替だけ。複雑な操作は出さない。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShellCommandPalette(
+    onDismiss: () -> Unit,
+    onNavigate: (Route) -> Unit,
+    onToggleExplorer: () -> Unit,
+    onToggleInspector: () -> Unit,
+    onToggleBottom: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("コマンド", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NavDestination.globalPages.forEach { dest ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onNavigate(Route.Page(dest)) },
+                    label = { Text(dest.label) },
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onToggleExplorer) { Text("Explorer 切替") }
+            TextButton(onClick = onToggleInspector) { Text("Inspector 切替") }
+            TextButton(onClick = onToggleBottom) { Text("Bottom 切替") }
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    }
+    HorizontalDivider()
+}
+
+/** Workspace Shell の Status Bar (24dp)。接続と最終更新だけ。 */
+@Composable
+private fun ShellStatusBar(connection: String, lastRefreshText: String) {
+    HorizontalDivider()
+    Row(
+        modifier = Modifier.fillMaxWidth().height(STATUS_BAR_HEIGHT_DP.dp).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(connection, style = MaterialTheme.typography.bodySmall)
+        Text(lastRefreshText, style = MaterialTheme.typography.bodySmall)
     }
 }
 

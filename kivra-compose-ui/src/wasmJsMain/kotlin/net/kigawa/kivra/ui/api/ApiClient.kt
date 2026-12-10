@@ -531,6 +531,38 @@ object ApiClient {
         getJson(HierarchyApi.messagesForRecipient(recipientKind, recipientId))
 
     /**
+     * Hierarchy Message の会話の取得。`?conversationId=` で最大 50 件。
+     * 送信可否の判定はサーバー。
+     */
+    suspend fun getHierarchyMessagesByConversation(conversationId: String): List<ApiHierarchyMessage> =
+        getJson(HierarchyApi.messagesForConversation(conversationId))
+
+    /**
+     * TaskRun の一覧。`GET /api/hierarchy/tasks/{id}/runs`。
+     * ログ・実行環境の API は無いため、状態と開始時刻だけを出す。
+     */
+    suspend fun getHierarchyRuns(taskId: String): List<ApiHierarchyRun> =
+        getJson(HierarchyApi.taskRuns(taskId))
+
+    /** TaskRun の開始。`POST /api/hierarchy/tasks/{id}/runs`。応答の id を返す。 */
+    suspend fun startHierarchyRun(taskId: String): String {
+        val text = postWriteText(HierarchyApi.taskRuns(taskId), EmptyJsonBody())
+        return hierarchyCreatedId(text)
+    }
+
+    /** TaskRun の終端。RUNNING からのみ (SUCCEEDED / FAILED / CANCELLED)。 */
+    suspend fun finishHierarchyRun(runId: String, status: String) =
+        postWrite(HierarchyApi.runFinish(runId), HierarchyFinishRunBody(status))
+
+    /** 成果物の添付。名前のみ (`HierarchyAttachArtifactRequest`)。 */
+    suspend fun attachHierarchyArtifact(runId: String, name: String) =
+        postWrite(HierarchyApi.runArtifacts(runId), HierarchyAttachArtifactBody(name))
+
+    /** 成果物の一覧。名前のみ。 */
+    suspend fun getHierarchyArtifacts(runId: String): List<ApiHierarchyArtifact> =
+        getJson(HierarchyApi.runArtifacts(runId))
+
+    /**
      * Hierarchy Message の送信。送信可否はサーバーが親子・所属関係から判定する (fail-closed)。
      * `POST /api/hierarchy/messages`。403 は ORDER_MANAGE が無い、400 は送信権限なし・未知の送受信者など。
      */
@@ -1160,3 +1192,9 @@ private class ChatSendMessageRequest(val content: String, val title: String)
     val approverId: String,
     val approved: Boolean,
 )
+
+/** TaskRun の終端の本文 (server `HierarchyFinishRunRequest`)。 */
+@Serializable private class HierarchyFinishRunBody(val status: String)
+
+/** 成果物の添付の本文 (server `HierarchyAttachArtifactRequest`)。名前のみ。 */
+@Serializable private class HierarchyAttachArtifactBody(val name: String)

@@ -31,9 +31,30 @@ internal external fun storageGet(key: String): String
 internal external fun storageSet(key: String, value: String)
 
 private const val LAST_PROJECT_KEY = "kivra.lastProjectId"
+private const val SHELL_LAYOUT_KEY = "kivra.shellLayout"
+private const val WORKSPACE_TABS_KEY = "kivra.workspaceTabs"
 
 /** 最後に選んだプロジェクトの id。無い・読めないときは null。 */
 internal fun loadLastProjectId(): String? = storageGet(LAST_PROJECT_KEY).takeIf { it.isNotEmpty() }
 
 /** 最後に選んだプロジェクトの id を覚える。 */
 internal fun saveLastProjectId(projectId: String) = storageSet(LAST_PROJECT_KEY, projectId)
+
+/** シェルの開閉状態の保存形。無い・読めないときは空。 */
+internal fun loadShellLayout(): String = storageGet(SHELL_LAYOUT_KEY)
+
+/** シェルの開閉状態を覚える。 */
+internal fun saveShellLayout(encoded: String) = storageSet(SHELL_LAYOUT_KEY, encoded)
+
+/** Workspace タブの保存形。無い・読めないときは空。 */
+internal fun loadWorkspaceTabs(): String = storageGet(WORKSPACE_TABS_KEY)
+
+/** Workspace タブを覚える。 */
+internal fun saveWorkspaceTabs(encoded: String) = storageSet(WORKSPACE_TABS_KEY, encoded)
+
+/**
+ * シェルのショートカット通知を登録する (Ctrl/Cmd + キー)。ブラウザと競合しない B/J/P/K だけを返す。
+ * 登録は一度だけ。戻り値の小文字キーを listener に渡す。
+ */
+@JsFun("(listener) => { window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { var k = (e.key || '').toLowerCase(); if (k === 'b' || k === 'j' || k === 'p' || k === 'k') { e.preventDefault(); listener(k); } } }); }")
+internal external fun addShellKeyListener(listener: (String) -> Unit)

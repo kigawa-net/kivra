@@ -15,6 +15,7 @@ sealed class NavDestination(val route: String, val label: String) {
     object Budget : NavDestination("budget", "予算・FX")
     object Operations : NavDestination("operations", "Operation")
     object Activities : NavDestination("activities", "Activity")
+    object Messages : NavDestination("messages", "メッセージ")
     object Autopilot : NavDestination("autopilot", "自動化")
     object Assignees : NavDestination("assignees", "担当")
 
@@ -30,7 +31,7 @@ sealed class NavDestination(val route: String, val label: String) {
 
     companion object {
         /** 全体の項目(route が一意になる。`#/<route>` で開く)。 */
-        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Budget, Operations, Autopilot, Assignees) }
+        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Messages, Budget, Operations, Autopilot, Assignees) }
 
         /** プロジェクト配下の項目(`#/projects/<id>/<route>` で開く)。サイドナビの並び順でもある。 */
         val projectPages: List<NavDestination> by lazy {
@@ -58,14 +59,14 @@ data class NavSection(val title: String?, val items: List<NavItem>)
 
 /**
  * サイドナビ(docs/design/16-site-structure.md §3 + docs/design/19 §3)。
- * ホーム、プロジェクト一覧、Activity の 3 項目を出す。
+ * ホーム、プロジェクト一覧、Activity、メッセージの 4 項目を出す。
  * 他の項目([globalPages] など)の画面・route・権限はそのまま残す。
  * 権限や API の結果による出し分けは呼び出し側が行う([CallerPermissions.navVisible] など)。
  */
 fun sidebarSections(current: Route? = null): List<NavSection> {
     val top = NavSection(
         title = null,
-        items = listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities).map { NavItem(it, Route.Page(it)) },
+        items = listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities, NavDestination.Messages).map { NavItem(it, Route.Page(it)) },
     )
     return listOf(top)
 }

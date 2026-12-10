@@ -80,6 +80,7 @@ private data class NodeBox(val id: String, val left: Float, val top: Float, val 
 internal fun ActivityGraphCanvas(
     activities: List<ApiHierarchyActivity>,
     dimInactive: Boolean,
+    highlightEdges: List<net.kigawa.kivra.ui.GraphEdge> = emptyList(),
     onOpenActivity: (String) -> Unit,
 ) {
     val layout = remember(activities) { layoutActivityGraph(activities) }
@@ -154,6 +155,20 @@ internal fun ActivityGraphCanvas(
                     drawLine(Color(0xFF9E9E9E), Offset(x1, y1), Offset(midX, y1), strokeWidth = 2f)
                     drawLine(Color(0xFF9E9E9E), Offset(midX, y1), Offset(midX, y2), strokeWidth = 2f)
                     drawLine(Color(0xFF9E9E9E), Offset(midX, y2), Offset(x2, y2), strokeWidth = 2f)
+                }
+                // 強調辺 (通信経路など。親子線より太く前に出す)。
+                for (edge in highlightEdges) {
+                    val from = boxById[edge.fromId] ?: continue
+                    val to = boxById[edge.toId] ?: continue
+                    val x1 = from.right
+                    val y1 = (from.top + from.bottom) / 2
+                    val x2 = to.left
+                    val y2 = (to.top + to.bottom) / 2
+                    val midX = (x1 + x2) / 2
+                    val color = Color(0xFF7C4DFF)
+                    drawLine(color, Offset(x1, y1), Offset(midX, y1), strokeWidth = 6f)
+                    drawLine(color, Offset(midX, y1), Offset(midX, y2), strokeWidth = 6f)
+                    drawLine(color, Offset(midX, y2), Offset(x2, y2), strokeWidth = 6f)
                 }
                 // 箱。
                 for (box in boxes) {

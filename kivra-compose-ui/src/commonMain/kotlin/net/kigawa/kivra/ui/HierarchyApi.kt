@@ -27,6 +27,10 @@ object HierarchyApi {
     fun messagesForRecipient(recipientKind: String, recipientId: String): String =
         "/api/hierarchy/messages?recipientKind=${percentEncode(recipientKind)}&recipientId=${percentEncode(recipientId)}"
 
+    /** Message の一覧。会話指定。最大 50 件。 */
+    fun messagesForConversation(conversationId: String): String =
+        "/api/hierarchy/messages?conversationId=${percentEncode(conversationId)}"
+
     fun messages(): String = "/api/hierarchy/messages"
 
     fun modification(id: String): String = "/api/hierarchy/modifications/${percentEncode(id)}"
@@ -38,4 +42,13 @@ object HierarchyApi {
     fun modificationApply(id: String): String = "/api/hierarchy/modifications/${percentEncode(id)}/apply"
 
     fun modifications(): String = "/api/hierarchy/modifications"
+
+    /** TaskRun の一覧と開始。`GET|POST /api/hierarchy/tasks/{id}/runs`。 */
+    fun taskRuns(taskId: String): String = "/api/hierarchy/tasks/${percentEncode(taskId)}/runs"
+
+    /** TaskRun の終端。`POST /api/hierarchy/runs/{id}/finish`。 */
+    fun runFinish(runId: String): String = "/api/hierarchy/runs/${percentEncode(runId)}/finish"
+
+    /** 成果物の添付と一覧。`GET|POST /api/hierarchy/runs/{id}/artifacts`。名前のみ。 */
+    fun runArtifacts(runId: String): String = "/api/hierarchy/runs/${percentEncode(runId)}/artifacts"
 }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -22,20 +24,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
+import net.kigawa.kivra.ui.activityOverviewRows
+import net.kigawa.kivra.ui.ENTITY_STATUS_NOTE
+import net.kigawa.kivra.ui.orderOverviewRows
+import net.kigawa.kivra.ui.ORDER_ACCEPTANCE_NOTE
+import net.kigawa.kivra.ui.taskOverviewRows
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
+import net.kigawa.kivra.ui.api.ApiHierarchyMessage
 import net.kigawa.kivra.ui.api.ApiHierarchyOrder
 import net.kigawa.kivra.ui.api.ApiHierarchyTask
+import net.kigawa.kivra.ui.messageEdges
 
 /**
  * Activity 一覧 (docs/design/19 §3・§4.1)。
- * Control Center の入口。Activity Tree のリスト表示。グラフ表示は後続。
+ * Control Center の入口。Activity Tree のリスト・グラフ表示。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
     var listReload by remember { mutableStateOf(0) }
     var view by remember { mutableStateOf("list") }
     var mode by remember { mutableStateOf("structure") }
+    var commTarget by remember { mutableStateOf<String?>(null) }
     val loaded = rememberLoad(Unit, reload = listReload) { ApiClient.getHierarchyActivities() }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -52,15 +63,42 @@ fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
             if (view == "graph") {
                 FilterChip(selected = mode == "structure", onClick = { mode = "structure" }, label = { SelectableText("構成") })
                 FilterChip(selected = mode == "execution", onClick = { mode = "execution" }, label = { SelectableText("実行中") })
+                FilterChip(selected = mode == "messages", onClick = { mode = "messages" }, label = { SelectableText("通信") })
             }
         }
         Spacer(Modifier.height(8.dp))
         if (view == "graph") {
             androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LoadedList(loaded, emptyText = "Activity がありません。") { activities ->
+                    val ids = activities.map { it.id }.toSet()
+                    val target = commTarget?.takeIf { it in ids } ?: activities.firstOrNull { it.parentId == null }?.id
+                    val edgeMessages: Loaded<List<ApiHierarchyMessage>> = if (mode == "messages" && target != null) {
+                        rememberLoad("hmsg:$target") { ApiClient.getHierarchyMessages("ACTIVITY", target) }
+                    } else Loaded()
+                    val highlight = if (mode == "messages") {
+                        edgeMessages.value?.let { messageEdges(it, ids) } ?: emptyList()
+                    } else emptyList()
+                    if (mode == "messages" && target != null) {
+                        SelectableText(
+                            "太線は通信経路 (送信→受信)。対象を選ぶとその Activity 宛ての Message から辺を作る。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            activities.take(12).forEach { a ->
+                                FilterChip(
+                                    selected = target == a.id,
+                                    onClick = { commTarget = a.id },
+                                    label = { SelectableText(a.name.ifBlank { a.id }.take(12)) },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     ActivityGraphCanvas(
                         activities = activities,
                         dimInactive = mode == "execution",
+                        highlightEdges = highlight,
                         onOpenActivity = { onNavigate(Route.ActivityDetail(it)) },
                     )
                 }
@@ -106,7 +144,7 @@ internal fun ActivityCard(activity: ApiHierarchyActivity, onNavigate: (Route) ->
  */
 @Composable
 fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
-    var tab by remember(activityId) { mutableStateOf("children") }
+    var tab by remember(activityId) { mutableStateOf("overview") }
     val activity = rememberLoad(activityId) { ApiClient.getHierarchyActivity(activityId) }
     val children = rememberLoad("children:$activityId") { ApiClient.getHierarchyActivities(activityId) }
     val orders = rememberLoad("orders:$activityId") { ApiClient.getHierarchyOrders(activityId) }
@@ -128,6 +166,7 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
         if (current.description.isNotBlank()) DetailRow("説明", current.description)
         Spacer(Modifier.height(8.dp))
         androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = tab == "overview", onClick = { tab = "overview" }, label = { SelectableText("Overview") })
             FilterChip(selected = tab == "children", onClick = { tab = "children" }, label = { SelectableText("Children") })
             FilterChip(selected = tab == "orders", onClick = { tab = "orders" }, label = { SelectableText("Orders") })
             FilterChip(selected = tab == "messages", onClick = { tab = "messages" }, label = { SelectableText("Messages") })
@@ -136,6 +175,17 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         when (tab) {
+            "overview" -> {
+                activityOverviewRows(current, children.value?.size, orders.value?.size).forEach { row ->
+                    DetailRow(row.label, row.value)
+                }
+                if (current.description.isNotBlank()) DetailRow("説明", current.description)
+                SelectableText(
+                    ENTITY_STATUS_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             "children" -> {
                 HierarchyActivityCreateCard(parentId = current.id) {
                     onNavigate(Route.ActivityDetail(it))
@@ -199,7 +249,7 @@ private fun ChildOrderList(activityId: String, list: List<ApiHierarchyOrder>, on
  */
 @Composable
 fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: (Route) -> Unit) {
-    var tab by remember(orderId) { mutableStateOf("tasks") }
+    var tab by remember(orderId) { mutableStateOf("overview") }
     val order = rememberLoad(orderId) { ApiClient.getHierarchyOrder(orderId) }
     val tasks = rememberLoad("tasks:$orderId") { ApiClient.getHierarchyTasks(orderId) }
 
@@ -219,12 +269,23 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
         if (current.description.isNotBlank()) DetailRow("説明", current.description)
         Spacer(Modifier.height(8.dp))
         androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = tab == "overview", onClick = { tab = "overview" }, label = { SelectableText("Overview") })
             FilterChip(selected = tab == "tasks", onClick = { tab = "tasks" }, label = { SelectableText("Tasks") })
             FilterChip(selected = tab == "messages", onClick = { tab = "messages" }, label = { SelectableText("Messages") })
             FilterChip(selected = tab == "mods", onClick = { tab = "mods" }, label = { SelectableText("改変") })
         }
         Spacer(Modifier.height(8.dp))
         when (tab) {
+            "overview" -> {
+                orderOverviewRows(current, tasks.value?.size, null).forEach { row ->
+                    DetailRow(row.label, row.value)
+                }
+                SelectableText(
+                    "$ENTITY_STATUS_NOTE $ORDER_ACCEPTANCE_NOTE",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             "tasks" -> {
                 HierarchyTaskCreateCard(orderId = current.id) {
                     onNavigate(Route.HierarchyTaskDetail(activityId, orderId, it))
@@ -266,7 +327,10 @@ internal fun HierarchyTaskCard(activityId: String, orderId: String, task: ApiHie
 /** Hierarchy Task 詳細。実行ログ・成果物 (TaskRun/Artifact) の route は未提供のため、基本情報のみ。 */
 @Composable
 fun HierarchyTaskDetailScreen(taskId: String) {
+    var tab by remember(taskId) { mutableStateOf("overview") }
+    var runsReload by remember(taskId) { mutableStateOf(0) }
     val task = rememberLoad(taskId) { ApiClient.getHierarchyTask(taskId) }
+    val runs = rememberLoad("hruns:$taskId", reload = runsReload) { ApiClient.getHierarchyRuns(taskId) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         task.error?.let {
@@ -282,11 +346,35 @@ fun HierarchyTaskDetailScreen(taskId: String) {
         StatusBadgeInfo(current.status)
         if (current.description.isNotBlank()) DetailRow("説明", current.description)
         Spacer(Modifier.height(8.dp))
-        HierarchyMessagesSection(
-            recipientKind = "TASK",
-            recipientId = current.id,
-            senderKind = "TASK",
-            senderId = current.id,
-        )
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = tab == "overview", onClick = { tab = "overview" }, label = { SelectableText("Overview") })
+            FilterChip(selected = tab == "runs", onClick = { tab = "runs" }, label = { SelectableText("Runs") })
+            FilterChip(selected = tab == "messages", onClick = { tab = "messages" }, label = { SelectableText("Messages") })
+        }
+        Spacer(Modifier.height(8.dp))
+        when (tab) {
+            "overview" -> {
+                // 子 Task の一覧 API は無いため件数は取得できない (null →「取得できません」)。
+                taskOverviewRows(current, null, runs.value?.size).forEach { row ->
+                    DetailRow(row.label, row.value)
+                }
+                SelectableText(
+                    ENTITY_STATUS_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            "runs" -> HierarchyTaskRunSection(
+                taskId = current.id,
+                runs = runs,
+                onChanged = { runsReload += 1 },
+            )
+            else -> HierarchyMessagesSection(
+                recipientKind = "TASK",
+                recipientId = current.id,
+                senderKind = "TASK",
+                senderId = current.id,
+            )
+        }
     }
 }

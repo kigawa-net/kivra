@@ -82,3 +82,21 @@ data class ApiHierarchyModificationRevision(
     val toStatus: String,
     val at: String,
 )
+
+/** Hierarchy TaskRun (server `HierarchyRunJson`)。状態と開始時刻のみ。ログ・実行環境は未配線。 */
+@Serializable
+data class ApiHierarchyRun(
+    val id: String,
+    val taskId: String,
+    val status: String,
+    val createdAt: String,
+)
+
+/** Hierarchy 成果物 (server `HierarchyArtifactJson`)。名前のみ。中身・差分の API は無い。 */
+@Serializable
+data class ApiHierarchyArtifact(
+    val id: String,
+    val taskRunId: String,
+    val name: String,
+    val createdAt: String,
+)

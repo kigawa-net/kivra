@@ -34,6 +34,7 @@ import net.kigawa.kivra.ui.hierarchyMessageTypeText
 import net.kigawa.kivra.ui.hierarchyModificationStatusText
 import net.kigawa.kivra.ui.isHierarchyId
 import net.kigawa.kivra.ui.loadFailureText
+import net.kigawa.kivra.ui.revisionConsistencyText
 import net.kigawa.kivra.ui.submitBlocked
 import net.kigawa.kivra.ui.SelectableText
 
@@ -395,6 +396,17 @@ private fun HierarchyModificationLookup() {
         DetailRow("対象", "${request.target.kind} ${request.target.id}")
         DetailRow("承認者", "${request.approver.kind} ${request.approver.id}")
         DetailRow("expectedRevision", request.expectedRevision.toString())
+        // Revision 一致表示。最終判定はサーバー。Task に revision は無いため取得できない。
+        val currentRevision: Long? = when (request.target.kind) {
+            "ACTIVITY" -> rememberLoad("hrev:${request.target.id}") {
+                ApiClient.getHierarchyActivity(request.target.id).revision
+            }.value
+            "ORDER" -> rememberLoad("hrev:${request.target.id}") {
+                ApiClient.getHierarchyOrder(request.target.id).revision
+            }.value
+            else -> null
+        }
+        DetailRow("revision一致", revisionConsistencyText(request.expectedRevision, currentRevision))
         if (revisions.isNotEmpty()) {
             SelectableText(
                 "履歴: " + revisions.joinToString(" / ") { "${it.fromStatus}→${it.toStatus}" },

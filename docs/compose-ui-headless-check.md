@@ -100,7 +100,7 @@ ONLY=home,autopilot OUT=/path/to/out node crawl.mjs     # 一部だけ
 ### A-5. 合格の目安
 
 - `summary.json` の `pageErrors` が空、`apiFailures` が空(想定外の 4xx/5xx がない)。
-- `consoleErrors` は favicon 404 などのノイズのみ。
+- `consoleErrors` が空なこと(残るとすれば、Cloudflare の beacon など本番網でのみ入るもの)。
 - スクリーンショットで、各画面に項目(見出し・一覧・詳細・フォーム)が描かれている。データが無いことによる空表示
   (例: 承認待ち 0 件、Run が無いプロジェクト)は正常な空表示として扱う。
 
@@ -146,6 +146,8 @@ await browser.close();
   ホストのシステムフォント(このマシンの Noto CJK など)は使われない。日本語が豆腐(□)で出るのは、同梱フォントの
   読み込みに失敗したときだけ。
 - 起動時に `'try' instruction is deprecated` の警告が出るが、無視してよい。
-- Cloudflare の beacon、favicon 404、ソースマップ 404 は無関係のノイズ。
+- ソースマップ 404 は無関係のノイズ(配布物に `*.map` を含めていないため。devtools を開いたときだけ出る)。
+- Cloudflare の beacon は本番網でのみ入る。CSP(`script-src 'self'`)が正しく遮断しているもので、障害ではない。
+  kivra 側で許可しない(緩めない)。消すには Cloudflare 側の設定(Web Analytics / RUM 等)を切る。
 - 過去の不具合(本文が空になる)の原因は、メインの領域の幅が 0 になるレイアウトだった。`Row` の中の `HorizontalDivider` が
   残りの幅を全部取っていた。縦の区切りは `VerticalDivider` を使うこと。

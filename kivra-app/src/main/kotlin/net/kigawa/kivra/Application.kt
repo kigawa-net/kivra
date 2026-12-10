@@ -229,8 +229,8 @@ internal fun Application.appModule(env: Map<String, String>) {
     val codingResults = DbCodingResultStore(database)
     val codingService = agentApiSettings.auth?.let {
         CodingRuntimeService(
-            attempts = CodingAttemptRepository(database, audit = audit),
-            runs = DbCodingRunPort(runs, SqlLeaseStore(database)),
+            attempts = CodingAttemptRepository(database, audit = audit, workers = net.kigawa.kivra.db.WorkerRepository(database)),
+            runs = DbCodingRunPort(runs, SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))),
             results = codingResults,
             tasks = CodingTaskSource { run -> run.taskTitle },
             cost = buildCodingCostLedger(
@@ -294,6 +294,9 @@ internal fun Application.appModule(env: Map<String, String>) {
             assigneeRepo?.let { AssigneeStoreLookup(it) },
             projects = if (rolesSettings.projectMode == PermissionMode.OFF) null else ProjectMemberStore(database),
         ),
+        // The worker kind shadows the AI decision (ADR 0033 stage 2): mismatches are logged, the roles still decide.
+        // With the roles off the guard reads nothing.
+        workerKindOf = if (rolesSettings.mode == PermissionMode.OFF) null else net.kigawa.kivra.db.WorkerRepository(database)::findKindByOwnerKey,
     )
     // The autopilot's operator API (ADR 0011 section 1). Registered with the Task API identity, so the OIDC operator role is required. Its
     // agent-role setting is read only while the autopilot is enabled.
@@ -311,6 +314,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             tokens = assigneeRepo?.let { SelfDevAssigneeTokenRepository(database) },
             oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
             projects = projectRepo,
+            workers = assigneeRepo?.let { net.kigawa.kivra.db.WorkerRepository(database) },
         )
     }
     // The autopilot's operator API (ADR 0011) on the Task model (V40), registered with the operator check like the memory and order routes.
@@ -354,7 +358,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     }
     // The order routes (ADR 0015 stage 1). Registered only when the orders are on.
     // The project chat's action proposals (ADR 0023): shared by the chat read (the proposer) and the order routes (confirm and dismiss).
-    val projectChatActions = net.kigawa.kivra.db.ProjectChatActionRepository(database)
+    val projectChatActions = net.kigawa.kivra.db.ProjectChatActionRepository(database, aiPrincipal = aiPrincipal)
     val projectMembers = ProjectMemberRepository(database, java.time.Clock.systemUTC())
     val orderRoutes = if (orderRepo != null && operatorVerifier != null) {
         SelfDevOrderRouteDeps(
@@ -567,7 +571,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     // The auto-recovery worker: periodically recovers RETRY_WAITING runs and reconciles UNKNOWN operations.
     // Always started so that stuck runs can recover even without the agent API.
     run {
-        val leaseStore = SqlLeaseStore(database)
+        val leaseStore = SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))
         val journalRepo = net.kigawa.kivra.db.OperationJournalRepository(
             database,
             net.kigawa.kivra.db.NoOpTrustedEvidenceAuthority,
@@ -649,7 +653,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 client = io.ktor.client.HttpClient(),
                 config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = exkesBaseUrl),
             )
-            val leaseStore = SqlLeaseStore(database)
+            val leaseStore = SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))
             val agentRepo = net.kigawa.kivra.db.AgentRepository(database)
             val journalRepo = net.kigawa.kivra.db.OperationJournalRepository(
                 database,

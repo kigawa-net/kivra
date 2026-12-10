@@ -51,7 +51,7 @@ class SelfDevOrderAssignmentRepositoryTest {
     }
 
     @Test
-    fun `assignment rejects disabled non-members AI global or project role and projectless orders without changing history`() = TestDb().use { db ->
+    fun `assignment rejects disabled non-members and the LLM approver, while AI members take orders`() = TestDb().use { db ->
         val project = project(db)
         val order = root(db, project)
         val repo = SelfDevOrderAssignmentRepository(db.database)
@@ -60,9 +60,8 @@ class SelfDevOrderAssignmentRepositoryTest {
         val invalid = listOf(
             assignmentMember(db, project, state = "DISABLED") to "ASSIGNEE_DISABLED",
             assignmentMember(db, project, memberRole = null) to "ASSIGNEE_NOT_MEMBER",
-            assignmentMember(db, project, role = "AI") to "ASSIGNEE_AI",
-            assignmentMember(db, project, memberRole = "AI") to "ASSIGNEE_AI",
             assignmentMember(db, project, role = "AI_APPROVER") to "ASSIGNEE_AI",
+            assignmentMember(db, project, role = "AI_APPROVER", memberRole = "APPROVER") to "ASSIGNEE_AI",
             Ulid.generate() to "ASSIGNEE_NOT_FOUND",
         )
         invalid.forEach { (id, code) ->
@@ -72,6 +71,12 @@ class SelfDevOrderAssignmentRepositoryTest {
         assertEquals("NO_PROJECT", assertFailsWith<InvalidOrderAssignment> { repo.assign(root(db, null).orderId, valid, actor) }.code)
         assertEquals("ORDER_NOT_FOUND", assertFailsWith<InvalidOrderAssignment> { repo.assign(Ulid.generate(), valid, actor) }.code)
         assertEquals(1, repo.listForOrder(order.orderId).size)
+        // ADR 0024追補 (stage 4): AI workers take orders, whatever their project role.
+        for (ai in listOf(assignmentMember(db, project, role = "AI"), assignmentMember(db, project, memberRole = "AI"))) {
+            val assigned = repo.reassign(order.orderId, ai, actor)
+            assertEquals(ai, assigned.assigneeId)
+            assertEquals(ai, repo.getActive(order.orderId)!!.assigneeId)
+        }
     }
 
     @Test

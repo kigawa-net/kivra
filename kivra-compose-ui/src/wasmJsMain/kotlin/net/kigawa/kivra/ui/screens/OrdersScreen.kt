@@ -58,7 +58,7 @@ fun OrdersScreen(projectId: String, onNavigate: (Route) -> Unit) {
     val memberNames = rememberLoad(projectId) {
         if (isUnassigned(projectId) || !perms.can(GatedOperation.CREATE_ORDER)) emptyList()
         else ApiClient.getProjectMembers(projectId)
-    }.value.orEmpty().associate { it.assigneeId to it.displayName }
+    }.value.orEmpty().associate { it.workerRef to it.displayName }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SelectableText("order", style = MaterialTheme.typography.headlineSmall)

@@ -9,7 +9,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 val PROJECT_MEMBER_ROLES: Set<String> = setOf("ADMIN", "OPERATOR", "APPROVER", "AI", "VIEWER")
 
 /** A member of a project: the assignee, its display name, its role in the project and its state (ACTIVE or DISABLED). */
-data class ProjectMemberRow(val assigneeId: String, val displayName: String, val role: String, val state: String, val assignable: Boolean = state == "ACTIVE" && role != "AI")
+data class ProjectMemberRow(val assigneeId: String, val displayName: String, val role: String, val state: String, val assignable: Boolean = state == "ACTIVE" && role != "AI_APPROVER")
 
 /** The result of [ProjectMemberRepository.put]. Only [CREATED] and [UPDATED] write. */
 enum class MemberPutResult { CREATED, UPDATED, UNCHANGED, PROJECT_NOT_FOUND, ASSIGNEE_NOT_FOUND, LAST_ADMIN }
@@ -50,7 +50,7 @@ class ProjectMemberRepository(
              ORDER BY a.created_at, a.assignee_id
             """.trimIndent(),
             projectId,
-        ) { ProjectMemberRow(assigneeId = it.getString(1), displayName = it.getString(2), role = it.getString(3), state = it.getString(4), assignable = it.getString(4) == "ACTIVE" && it.getString(3) != "AI" && it.getString(5) !in setOf("AI", "AI_APPROVER")) }
+        ) { ProjectMemberRow(assigneeId = it.getString(1), displayName = it.getString(2), role = it.getString(3), state = it.getString(4), assignable = it.getString(4) == "ACTIVE" && it.getString(5) != "AI_APPROVER") }
     }
 
     /** Whether [projectId] exists. Read only. */

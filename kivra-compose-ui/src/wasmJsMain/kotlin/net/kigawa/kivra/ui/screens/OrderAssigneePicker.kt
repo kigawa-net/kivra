@@ -16,7 +16,7 @@ internal fun OrderAssigneePicker(projectId: String, selected: String?, enabled: 
         loaded.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Box {
             OutlinedButton(enabled = enabled, onClick = { expanded = true }) {
-                Text("担当: " + (eligible.firstOrNull { it.assigneeId == selected }?.displayName ?: selected ?: "未担当"))
+                Text("担当: " + (eligible.firstOrNull { it.workerRef == selected }?.displayName ?: selected ?: "未担当"))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 DropdownMenuItem(text = { Text("未担当") }, onClick = { onSelected(null); expanded = false })

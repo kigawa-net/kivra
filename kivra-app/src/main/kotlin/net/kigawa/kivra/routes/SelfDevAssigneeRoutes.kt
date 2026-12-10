@@ -25,6 +25,7 @@ import net.kigawa.kivra.db.AssigneeRole
 import net.kigawa.kivra.db.AssigneeState
 import net.kigawa.kivra.db.AssigneeSummary
 import net.kigawa.kivra.db.ProjectRepository
+import net.kigawa.kivra.db.WorkerRepository
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevAssigneeTokenRepository
 import net.kigawa.kivra.db.TokenRefusal
@@ -59,6 +60,8 @@ class SelfDevAssigneeRouteDeps(
     val clock: Clock = Clock.systemUTC(),
     /** The projects, for the alias under a project (ADR 0022 PR-E): the path's project must exist. Null: the alias answers 404. */
     val projects: ProjectRepository? = null,
+    /** Worker lookup for `/me` (ADR 0033 stage 2 parallel naming). Null while the roles are off. */
+    val workers: WorkerRepository? = null,
 ) {
     companion object {
         const val WRITES_PER_MINUTE = 5
@@ -66,11 +69,13 @@ class SelfDevAssigneeRouteDeps(
 }
 
 @Serializable
-data class MeResponse(val mode: String, val role: String, val permissions: List<String>, val source: String)
+data class MeResponse(val mode: String, val role: String, val permissions: List<String>, val source: String, val workerId: String? = null, val kind: String? = null)
 
 @Serializable
 data class AssigneeResponse(
     val assigneeId: String,
+    /** The worker id (ADR 0033 stage 2 parallel naming). 1:1 with assigneeId while every worker is assignee-derived. */
+    val workerId: String,
     val displayName: String,
     val role: String,
     val state: String,
@@ -145,6 +150,8 @@ internal fun Route.configureSelfDevAssigneeRoutes(deps: SelfDevAssigneeRouteDeps
                 role = effective.role?.name ?: "NONE",
                 permissions = effective.permissions.sortedBy { it.ordinal }.map { it.name },
                 source = effective.source.name,
+                workerId = deps.workers?.findIdByOwnerKey(caller.principal),
+                kind = caller.access.workerKind?.name,
             ),
         )
     }
@@ -502,6 +509,7 @@ private fun LocalDateTime.utc(): String = toInstant(ZoneOffset.UTC).toString()
 
 private fun AssigneeSummary.response() = AssigneeResponse(
     assigneeId = assignee.assigneeId,
+    workerId = assignee.assigneeId,
     displayName = assignee.displayName,
     role = assignee.role.name,
     state = assignee.state.name,

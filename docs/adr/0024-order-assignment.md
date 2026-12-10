@@ -116,3 +116,5 @@ CREATE INDEX ix_order_assignments_assignee ON selfdev_order_assignments (assigne
 - 担当は情報であり、認可を変えない。権限の境界(ADR 0020)は、そのまま保たれる。
 
 追記(2026-11-25): V61 は expand のみだが、ADR 0022 の project scope のゲート(V52 の保留)が解除されていることが前提である。保留中は V52 以降がすべて適用されないため、`selfdev_order_assignments` が無く、order の一覧・詳細が失敗する。詳細と復旧は ADR 0022 の追補(2026-11-25)と runbook 4.20 を参照する。
+
+追記(2026-12-09, ADR 0033 stage 4): AI を担当に解禁した。`SelfDevOrderAssignmentRepository.validate` の AI 除外を外し、グローバル AI ロール・プロジェクト AI ロールのメンバーに assign できる。`ProjectMemberRepository.list` / `ProjectMemberRow` の `assignable` も AI を含める。UI と MCP はサーバーの `assignable` と共有検証に従うため、表示・ピッカーの変更は不要(変更系 MCP ツールは作らない方針を維持)。AI_APPROVER(LLM)は除外のまま: 判定者であり作業者ではないため。割り当ては情報であり認可を変えない(ADR 0024 §2 の原則を維持): AI に `ORDER_ASSIGN` 権限は付かず、承認・再開等の actor 拒否も残る。`SelfDevOrderAssignmentRepositoryTest` と `ChatToolExecutorTest` を更新し、AI 受理と LLM 拒否を検証した。

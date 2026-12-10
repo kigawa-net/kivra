@@ -267,11 +267,17 @@ class SelfDevOrderRoutesTest {
         val orders = setUp(db)
         val project = ProjectRepository(db.database, Clock.systemUTC()).create("Create assignment", null).projectId
         val valid = net.kigawa.kivra.db.assignmentMember(db, project)
+        // ADR 0024追補 (stage 4): an AI member is accepted; the LLM approver stays refused.
         val ai = net.kigawa.kivra.db.assignmentMember(db, project, role = "AI")
+        val aiCreated = send(HttpMethod.Post, "/api/projects/$project/orders", """{"title":"ai title","policy":"policy","assignee_id":"$ai"}""")
+        assertEquals(HttpStatusCode.Created, aiCreated.status)
+        assertEquals(ai, aiCreated.obj()["assigneeId"]!!.jsonPrimitive.content)
+        assertNotNull(aiCreated.obj()["assignedAt"])
+        val llm = net.kigawa.kivra.db.assignmentMember(db, project, role = "AI_APPROVER")
         val path = "/api/projects/$project/orders"
-        val invalid = send(HttpMethod.Post, path, """{"title":"title","policy":"policy","assignee_id":"$ai"}""")
+        val invalid = send(HttpMethod.Post, path, """{"title":"title","policy":"policy","assignee_id":"$llm"}""")
         assertEquals(HttpStatusCode.BadRequest, invalid.status)
-        assertTrue(orders.list(10).isEmpty())
+        assertEquals(1, orders.list(10).size)
         val created = send(HttpMethod.Post, path, """{"title":"title","policy":"policy","assignee_id":"$valid"}""")
         assertEquals(HttpStatusCode.Created, created.status)
         assertEquals(valid, created.obj()["assigneeId"]!!.jsonPrimitive.content)

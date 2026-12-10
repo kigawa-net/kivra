@@ -178,6 +178,7 @@ object AuditEventsTable : Table("audit_events") {
     val result = varchar("result", 32)
     val traceId = varchar("trace_id", 64).nullable()
     val payload = text("payload").nullable()
+    val workerId = char("worker_id", 26).nullable()
     val prevHash = char("prev_hash", 64).nullable()
     val hash = char("hash", 64)
     override val primaryKey = PrimaryKey(eventId)

@@ -59,6 +59,25 @@ class ProjectMembersRulesTest {
     }
 
     @Test
+    fun workerRefPrefersTheWorkerIdAndFallsBackToTheAssigneeId() {
+        assertEquals("W-1", assignee("AS-1", "Alice").copy(workerId = "W-1").workerRef)
+        assertEquals("AS-1", assignee("AS-1", "Alice").workerRef)
+        assertEquals("W-1", member("AS-1", "Alice").copy(workerId = "W-1").workerRef)
+        assertEquals("AS-1", member("AS-1", "Alice").workerRef)
+    }
+
+    @Test
+    fun candidatesMatchAcrossOldAndNewPayloads() {
+        // worker_id parallels assignee_id (ADR 0033 stage 2), so an explicit workerId changes nothing
+        val assignees = listOf(
+            assignee("AS-1", "Alice").copy(workerId = "AS-1"),
+            assignee("AS-2", "Bob"),
+        )
+        val members = listOf(member("AS-1", "Alice").copy(workerId = "AS-1"))
+        assertEquals(listOf("AS-2"), memberCandidates(assignees, members).map { it.assigneeId })
+    }
+
+    @Test
     fun aDisabledMemberIsLabelledAsDisabled() {
         assertEquals("Alice", memberLabel(member("AS-1", "Alice")))
         assertEquals("Dan（無効）", memberLabel(member("AS-4", "Dan", state = "DISABLED")))

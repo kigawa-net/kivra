@@ -70,8 +70,12 @@ data class ChatApprovalTaskRow(val title: String, val stateReason: String?)
 class ProjectChatActionRepository(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    /** The AI principal's owner key (`KIVRA_SELFDEV_AI_PRINCIPAL`), or null when unset: AI proposals then keep a NULL worker. */
+    private val aiPrincipal: String? = null,
 ) {
     private val json = Json
+    /** Resolves owner keys to worker rows (V68/V69, ADR 0033 stage 1). Unmapped keys resolve to null. */
+    private val workers = WorkerRepository(database)
 
     /** A root order as the proposer reads it. */
     private data class RootRow(
@@ -186,11 +190,11 @@ class ProjectChatActionRepository(
                 execUpdate(
                     """
                     INSERT INTO project_chat_actions (action_id, project_id, action_code, target_id, target_kind, origin, param_code, expected_version,
-                                                      state, active_key, proposed_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                                                      state, active_key, proposed_at, worker_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                     """.trimIndent(),
                     id, projectId, code.name, targetId, code.targetKind.name, ChatActionOrigin.AI.name, paramCode, expectedVersion,
-                    ChatActionState.PROPOSED.name, utcNow(clock),
+                    ChatActionState.PROPOSED.name, utcNow(clock), aiPrincipal?.let { workers.findIdByOwnerKey(it) },
                 )
                 AiProposalResult.Created(id)
             } catch (e: Exception) {

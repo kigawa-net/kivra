@@ -15,14 +15,14 @@ const val EXPLORER_WIDTH_DP = 260
 const val INSPECTOR_WIDTH_DP = 320
 const val STATUS_BAR_HEIGHT_DP = 24
 
-/** Activity Bar の機能切替。 */
-enum class ShellActivity(val label: String) {
-    EXPLORER("Explorer"),
-    GRAPH("Graph"),
-    APPROVALS("Approvals"),
-    PERMISSIONS("Permissions"),
-    EXECUTIONS("Executions"),
-    SETTINGS("Settings"),
+/** Activity Bar の機能切替。短い表示名は Activity Bar に出す。 */
+enum class ShellActivity(val label: String, val short: String) {
+    EXPLORER("Explorer", "探"),
+    GRAPH("Graph", "図"),
+    APPROVALS("Approvals", "承"),
+    PERMISSIONS("Permissions", "権"),
+    EXECUTIONS("Executions", "実"),
+    SETTINGS("Settings", "設"),
 }
 
 /** Activity Bar の選択から Explorer に出す見出し。 */

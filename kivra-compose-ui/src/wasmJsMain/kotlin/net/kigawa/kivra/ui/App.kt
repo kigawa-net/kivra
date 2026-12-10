@@ -319,7 +319,7 @@ private fun KivraAppContent(
                         ShellActivity.entries.forEach { activity ->
                             TextButton(onClick = { layout = layout.selectActivity(activity) }) {
                                 Text(
-                                    text = activity.label.take(2),
+                                    text = activity.short,
                                     color = if (layout.activity == activity) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

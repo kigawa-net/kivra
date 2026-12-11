@@ -74,8 +74,14 @@ class RolesCoverageArchitectureTest {
         "GET /api/admin/runs/{runId}/execution/events" to Permission.READ,
         "GET /api/admin/runs/{runId}/execution/stream" to Permission.READ,
         "GET /api/admin/budget/status" to Permission.READ,
+        // Claude アカウントの登録 (V68, ADR 0010 追補 9): the settings screen adds and removes the named accounts the proxy routes.
+        "GET /api/claude-accounts" to Permission.ORDER_MANAGE,
+        "PUT /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
+        "DELETE /api/claude-accounts/{accountId}" to Permission.ORDER_MANAGE,
         "GET /api/admin/budget/fx" to Permission.READ,
         "POST /api/admin/budget/acknowledge" to Permission.BUDGET_OVERRIDE,
+        "PUT /api/admin/budget/daily" to Permission.BUDGET_OVERRIDE,
+        "DELETE /api/admin/budget/daily" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-unbound-pr" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-stuck-developing" to Permission.BUDGET_OVERRIDE,
@@ -88,7 +94,7 @@ class RolesCoverageArchitectureTest {
         // The Run aliases (ADR 0022 PR-I): the same handlers as the old Run routes above (the list and the submission).
         "GET /api/projects/{projectId}/runs" to Permission.READ,
         "POST /api/projects/{projectId}/runs" to Permission.SPEND_START,
-        // The autopilot and goal (task) routes: SelfDevGoalRoutes.kt, on the V40 Task model.
+        // The autopilot and task routes: SelfDevAutopilotRoutes.kt, on the V40 Task model.
         "GET /api/selfdev/autopilot" to Permission.READ,
         "GET /api/selfdev/autopilot/promotion" to Permission.READ,
         "POST /api/selfdev/autopilot/pause" to Permission.ORDER_MANAGE,
@@ -96,12 +102,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/selfdev/autopilot/auto-merge/pause" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/auto-merge/resume" to Permission.ORDER_MANAGE,
         "POST /api/selfdev/autopilot/reset-breaker" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/goals" to Permission.GOAL_WRITE,
-        "GET /api/selfdev/goals" to Permission.READ,
-        "GET /api/selfdev/goals/{id}" to Permission.READ,
-        "POST /api/selfdev/goals/{id}/approve-plan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/replan" to Permission.GOAL_WRITE,
-        "POST /api/selfdev/goals/{id}/stop" to Permission.GOAL_STOP,
+        "GET /api/selfdev/tasks/{id}" to Permission.READ,
         "POST /api/selfdev/tasks/{id}/approve" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/reject" to Permission.GOAL_WRITE,
         "POST /api/selfdev/tasks/{id}/requeue" to Permission.GOAL_WRITE,
@@ -205,6 +206,10 @@ class RolesCoverageArchitectureTest {
             "POST /api/agent/v1/attempts/{attemptId}/result",
             "POST /api/agent/v1/attempts/{attemptId}/events",
             "GET /api/agent/v1/attempts/{attemptId}/status",
+            // ADR 0010 追補 9: the proxy reads the named Claude accounts, authenticated by the agent token like the other agent routes.
+            "GET /api/agent/v1/claude-accounts",
+            // The agent's allowlist refresh (ADR 0010 追補 9): the ids only, same token, same rules.
+            "GET /api/agent/v1/claude-account-ids",
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")
@@ -224,23 +229,25 @@ class RolesCoverageArchitectureTest {
         val found = registration.findAll(text).toList()
         found.mapIndexed { i, m ->
             val end = found.getOrNull(i + 1)?.range?.first ?: text.length
-            Registration(file, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", text.substring(m.range.first, end))
+            val body = text.substring(m.range.first, end).substringBefore("\n}")
+            Registration(file, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", body)
         }
     }
 
     /**
-     * The registration's text, followed by the text of the same file's functions it hands the call to (`name(deps, call)`). A route may share
-     * its handler with its alias (ADR 0022 PR-E2), so the permission is named in that function.
+     * The registration's text, followed by the same file's handlers (`name(deps, call)`) and shared permission gates
+     * (`call.name(identity, guard)`) it invokes.
      */
     private fun Registration.withHandlers(): String {
         val text = file.readText()
-        val called = Regex("\\b([a-z][A-Za-z]+)\\(deps, call\\)").findAll(body).map { it.groupValues[1] }.toSet()
+        val handlerCall = Regex("\\b(?:call\\.)?([a-z][A-Za-z]+)\\((?:deps, call|identity, guard)\\)")
+        val called = handlerCall.findAll(body).map { it.groupValues[1] }.toSet()
         return body + called.joinToString("") { name -> functionText(text, name) }
     }
 
-    /** The source of the top-level `private suspend fun name(` in [text], up to its closing brace in column 0; empty when there is none. */
+    /** The top-level private suspend function in [text], optionally on ApplicationCall, through its closing brace in column 0. */
     private fun functionText(text: String, name: String): String {
-        val start = Regex("(?m)^private suspend fun $name\\(").find(text)?.range?.first ?: return ""
+        val start = Regex("(?m)^private suspend fun (?:ApplicationCall\\.)?$name\\(").find(text)?.range?.first ?: return ""
         val end = Regex("(?m)^}$").find(text, start)?.range?.last ?: text.length - 1
         return text.substring(start, end + 1)
     }
@@ -295,11 +302,12 @@ class RolesCoverageArchitectureTest {
         "kivra_run_list" to Permission.READ,
         "kivra_run_get" to Permission.READ,
         "kivra_task_list" to Permission.READ,
-        // Goal MCP tools removed in V40
         // "kivra_goal_list" to Permission.READ,
         // "kivra_goal_get" to Permission.READ,
         // "kivra_goal_get_titles" to Permission.READ_TEXT,
         "kivra_selfdev_start" to Permission.SPEND_START,
+        "kivra_task_request_submit" to Permission.REQUEST_SUBMIT,
+        "kivra_task_request_list" to Permission.READ,
         "kivra_task_requeue" to Permission.GOAL_WRITE,
         "kivra_task_approve" to Permission.GOAL_WRITE,
         "kivra_task_skip" to Permission.GOAL_WRITE,
@@ -384,7 +392,7 @@ class RolesCoverageArchitectureTest {
      * outside routes/ and mcp/ may make such a call (the implementations are the entrances themselves).
      *
      * Authentication call types:
-     *  - `operators.authenticate(` — Roles-based authentication (SelfDevGoalRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
+     *  - `operators.authenticate(` — Roles-based authentication (SelfDevAutopilotRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
      *  - `identity.principal(` — Task API identity resolution (TaskApiRoutes, OperationApiRoutes, RunViewRoutes, SelfDevRoutes, SelfDevAdminRoutes,
      *    BudgetAdminRoutes, ProjectRoutes, RunExecutionRoutes)
      *  - `identity.authenticate(` — Agent API's own identity (AgentApiRoutes, not a member)
@@ -393,7 +401,8 @@ class RolesCoverageArchitectureTest {
      * MetricsRoutes makes none: it has no member authentication.
      */
     private val AUTH_CALLS: Map<String, Int> = mapOf(
-        "routes/SelfDevGoalRoutes.kt" to 1,
+        "routes/SelfDevAutopilotRoutes.kt" to 1,
+
         "routes/SelfDevMemoryRoutes.kt" to 1,
         // PR T3: the assignee admin API and /me share one `operators.authenticate(` (the roles' routes, then `guard.resolve`).
         "routes/SelfDevAssigneeRoutes.kt" to 1,
@@ -414,7 +423,9 @@ class RolesCoverageArchitectureTest {
         "routes/RunViewRoutes.kt" to 3,
         "routes/SelfDevRoutes.kt" to 3,
         "routes/SelfDevAdminRoutes.kt" to 3,
-        "routes/BudgetAdminRoutes.kt" to 3,
+        // ADR 0010 追補 9: the Claude account registry resolves the Task API identity once per handler.
+        "routes/ClaudeAccountRoutes.kt" to 1,
+        "routes/BudgetAdminRoutes.kt" to 4,
         "routes/RunExecutionRoutes.kt" to 1,
         "routes/AgentApiRoutes.kt" to 1,
         "mcp/McpRoutes.kt" to 2,

@@ -155,7 +155,7 @@ class ProjectReadScopeTest {
     /** The routes that read the projects, on one application, with the given guard. */
     private fun ApplicationTestBuilder.setUp(db: TestDb, fx: Fixture, guard: PermissionGuard) {
         val autopilot = enabledAutopilot()
-        val goals = SelfDevGoalRouteDeps(
+        val autopilotRoutes = SelfDevAutopilotRouteDeps(
             operators = StubAuth, autopilot = autopilot, targetRepo = TARGET, operations = SelfDevOperatorRepository(db.database),
             projects = fx.projects, control = SelfDevAutopilotControlRepository(db.database), aiPrincipal = AI, guard = guard,
         )
@@ -174,7 +174,7 @@ class ProjectReadScopeTest {
                 )
                 configureRunViewRoutes(db.runs, identity, SelfDevSettings.disabled(), guard, fx.projects)
                 configureTaskApiRoutes(db.runs, identity, guard = guard, projectRepo = fx.projects)
-                configureSelfDevGoalRoutes(goals)
+                configureSelfDevAutopilotRoutes(autopilotRoutes)
                 configureSelfDevMemoryRoutes(memory)
             }
         }
@@ -361,14 +361,13 @@ class ProjectReadScopeTest {
         val fx = Fixture(db)
         testApplication {
             setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
-            val goals = get("/api/selfdev/goals", MEMBER).text()
-            assertTrue(fx.goalAlpha in goals)
-            assertFalse(fx.goalBeta in goals)
-            assertTrue(fx.goalAlpha in get("/api/projects/${fx.alpha}/tasks", MEMBER).text())
+            val tasks = get("/api/projects/${fx.alpha}/tasks", MEMBER).text()
+            assertTrue(fx.goalAlpha in tasks)
+            assertFalse(fx.goalBeta in tasks)
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/tasks", MEMBER).status, "the alias of Beta")
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/tasks", OUTSIDER).status, "the alias of Beta, outsider")
-            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/goals/${fx.goalBeta}", MEMBER).status)
-            assertEquals(HttpStatusCode.OK, get("/api/selfdev/goals/${fx.goalAlpha}", MEMBER).status)
+            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/tasks/${fx.goalBeta}", MEMBER).status)
+            assertEquals(HttpStatusCode.OK, get("/api/selfdev/tasks/${fx.goalAlpha}", MEMBER).status)
 
             val memory = get("/api/selfdev/memory", MEMBER).text()
             assertTrue(fx.memoryAlpha in memory, "the member sees the memory of its project")
@@ -376,6 +375,53 @@ class ProjectReadScopeTest {
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/memory", MEMBER).status)
             assertTrue(fx.memoryBeta in get("/api/projects/${fx.beta}/memory", ADMIN).text(), "the global ADMIN reads Beta's memory")
         }
+    }
+
+    @Test
+    fun `enforce with a failed membership store shows nothing, and the answers are 404 and empty lists, never the rows`() = TestDb().use { db ->
+        val fx = Fixture(db)
+        testApplication {
+            setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
+            fx.store.fail = true
+            assertFalse(get("/api/projects", MEMBER).text().contains(fx.alpha))
+            assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.alpha}", MEMBER).status)
+            assertFalse(get("/api/admin/runs?limit=100", MEMBER).text().contains("runId"))
+            assertFalse(get("/api/projects/${fx.alpha}/tasks", MEMBER).text().contains(fx.goalAlpha))
+            // The global ADMIN does not ask the store.
+            assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.alpha}", ADMIN).status)
+        }
+    }
+
+    @Test
+    fun `shadow with a failed membership store answers as before, and logs the lookup failure`() = TestDb().use { db ->
+        val fx = Fixture(db)
+        val log = Log()
+        testApplication {
+            setUp(db, fx, fx.guard(PermissionMode.SHADOW, log))
+            fx.store.fail = true
+            assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.alpha}", MEMBER).status)
+        }
+        assertTrue(log.lines.any { "code=PROJECT_LOOKUP_FAILED" in it }, "the lookup failure is logged")
+    }
+
+    @Test
+    fun `enforce refuses a caller with no assignee at the global check, before any project read`() = TestDb().use { db ->
+        val fx = Fixture(db)
+        testApplication {
+            setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
+            // An owner key that is bound to no assignee: the global check refuses it before the project check.
+            assertEquals(HttpStatusCode.Forbidden, get("/api/projects", "1:i:nobody").status)
+        }
+    }
+
+    /** The autonomous loops are not narrowed: the same rows, with no project, are still in their default queries. */
+    @Test
+    fun `the autonomous queries keep the rows with no project and the rows of every project`() = TestDb().use { db ->
+        val fx = Fixture(db)
+        val ops = SelfDevOperatorRepository(db.database)
+        val ids = ops.listTasks(100).map { it.taskId }.toSet()
+        assertTrue(fx.goalBeta in ids && fx.goalAlpha in ids)
+        assertTrue(db.runs.listAllTasks(100).map { it.runId }.containsAll(listOf(RunId(fx.runNone), RunId(fx.runBeta))))
     }
 
     companion object {

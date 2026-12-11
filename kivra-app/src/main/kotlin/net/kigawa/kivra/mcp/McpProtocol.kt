@@ -76,7 +76,7 @@ class ToolOutcome(val isError: Boolean, val text: String, val structured: JsonOb
  * One MCP tool. The scope, and then the [permission] (through the [PermissionGuard], ADR 0020 PR 3d), are checked by the dispatcher before
  * the handler runs; a handler never compares the caller with the AI principal.
  * - [permission]: what the caller needs. Required, with no default, so a tool that forgets it does not compile (never open by default).
- * - [refusalAction]: when set, a refusal by the permission check writes the Goal operator's refusal line with this action name.
+ * - [refusalAction]: when set, a refusal by the permission check writes the autopilot operator's refusal line with this action name.
  * - [write]: the tool changes state. Its calls count against the write rate limit of the dispatcher.
  * - [listed]: false keeps the tool out of `tools/list` while a call still reaches the handler (used for the self-development kill switch,
  *   whose refusal has a fixed reason). A tool that is not registered at all answers `unknown tool` instead.
@@ -137,7 +137,7 @@ class McpDispatcher(
 ) {
     private val logger = LoggerFactory.getLogger(McpDispatcher::class.java)
 
-    /** The Goal operator's log, the same name as the REST routes' and the Goal tools' (ADR 0020 PR 3d moved the AI refusal here). */
+    /** The autopilot operator's log, the same name as the REST routes' and the MCP task tools' (ADR 0020 PR 3d moved the AI refusal here). */
     private val refusalLog = LoggerFactory.getLogger("net.kigawa.kivra.selfdev.autopilot.operator")
 
     suspend fun dispatch(message: JsonObject, caller: McpCaller): McpDispatch {
@@ -261,7 +261,7 @@ class McpDispatcher(
         return McpDispatch(rpcResult(id, result), "tools/call", tool.name, outcome.code, runId = outcome.runId)
     }
 
-    /** The tool's refusal for a caller without the permission: the fixed `forbidden` result the Goal tools always gave the AI. */
+    /** The tool's refusal for a caller without the permission: the fixed `forbidden` result the task tools always gave the AI. */
     private fun refused(id: JsonElement, tool: McpTool, access: GuardAccess, code: String): McpDispatch {
         tool.refusalAction?.let { action ->
             // For the AI that is the line its refusal has always written (`actor=AI result=forbidden`). Fixed values only.

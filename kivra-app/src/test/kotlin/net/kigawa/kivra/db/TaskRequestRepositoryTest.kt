@@ -21,6 +21,26 @@ class TaskRequestRepositoryTest {
         (submit(project, requester, key, title) as TaskRequestSubmitResult.Created).request
 
     @Test
+    fun `a requester holds at most the maximum PENDING requests of one project`() = TestDb().use { db ->
+        val project = db.newProject()
+        val other = db.newProject()
+        val requests = TaskRequestRepository(db.database, maxPendingPerRequester = 2)
+        requests.pending(project, key = "k-1")
+        requests.pending(project, key = "k-2")
+        // The third new key is refused; a replay or a conflict takes no new slot and is answered as before.
+        assertFailsWith<TooManyPendingRequestsException> { requests.submit(project, alice, "k-3", "Third") }
+        assertIs<TaskRequestSubmitResult.Replayed>(requests.submit(project, alice, "k-1", "Write the release notes"))
+        assertIs<TaskRequestSubmitResult.ConflictingTitle>(requests.submit(project, alice, "k-1", "Different"))
+        // Another project and another requester have their own quota.
+        assertIs<TaskRequestSubmitResult.Created>(requests.submit(other, alice, "k-1", "Write the release notes"))
+        assertIs<TaskRequestSubmitResult.Created>(requests.submit(project, bob, "k-1", "Write the release notes"))
+        // A decision frees a slot.
+        val first = requests.list(project, alice, decidable = false, limit = 10).first()
+        requests.decide(project, first.requestId, approver, approve = false, note = null)
+        assertIs<TaskRequestSubmitResult.Created>(requests.submit(project, alice, "k-3", "Third"))
+    }
+
+    @Test
     fun `a new request is PENDING, and the same key with the same title is a replay`() = TestDb().use { db ->
         val project = db.newProject()
         val requests = TaskRequestRepository(db.database)
@@ -132,6 +152,19 @@ class TaskRequestRepositoryTest {
         val decider = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
         // the approver is neither requester, so both PENDING requests (alice's and bob's second) are decidable; bob's rejected one is not
         assertEquals(setOf(mine.requestId, pendingOfBob.requestId), decider)
+        // A stuck approval (APPROVED with no run, as a crash would leave it) is visible to a decider, but a linked one is not.
+        val stuck = requests.pending(project, requester = bob, key = "b-3")
+        requests.decide(project, stuck.requestId, approver, approve = true, note = null)
+        val withStuck = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
+        assertEquals(setOf(mine.requestId, pendingOfBob.requestId, stuck.requestId), withStuck)
+        val linked = requests.pending(project, requester = bob, key = "b-4")
+        requests.decide(project, linked.requestId, approver, approve = true, note = null)
+        val run = (db.runs.submitTask(bob, "linked-1", "Linked", maxActiveSelfDev = null) as TaskSubmitResult.Created).run
+        requests.linkRun(linked.requestId, run.runId.value, approver)
+        val withLinked = requests.list(project, approver, decidable = true, limit = 50).map { it.requestId }.toSet()
+        assertEquals(setOf(mine.requestId, pendingOfBob.requestId, stuck.requestId), withLinked)
+        // Another requester still sees only its own, stuck or not.
+        assertEquals(setOf(mine.requestId), requests.list(project, alice, decidable = false, limit = 50).map { it.requestId }.toSet())
     }
 
     @Test

@@ -11,17 +11,14 @@ package net.kigawa.kivra.auth
 enum class Role { ADMIN, OPERATOR, APPROVER, AI, VIEWER, AI_APPROVER }
 
 enum class Permission {
-    /** Orders, goals, runs, memory, `/me`, MCP reads. */
+    /** Orders, tasks, runs, memory, `/me`, MCP reads. */
     READ,
 
     /**
-     * Reads that carry the operators' own text: a Goal's title, the memory. Split from [READ] so that an AI, which cannot read them today,
+     * Reads that carry the operators' own text: a task's title, the memory. Split from [READ] so that an AI, which cannot read them today,
      * does not gain them when the table is enforced (ADR 0020, "why the split").
      */
     READ_TEXT,
-
-    /** Stop a running Goal (`kivra_goal_stop`, the Goal stop route). An AI is refused today, so only ADMIN and OPERATOR have it. */
-    GOAL_STOP,
 
     /** Create an order, start a cycle, pause, resume, change settings. */
     ORDER_MANAGE,
@@ -29,7 +26,7 @@ enum class Permission {
     /** Assign an order to a project member (ADR 0024). */
     ORDER_ASSIGN,
 
-    /** Request a stop (REST and `kivra_goal_stop`). */
+    /** Request a stop of an order (REST and `kivra_order_request_stop`). */
     STOP_REQUEST,
 
     /** Approve or reject a stop request. ADMIN (a human) and APPROVER have it; the requester must still differ from the approver. */
@@ -41,7 +38,7 @@ enum class Permission {
      */
     STOP_DECIDE_AUTO,
 
-    /** Submit a goal, approve a plan or task, write memory. */
+    /** Approve a task, write memory. */
     GOAL_WRITE,
 
     /** `kivra_selfdev_start`, and the Task API's submit and cancel. */
@@ -63,7 +60,6 @@ enum class Permission {
 private val OPERATOR_PERMISSIONS = setOf(
     Permission.READ,
     Permission.READ_TEXT,
-    Permission.GOAL_STOP,
     Permission.ORDER_MANAGE,
     Permission.ORDER_ASSIGN,
     Permission.STOP_REQUEST,
@@ -233,17 +229,16 @@ class PermissionService(
         else -> PrincipalAccess(Role.OPERATOR, OPERATOR_PERMISSIONS, AccessSource.LEGACY_DEFAULT)
     }
 
+    /**
+     * SHADOW and ENFORCE: the assignee store decides (ADR 0033 stage 2). The AI principal env key is the seed only
+     * (RolesBootstrap binds it); here it grants nothing by itself: an unbound or differently-bound key gets exactly
+     * what the store says, and a failing or missing store denies everything (fail closed).
+     */
     private fun assigneeAccess(ownerKey: String, legacyAdmin: Boolean): PrincipalAccess {
-        val found: AssigneeAccess?
-        try {
-            found = assignees?.accessOf(ownerKey)
+        val found: AssigneeAccess? = try {
+            assignees?.accessOf(ownerKey)
         } catch (_: Exception) {
-            // The AI principal stays an AI even when the store is down: it can only lose permissions.
-            return if (ownerKey == aiPrincipal) aiAccess(AccessSource.ENV_AI, null) else FAILED
-        }
-        if (ownerKey == aiPrincipal) {
-            val conflict = found != null && (found.role != Role.AI)
-            return aiAccess(if (conflict) AccessSource.ENV_AI_CONFLICT else AccessSource.ENV_AI, found?.assigneeId)
+            return FAILED
         }
         if (assignees == null) return FAILED
         if (found == null) {
@@ -256,9 +251,6 @@ class PermissionService(
         if (!found.active) return PrincipalAccess(null, emptySet(), AccessSource.ASSIGNEE_DISABLED)
         return PrincipalAccess(found.role, ROLE_PERMISSIONS.getValue(found.role), AccessSource.ASSIGNEE, found.assigneeId)
     }
-
-    private fun aiAccess(source: AccessSource, assigneeId: String?) =
-        PrincipalAccess(Role.AI, ROLE_PERMISSIONS.getValue(Role.AI), source, assigneeId)
 
     /**
      * The project check of a request whose project is [projectId] (ADR 0022 PR-D). The global ADMIN (the assignee role ADMIN) always passes.

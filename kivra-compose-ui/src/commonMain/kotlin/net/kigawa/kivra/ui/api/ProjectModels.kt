@@ -47,6 +47,34 @@ data class ApiProjectClaudeAccount(val accountId: String?, val available: List<A
 @Serializable
 data class ApiClaudeAccountOption(val id: String, val label: String)
 
+/** The operator's registry of named Claude accounts (`GET /api/claude-accounts`). The WIF ids are not secret. */
+@Serializable
+data class ApiClaudeAccountList(val accounts: List<ApiClaudeAccount>)
+
+/**
+ * One named account. [registered] is false for the environment seed (`KIVRA_CLAUDE_ACCOUNTS`), which the screen shows read-only.
+ */
+@Serializable
+data class ApiClaudeAccount(
+    val id: String,
+    val label: String,
+    val federationRuleId: String? = null,
+    val organizationId: String? = null,
+    val serviceAccountId: String? = null,
+    val workspaceId: String? = null,
+    val registered: Boolean = false,
+)
+
+/** The body of `PUT /api/claude-accounts/{id}` (the field names match the server). */
+@Serializable
+data class ClaudeAccountBody(
+    val label: String,
+    @kotlinx.serialization.SerialName("federation_rule_id") val federationRuleId: String,
+    @kotlinx.serialization.SerialName("organization_id") val organizationId: String,
+    @kotlinx.serialization.SerialName("service_account_id") val serviceAccountId: String,
+    @kotlinx.serialization.SerialName("workspace_id") val workspaceId: String,
+)
+
 /** Run の件数(scope の中)。byState は出現した状態だけ。 */
 @Serializable
 data class ApiProjectTaskCounts(val total: Long, val byState: Map<String, Long>)
@@ -93,7 +121,10 @@ data class ApiBackfillTable(val table: String, val matched: Long, val updated: L
 
 /** `GET /api/projects/{id}/members`(server `ProjectMemberResponse`)の一人分。state は ACTIVE か DISABLED。 */
 @Serializable
-data class ApiProjectMember(val assigneeId: String, val displayName: String, val role: String, val state: String, val assignable: Boolean = false)
+data class ApiProjectMember(val assigneeId: String, /** The worker id (ADR 0033 stage 2 parallel naming). Absent on old payloads. */ val workerId: String? = null, val displayName: String, val role: String, val state: String, val assignable: Boolean = false) {
+    /** The worker-basis identity (ADR 0033 stage 2): the worker id when the server sends one, else the assignee id. */
+    val workerRef: String get() = workerId ?: assigneeId
+}
 
 /** `POST /api/projects/{id}/members/import-all`(server `ImportAllResponse`)。件数だけ。 */
 @Serializable

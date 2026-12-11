@@ -4,8 +4,8 @@ import net.kigawa.kivra.ui.api.ApiBudget
 
 /*
  * 状態・理由コードの日本語の説明(表示だけ)。旧 UI(kivra-app/src/main/resources/ui/app.js)の STATES / REASONS /
- * ACTIONS / KINDS / TASK_STATES / GOAL_REASONS / ASG_STATES と、
- * stateInfo / reasonText / kindInfo / taskStateInfo / goalReasonText の規則に合わせる。
+ * ACTIONS / KINDS / ORDER_STATES / ORDER_REASONS / STOP_REASONS / TASK_STATES / GOAL_REASONS / ASG_STATES と、
+ * stateInfo / reasonText / kindInfo / ordCodeText / ordStateInfo / taskStateInfo / goalReasonText の規則に合わせる。
  *
  * 表のどれにも無い値は、そのまま表示する(説明は付けない)。コードの形(大文字と `_`)だけを確かめる箇所は旧 UI と同じ。
  * 本文はサーバーの応答をそのまま出さず、ここの固定文言だけを使う(旧 UI と同じ)。
@@ -103,6 +103,49 @@ private val RUN_KINDS = mapOf(
     "SELF_DEV" to KindText("自己開発（PR を作成）", "GitHub に PR を作成します"),
 )
 
+private val ORDER_STATES = mapOf(
+    "ACTIVE" to StateText("稼働中", "周を始められる状態です（周は運用者が開始します）"),
+    "PAUSED" to StateText("一時停止中", "周を始めません。理由を確認してください"),
+    "STOP_REQUESTED" to StateText("停止の承認待ち", "停止が要求されています。承認されるまで、新しい周は始まりません"),
+    "STOPPED" to StateText("停止済み", "終端の状態です。元に戻せません"),
+)
+
+/** Task への依頼の状態(ADR 0025)。 */
+private val REQUEST_STATES = mapOf(
+    "PENDING" to StateText("承認待ち", "承認されると、依頼者の Run が 1 本作られます"),
+    "APPROVED" to StateText("承認済み", "Run が作られています"),
+    "REJECTED" to StateText("却下", "却下されました。理由があれば確認してください"),
+    "CANCELLED" to StateText("取り消し", "依頼者が取り消しました"),
+)
+
+/** order の理由(state_reason)。 */
+val ORDER_REASONS: Map<String, String> = mapOf(
+    "OPERATOR_PAUSED" to "運用者が一時停止しました",
+    "OPERATOR_RESUMED" to "運用者が再開しました",
+    "STARTUP_HOLD" to "機能の有効化後の起動時に保留されました（運用者が確認して再開します）",
+    "BUDGET_HOLD" to "月次の予算の割当てが尽きたため保留されました（運用者が再開します）",
+    "CYCLE_FAILURES" to "周が続けて失敗したため保留されました（運用者が再開します）",
+    "UNKNOWN_RUN" to "周の Run の結果が不明なため保留されました（運用者が確認して再開します）",
+    "FX_EXPIRED" to "為替レートが古く、費用を換算できないため保留されました（運用者が再開します）",
+    "LIMIT_REACHED" to "周の上限に達しました（再開できません。新しい order が必要です）",
+    "EXPIRED" to "期限が過ぎました（再開できません。新しい order が必要です）",
+    "STOP_REQUESTED" to "停止が要求されました",
+    "STOP_NOT_APPROVED" to "停止は承認されませんでした（却下、取り消し、または期限切れ）。再開できます",
+    "OPERATOR_STOPPED" to "承認により停止しました",
+)
+
+/** 停止の要求の理由(reason_code)。承認の一覧と詳細で使う。 */
+val STOP_REASONS: Map<String, String> = mapOf(
+    "OPERATOR_REQUEST" to "運用者の要求",
+    "RUNAWAY_SUSPECTED" to "暴走の疑い",
+    "BUDGET_CONCERN" to "予算への懸念",
+    "SCOPE_CONCERN" to "範囲への懸念",
+    "CHILD_CYCLE_FAILURES" to "親が自動で停止しました（子の周が続けて失敗したため）",
+    "CHILD_BUDGET_EXHAUSTED" to "親が自動で停止しました（子の予算を使い切ったため）",
+)
+
+private val REQUESTER_KINDS = mapOf("AI" to "AI の主体", "HUMAN" to "人（運用者）")
+
 private val TASK_STATES = mapOf(
     "TASK_SUBMITTED" to StateText("受付済み", "Task を受け付けました。Planner が作業を始めるのを待っています"),
     "PLANNING" to StateText("計画中", "Planner が計画を作っています"),
@@ -136,7 +179,6 @@ private val GOAL_REASONS = mapOf(
     "OPERATOR_STOPPED" to "運用者が中止しました",
     "OPERATOR_APPROVED" to "運用者が承認しました",
     "OPERATOR_SKIPPED" to "運用者が見送りました",
-    "GOAL_STOPPED" to "Goal の中止により見送りました",
     "ALL_TASKS_COMPLETED" to "すべてのタスクが完了しました",
     "TASKS_INCOMPLETE" to "タスクが終わりましたが、すべては完了しませんでした（PR とタスクを確認してください）",
 )
@@ -194,7 +236,33 @@ fun clipText(text: String, maxCodePoints: Int): String {
     return text
 }
 
-/** 円(整数)の表示。JSON の数値を表示するとき。 */
+/**
+ * order の状態。表に無い値は「不明（コード）」(コードの形のときだけ)か「不明」。説明は付けない(旧 UI の ordStateInfo)。
+ */
+fun orderStateText(code: String): StateText {
+    ORDER_STATES[code]?.let { return it }
+    val label = if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
+    return StateText(label, "不明な状態です（この画面に説明はありません）")
+}
+
+/**
+ * Task への依頼の状態(ADR 0025)。表に無い値は「不明（コード）」(コードの形のときだけ)か「不明」。
+ */
+fun requestStateText(code: String): StateText {
+    REQUEST_STATES[code]?.let { return it }
+    val label = if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
+    return StateText(label, "不明な状態です（この画面に説明はありません）")
+}
+
+/** order の理由・停止の理由などのコード表示(旧 UI の ordCodeText)。説明は「説明（コード）」、無ければ「不明（コード）」。 */
+fun orderCodeText(table: Map<String, String>, code: String?): String {
+    if (code.isNullOrEmpty()) return ""
+    table[code]?.let { return "$it（$code）" }
+    return if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
+}
+
+/** 停止の要求者の種別(旧 UI の ordRequesterText)。 */
+fun requesterKindText(kind: String): String = REQUESTER_KINDS[kind] ?: "不明"
 
 /** 開発目標(Task)の状態(旧 UI の taskStateInfo)。表に無ければ、そのままの名前と「不明な状態です」。 */
 fun goalStateText(code: String): StateText {
@@ -220,6 +288,42 @@ fun assigneeStateText(code: String): String {
 fun countText(value: Int): String = if (value >= 0) value.toString() else "不明"
 
 /**
+ * Hierarchy の実体種別 (サーバー `parseEntityRef` の kind: ACTIVITY / ORDER / TASK)。
+ * 表に無い値はそのまま出す。
+ */
+fun hierarchyEntityKindText(kind: String): String = when (kind) {
+    "ACTIVITY" -> "Activity"
+    "ORDER" -> "Order"
+    "TASK" -> "Task"
+    else -> kind.ifEmpty { "（不明）" }
+}
+
+/** Hierarchy Message の用途 (サーバー `MessageType` §6.3)。表に無い値はそのまま出す。 */
+fun hierarchyMessageTypeText(type: String): String = when (type) {
+    "INFO_SHARE" -> "情報共有"
+    "QUESTION" -> "質問"
+    "RESPONSE" -> "応答"
+    "REQUEST" -> "作業依頼"
+    "PROPOSAL" -> "提案"
+    "REPORT" -> "報告"
+    "NOTIFY" -> "通知"
+    else -> type.ifEmpty { "（不明）" }
+}
+
+/** 自己改変要求の状態 (サーバー `ModificationStatus`)。表に無い値はそのまま出す。 */
+fun hierarchyModificationStatusText(status: String): StateText = when (status) {
+    "REQUESTED" -> StateText("承認待ち", "承認者が判断するまで何も変わりません")
+    "APPROVED" -> StateText("承認済み", "適用待ちです。Revision が進んでいると適用できません")
+    "REJECTED" -> StateText("却下", "終端の状態です。元に戻せません")
+    "APPLIED" -> StateText("適用済み", "終端の状態です")
+    else -> StateText(if (status.isEmpty()) "（不明）" else status, "不明な状態です")
+}
+
+/** Hierarchy の id の形 (サーバー `HIERARCHY_ID_SHAPE`: 1〜64 文字の英数と `_-.`)。送信前の簡易検査用。 */
+fun isHierarchyId(value: String): Boolean =
+    value.length in 1..64 && value.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' || it == '.' }
+
+/**
  * 円の表示。整数部を 3 桁区切りにして「円」を付ける(旧 UI の moneyText の範囲: 数字と小数点だけの文字列)。
  * 数字の形でない値は「（不明）」。
  */
@@ -242,6 +346,7 @@ fun groupDigits(digits: String): String {
     return sb.toString()
 }
 
+/** 円(整数)の表示。order の金額など、JSON の数値を表示するとき。 */
 fun yenText(value: Long): String = (if (value < 0) "-" else "") + groupDigits(kotlin.math.abs(value).toString()) + " 円"
 
 /**

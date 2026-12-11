@@ -86,7 +86,8 @@ class ChatToolExecutorTest {
         val actions = ProjectChatActionRepository(db.database)
         val members = ProjectMemberRepository(db.database, Clock.systemUTC())
         val memory = if (memoryOn) SelfDevMemoryRepository(db.database, enabled = true) else null
-        val tools = ChatToolDeps(projects, db.runs, members, guard, operations, actions, memory)
+        val requests = net.kigawa.kivra.db.TaskRequestRepository(db.database)
+        val tools = ChatToolDeps(projects, db.runs, members, guard, operations, actions, memory, requests = requests)
         val project = projects.create("Chat tools", "desc").projectId
         val other = projects.create("Other", null).projectId
 
@@ -134,6 +135,7 @@ class ChatToolExecutorTest {
             setOf(
                 ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
                 ChatTool.PROJECT_UPDATE, ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE,
+                ChatTool.REQUEST_SUBMIT, ChatTool.REQUEST_LIST,
             ),
             offered,
             "no memory tool while the memory is off",

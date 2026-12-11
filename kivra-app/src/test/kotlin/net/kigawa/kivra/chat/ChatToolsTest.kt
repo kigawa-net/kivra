@@ -20,9 +20,10 @@ class ChatToolsTest {
     @Test
     fun `the reads run at once, the project update runs at once, and the member changes are only proposed`() {
         assertEquals(setOf(ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
-            ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET, ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE),
+            ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET, ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE,
+            ChatTool.REQUEST_LIST),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.READ }.toSet())
-        assertEquals(setOf(ChatTool.PROJECT_UPDATE),
+        assertEquals(setOf(ChatTool.PROJECT_UPDATE, ChatTool.REQUEST_SUBMIT),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.IMMEDIATE }.toSet())
         assertEquals(setOf(ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.PROPOSE }.toSet())

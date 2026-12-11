@@ -210,6 +210,16 @@ class KivraAgentClient(
         return AttemptStatus(parsed.state, parsed.cancelRequested)
     }
 
+    /**
+     * The account ids the allowlist may hold (ADR 0010 追補 9). The caller refreshes its set from the answer; an error is left to
+     * the caller, which keeps the last good set.
+     */
+    suspend fun claudeAccountIds(): List<String> {
+        val reply = send(HttpMethod.Get, "/api/agent/v1/claude-account-ids", null)
+        requireSuccess(reply.status)
+        return decode<ClaudeAccountIdBody>(reply.body).ids
+    }
+
     /** [retryAfter] is the raw `Retry-After` header, if any. It is read only for a 429. */
     private class Reply(val status: Int, val body: String, val retryAfter: String? = null)
 
@@ -408,3 +418,6 @@ private class StateBody(val attemptId: String, val state: String)
 
 @Serializable
 private class StatusBody(val attemptId: String, val state: String, val cancelRequested: Boolean)
+
+@Serializable
+private class ClaudeAccountIdBody(val ids: List<String>)

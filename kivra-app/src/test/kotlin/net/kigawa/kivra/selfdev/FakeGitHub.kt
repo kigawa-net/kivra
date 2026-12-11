@@ -126,6 +126,9 @@ class FakeGitHub(val repo: RepoRef = RepoRef("kigawa-net", "kivra"), val baseSha
 
     fun pullRequests(): List<PullRequest> = pulls.toList()
 
+    /** Replaces the body of the pull request, to model a marker that names another head. */
+    fun setPullBody(number: Int, body: String) = replacePull(number) { it.copy(body = body) }
+
     /** The human review step: marks the pull request as merged, the way GitHub would after a person presses merge. */
     fun humanMerges(number: Int) = replacePull(number) { it.copy(state = PullRequestState.CLOSED, merged = true, mergeCommitSha = sha(900 + number)) }
 
@@ -316,6 +319,15 @@ class FakeGitHub(val repo: RepoRef = RepoRef("kigawa-net", "kivra"), val baseSha
     /** The next close closes the pull request but answers UNKNOWN when true (a lost response). Consumed once. */
     var closeLost: Boolean = false
 
+    /** The pull request numbers [updateHeadMarker] was called for, in call order. */
+    val markerCalls = ArrayList<Int>()
+
+    /** The next marker update fails with this kind and changes nothing when set. Consumed once. */
+    var markerFailure: GitHubFailureKind? = null
+
+    /** The next marker update rewrites the body but answers UNKNOWN when true (a lost response). Consumed once. */
+    var markerLost: Boolean = false
+
     /** The next comment post fails with this kind and stores nothing when set. Consumed once. */
     var commentFailure: GitHubFailureKind? = null
 
@@ -330,6 +342,24 @@ class FakeGitHub(val repo: RepoRef = RepoRef("kigawa-net", "kivra"), val baseSha
         if (closeLost) {
             closeLost = false
             return GitHubResult.Unknown("closePullRequest", "response lost")
+        }
+        return GitHubResult.Success(Unit)
+    }
+
+    override suspend fun updateHeadMarker(repo: RepoRef, number: Int, headSha: String): GitHubResult<Unit> {
+        touch("updateHeadMarker")
+        if (repo != this.repo) return foreign()
+        writes += "updateHeadMarker"
+        markerCalls += number
+        markerFailure?.let { markerFailure = null; return GitHubResult.Failure(it, it.code) }
+        val pr = pulls.firstOrNull { it.number == number }
+            ?: return GitHubResult.Failure(GitHubFailureKind.NOT_FOUND, GitHubFailureKind.NOT_FOUND.code)
+        val rewritten = net.kigawa.kivra.github.HeadMarker.withHead(pr.body, headSha)
+            ?: return GitHubResult.Failure(GitHubFailureKind.VALIDATION, "no marker line")
+        replacePull(number) { it.copy(body = rewritten) }
+        if (markerLost) {
+            markerLost = false
+            return GitHubResult.Unknown("updateHeadMarker", "response lost")
         }
         return GitHubResult.Success(Unit)
     }

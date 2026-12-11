@@ -2,7 +2,8 @@ package net.kigawa.kivra.routes
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
+import ch.qos.logback.core.AppenderBase
+import java.util.concurrent.CopyOnWriteArrayList
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
@@ -22,6 +23,17 @@ import org.slf4j.LoggerFactory
  * are registered, and a missing or wrong setting fails the startup without naming a value.
  */
 class AgentApiWiringTest {
+    /**
+     * Captures log events while the application writes them from its own threads. [CopyOnWriteArrayList] lets the test read while the
+     * worker logs; logback's [ch.qos.logback.core.read.ListAppender] uses a plain ArrayList and threw ConcurrentModificationException here.
+     */
+    private class SafeListAppender : AppenderBase<ILoggingEvent>() {
+        val list = CopyOnWriteArrayList<ILoggingEvent>()
+        override fun append(eventObject: ILoggingEvent) {
+            list.add(eventObject)
+        }
+    }
+
     /** Fails the test when an agent variable other than the switch is read while the feature is off. */
     private class TrapEnv(private val base: Map<String, String>) : Map<String, String> by base {
         override fun get(key: String): String? {
@@ -112,7 +124,7 @@ class AgentApiWiringTest {
     fun `the coding reconcile worker starts only when the agent API is on`() {
         val startedMarker = "coding reconcile worker started"
         val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val appender = SafeListAppender().apply { start() }
         root.addAppender(appender)
         try {
             testApplication {

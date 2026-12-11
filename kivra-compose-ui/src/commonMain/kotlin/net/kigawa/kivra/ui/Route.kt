@@ -1,7 +1,7 @@
 package net.kigawa.kivra.ui
 
-import net.kigawa.kivra.ui.NavDestination.Goals
 import net.kigawa.kivra.ui.NavDestination.Home
+import net.kigawa.kivra.ui.NavDestination.Orders
 import net.kigawa.kivra.ui.NavDestination.Projects
 import net.kigawa.kivra.ui.NavDestination.Tasks
 
@@ -10,8 +10,9 @@ import net.kigawa.kivra.ui.NavDestination.Tasks
  *
  * - 全体: `#/`(ホーム)、`#/projects`(プロジェクト一覧)、`#/budget`、`#/autopilot`、`#/assignees`(全体の担当)。
  * - プロジェクト配下: `#/projects/<id>`(ダッシュボードへ)、`#/projects/<id>/<page>`(page は [NavDestination.projectPages] の route)。
- * - 詳細: `#/projects/<id>/goals/<taskId>`、`#/projects/<id>/runs/<runId>`。旧い形(プロジェクトを持たない `#/goals/<id>` など)も同じ画面を開く。
- * - 旧い一覧(`#/tasks` `#/goals` `#/memory`、`#/runs`)は [Route.Legacy]。プロジェクトが決まったら
+ * - 詳細: `#/projects/<id>/orders/<orderId>`、`#/projects/<id>/orders/<orderId>/cycles`、
+ *   `#/projects/<id>/runs/<runId>`。
+ * - 旧い一覧(`#/tasks` `#/orders` `#/approvals` `#/memory`、`#/runs`)は [Route.Legacy]。プロジェクトが決まったら
  *   [resolveLegacy] で [Route.ProjectPage] に置き換え、決まらなければ [Route.ProjectChooser] にする。
  *
  * 解釈と生成は純粋関数([parseRoute] / [toHash])。ブラウザとの同期は呼び出し側(App.kt)が行う。
@@ -39,7 +40,7 @@ sealed interface Route {
     }
 
     /**
-     * プロジェクトを持たない旧い一覧の URL(`#/goals` など)。中間状態で、App が [resolveLegacy] で置き換える。
+     * プロジェクトを持たない旧い一覧の URL(`#/orders` など)。中間状態で、App が [resolveLegacy] で置き換える。
      * 置き換えるまでは「読み込み中」を出す。
      */
     data class Legacy(val dest: NavDestination) : Route {
@@ -70,27 +71,36 @@ sealed interface Route {
         override val nav: NavDestination get() = NavDestination.Operations
     }
 
-    /** 開発目標の詳細。 */
-    data class GoalDetail(val taskId: String, val projectId: String? = null) : Route {
-        override val nav: NavDestination? get() = Goals
+    /** order の詳細。 */
+    data class OrderDetail(val orderId: String, val projectId: String? = null) : Route {
+        override val nav: NavDestination? get() = Orders
     }
 
-    /** 解釈できないハッシュ(id のパーセント符号化が壊れている等)。画面に「リンクが正しくありません」と出す。 */
-    data class Invalid(val hash: String) : Route {
-        override val nav: NavDestination? get() = null
+    /** order の周(cycles)の一覧。 */
+    data class OrderCycles(val orderId: String, val projectId: String? = null) : Route {
+        override val nav: NavDestination? get() = Orders
     }
 
-    /** Activity の詳細 (hierarchy。projectId を持たない。docs/design/19 §3)。 */
+    /**
+     * Hierarchy Activity の詳細 (docs/design/19 §3)。
+     * `#/activities/<activityId>`。project を持たない (hierarchy に project 紐付けは無い)。
+     */
     data class ActivityDetail(val activityId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
 
-    /** Hierarchy Order の詳細。Activity 配下。現行 order とは別立て。 */
+    /**
+     * Hierarchy Order の詳細。`#/activities/<activityId>/orders/<orderId>`。
+     * [activityId] はパンくず表示用。取得は orderId のみで行う。
+     */
     data class HierarchyOrderDetail(val activityId: String, val orderId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
 
-    /** Hierarchy Task の詳細。Order 配下。 */
+    /**
+     * Hierarchy Task の詳細。`#/activities/<activityId>/orders/<orderId>/tasks/<taskId>`。
+     * 取得は taskId のみで行う。
+     */
     data class HierarchyTaskDetail(val activityId: String, val orderId: String, val taskId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
@@ -98,6 +108,11 @@ sealed interface Route {
     /** 改変要求の詳細。承認キューは一覧 API が無いため ID 指定で開く。 */
     data class HierarchyModificationDetail(val requestId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
+    /** 解釈できないハッシュ(id のパーセント符号化が壊れている等)。画面に「リンクが正しくありません」と出す。 */
+    data class Invalid(val hash: String) : Route {
+        override val nav: NavDestination? get() = null
     }
 }
 
@@ -122,7 +137,6 @@ fun parseRoute(hash: String): Route {
     val id = percentDecode(segments[1])
     if (id.isNullOrBlank()) return Route.Invalid(hash)
     if (segments[0] == "projects") return projectRoute(id, segments.drop(2)) ?: Route.Invalid(hash)
-    if (segments[0] == "activities") return activitiesRoute(id, segments.drop(2))
     if (segments[0] == "modifications" && segments.size == 2) return Route.HierarchyModificationDetail(id)
     return globalDetailRoute(segments[0], id, segments.drop(2)) ?: Route.Invalid(hash)
 }
@@ -139,35 +153,32 @@ private fun projectRoute(projectId: String, rest: List<String>): Route? {
     val detailId = percentDecode(rest[1])?.takeIf { it.isNotEmpty() } ?: return null
     return when {
         rest.size == 2 && rest[0] == "operations" && !isUnassigned(projectId) -> Route.OperationDetail(detailId, projectId, NodeKind.PROJECT)
-        rest.size == 2 && rest[0] == "goals" -> Route.GoalDetail(detailId, projectId)
+        rest.size == 2 && rest[0] == "orders" -> Route.OrderDetail(detailId, projectId)
         rest.size == 2 && rest[0] == "runs" -> Route.RunDetail(detailId, projectId)
+        rest.size == 3 && rest[0] == "orders" && rest[2] == "cycles" -> Route.OrderCycles(detailId, projectId)
         else -> null
     }
 }
 
-/** `#/activities/...` (docs/design/19 §3)。projectId は持たない。 */
-private fun activitiesRoute(activityId: String, rest: List<String>): Route {
-    if (rest.isEmpty()) return Route.ActivityDetail(activityId)
-    if (rest.size == 2 && rest[0] == "orders") {
-        val orderId = percentDecode(rest[1])?.takeIf { it.isNotEmpty() } ?: return Route.Invalid("#/activities/$activityId/orders/${rest[1]}")
-        return Route.HierarchyOrderDetail(activityId, orderId)
-    }
-    if (rest.size == 4 && rest[0] == "orders" && rest[2] == "tasks") {
-        val orderId = percentDecode(rest[1])?.takeIf { it.isNotEmpty() } ?: return Route.Invalid("#/activities/$activityId/orders/${rest[1]}")
-        val taskId = percentDecode(rest[3])?.takeIf { it.isNotEmpty() } ?: return Route.Invalid("#/activities/$activityId/orders/$orderId")
-        return Route.HierarchyTaskDetail(activityId, orderId, taskId)
-    }
-    return Route.Invalid("#/activities/$activityId/${rest.joinToString("/")}")
-}
-
-/** プロジェクトを持たない詳細(`#/goals/<id>` など)。旧い形の URL で、同じ画面を開く。 */
+/** プロジェクトを持たない詳細(`#/orders/<id>` など)。旧い形の URL で、同じ画面を開く。 */
 private fun globalDetailRoute(kind: String, id: String, rest: List<String>): Route? = when {
     rest.isEmpty() && kind == "operations" -> Route.OperationDetail(id)
     rest == listOf("operations") && kind == "operations" -> Route.OperationChildren(id)
     rest.size == 2 && rest[0] == "operations" && kind == "operations" ->
         percentDecode(rest[1])?.takeIf { it.isNotBlank() }?.let { Route.OperationDetail(it, id) }
     rest.isEmpty() && kind == "runs" -> Route.RunDetail(id)
-    rest.isEmpty() && kind == "goals" -> Route.GoalDetail(id)
+    rest.isEmpty() && kind == "orders" -> Route.OrderDetail(id)
+    rest == listOf("cycles") && kind == "orders" -> Route.OrderCycles(id)
+    // Hierarchy Activity 詳細: `#/activities/<activityId>` (rest が空)。
+    rest.isEmpty() && kind == "activities" -> Route.ActivityDetail(id)
+    // Hierarchy Order 詳細: `#/activities/<activityId>/orders/<orderId>`。
+    rest.size == 2 && rest[0] == "orders" && kind == "activities" ->
+        percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyOrderDetail(id, it) }
+    // Hierarchy Task 詳細: `#/activities/<activityId>/orders/<orderId>/tasks/<taskId>`。
+    rest.size == 4 && rest[0] == "orders" && rest[2] == "tasks" && kind == "activities" ->
+        percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { orderId ->
+            percentDecode(rest[3])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyTaskDetail(id, orderId, it) }
+        }
     else -> null
 }
 
@@ -199,10 +210,12 @@ fun Route.toHash(): String = when (this) {
         else -> "#/operations/${percentEncode(parentId)}/operations/${percentEncode(operationId)}"
     }
     is Route.OperationChildren -> "#/operations/${percentEncode(operationId)}/operations"
-    is Route.GoalDetail -> detailHash(projectId, "goals", taskId)
+    is Route.OrderDetail -> detailHash(projectId, "orders", orderId)
+    is Route.OrderCycles -> detailHash(projectId, "orders", orderId) + "/cycles"
     is Route.ActivityDetail -> "#/activities/${percentEncode(activityId)}"
     is Route.HierarchyOrderDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}"
-    is Route.HierarchyTaskDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
+    is Route.HierarchyTaskDetail ->
+        "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
     is Route.HierarchyModificationDetail -> "#/modifications/${percentEncode(requestId)}"
     is Route.Invalid -> "#/"
 }
@@ -217,7 +230,8 @@ val Route.projectIdOrNull: String?
         is Route.ProjectPage -> projectId
         is Route.RunDetail -> projectId
         is Route.OperationDetail -> parentId?.takeIf { parentKind == NodeKind.PROJECT }
-        is Route.GoalDetail -> projectId
+        is Route.OrderDetail -> projectId
+        is Route.OrderCycles -> projectId
         else -> null
     }
 
@@ -227,7 +241,8 @@ fun Route.withProjectOf(current: Route): Route {
     return when (this) {
         is Route.RunDetail -> if (this.projectId == null) copy(projectId = projectId) else this
         is Route.OperationDetail -> this
-        is Route.GoalDetail -> if (this.projectId == null) copy(projectId = projectId) else this
+        is Route.OrderDetail -> if (this.projectId == null) copy(projectId = projectId) else this
+        is Route.OrderCycles -> if (this.projectId == null) copy(projectId = projectId) else this
         else -> this
     }
 }
@@ -287,7 +302,12 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             Crumb(operationId, Route.OperationDetail(operationId)),
             Crumb("子 Operation", null),
         )
-        is Route.GoalDetail -> detail(projectId, Goals, listOf(Crumb(taskId, null)))
+        is Route.OrderDetail -> detail(projectId, Orders, listOf(Crumb(orderId, null)))
+        is Route.OrderCycles -> detail(
+            projectId,
+            Orders,
+            listOf(Crumb(orderId, Route.OrderDetail(orderId, projectId)), Crumb("cycles", null)),
+        )
         is Route.ActivityDetail -> listOf(
             Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),

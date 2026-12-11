@@ -12,6 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import net.kigawa.kivra.core.RunCompletionMode
+import net.kigawa.kivra.core.WorkerKind
 import org.jetbrains.exposed.sql.transactions.transaction
 
 /**
@@ -50,6 +51,36 @@ class CodingAttemptRepositoryTest {
         assertNull(attempt.claimedBy)
         assertEquals(baseSha, attempt.baseSha)
         assertEquals(listOf("QUEUED"), db.repo().events(attempt.attemptId).map { it.type })
+    }
+
+    @Test
+    fun `claim registers the agent worker, links the holder and prefixes the audit`() = TestDb().use { db ->
+        val repo = CodingAttemptRepository(db.database, audit = db.audit, workers = WorkerRepository(db.database))
+        val runId = db.newRun()
+        val attempt = assertIs<EnqueueResult.Enqueued>(repo.enqueue(runId, baseSha, queueTtl)).attempt
+        val claimed = assertIs<CodingAttemptResult.Ok>(repo.claim(attempt.attemptId, "agent-7", leaseTtl)).attempt
+        assertEquals("agent-7", claimed.claimedBy)
+        val workers = WorkerRepository(db.database)
+        val workerId = assertNotNull(workers.findHolderWorkerId("agent-7"))
+        assertEquals(WorkerRow(workerId, WorkerKind.AGENT, "agent-7", "ACTIVE"), workers.findById(workerId))
+        fun holderOf(attemptId: String): String? = transaction(db.database) {
+            execQuery("SELECT holder_worker_id FROM coding_attempts WHERE attempt_id = ?", attemptId) { it.getString(1) }.single()
+        }
+        assertEquals(workerId, holderOf(attempt.attemptId))
+        val (actor, worker) = transaction(db.database) {
+            execQuery(
+                "SELECT actor, worker_id FROM audit_events WHERE run_id = ? AND action = 'CODING_CLAIMED'",
+                runId,
+            ) { it.getString(1) to it.getString(2) }.single()
+        }
+        assertEquals("holder:agent-7", actor)
+        assertEquals(workerId, worker)
+        // A second attempt by the same agent reuses the worker row.
+        val runId2 = db.newRun()
+        val attempt2 = assertIs<EnqueueResult.Enqueued>(repo.enqueue(runId2, baseSha, queueTtl)).attempt
+        assertIs<CodingAttemptResult.Ok>(repo.claim(attempt2.attemptId, "agent-7", leaseTtl))
+        assertEquals(workerId, holderOf(attempt2.attemptId))
+        assertEquals(1, db.count("workers", "kind = 'AGENT'"))
     }
 
     @Test

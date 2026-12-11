@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.kigawa.kivra.ui.ChatStreamEvent
+import net.kigawa.kivra.ui.HierarchyApi
 import net.kigawa.kivra.ui.MemoryListFilter
 import net.kigawa.kivra.ui.ProjectApi
 import net.kigawa.kivra.ui.ReleaseKind
@@ -33,30 +34,12 @@ import net.kigawa.kivra.ui.percentEncode
 import net.kigawa.kivra.ui.releasePath
 import net.kigawa.kivra.ui.submitFailureOf
 import net.kigawa.kivra.ui.submitResultOfSuccess
-import net.kigawa.kivra.ui.api.ApiHierarchyBudget
-import net.kigawa.kivra.ui.api.ApiHierarchyBudgetAllocation
-import net.kigawa.kivra.ui.api.ApiHierarchyBudgetRequest
-import net.kigawa.kivra.ui.api.ApiHierarchyBudgetOverview
-import net.kigawa.kivra.ui.api.ApiHierarchyBudgetReservation
-import net.kigawa.kivra.ui.api.ApiHierarchyCostEntry
-import net.kigawa.kivra.ui.api.ApiHierarchyActivity
-import net.kigawa.kivra.ui.api.ApiHierarchyArtifact
-import net.kigawa.kivra.ui.api.ApiHierarchyMessage
-import net.kigawa.kivra.ui.api.ApiHierarchyModification
-import net.kigawa.kivra.ui.api.ApiHierarchyModificationRevision
-import net.kigawa.kivra.ui.api.ApiHierarchyOrder
-import net.kigawa.kivra.ui.api.ApiHierarchyPerm
-import net.kigawa.kivra.ui.api.ApiHierarchyRun
-import net.kigawa.kivra.ui.api.ApiHierarchyTask
 
 @Serializable private class SubmitTaskRequest(val title: String, val idempotencyKey: String)
 
 @Serializable private class SubmitSelfDevRequest(val title: String, val body: String?, val idempotencyKey: String, val projectId: String)
 
-/** `POST /api/selfdev/goals` の本文(server `SubmitGoalRequest`)。projectId は必須。 */
-@Serializable private class SubmitGoalRequest(val title: String, val body: String?, val idempotencyKey: String, val projectId: String)
-
-/** 投入の応答のうち使う値。Run の投入は runId、Goal の投入は taskId(どちらも状態の state を持つ)。 */
+/** 投入の応答のうち使う値。Run の投入は runId、Task の投入は taskId(どちらも状態の state を持つ)。 */
 @Serializable private class SubmitReply(val runId: String? = null, val taskId: String? = null, val state: String? = null)
 
 /** 書き込みの応答。[status] は HTTP のステータス(204 は本文なしの成功)、[text] は本文。 */
@@ -145,9 +128,32 @@ object ApiClient {
     suspend fun getRun(runId: String): ApiRun =
         getJson("/api/runs/${percentEncode(runId)}")
 
-    /** 開発目標の詳細。`GET /api/selfdev/goals/{id}`。404 は存在しない id、503 は自律運転が off。 */
-    suspend fun getGoal(taskId: String): ApiGoalDetail =
-        getJson("/api/selfdev/goals/${percentEncode(taskId)}")
+    /** Task の詳細。`GET /api/selfdev/tasks/{id}`。404 は存在しない id、503 は自律運転が off。 */
+    suspend fun getTask(taskId: String): ApiTaskDetail =
+        getJson("/api/selfdev/tasks/${percentEncode(taskId)}")
+
+    /** order の詳細。`GET /api/selfdev/orders/{id}`。 */
+    suspend fun getOrder(orderId: String): ApiOrderDetail =
+        getJson("/api/selfdev/orders/${percentEncode(orderId)}")
+
+    /** 子 order の提案の一覧。`GET /api/selfdev/orders/{id}/split-proposals`(読むのは READ)。 */
+    suspend fun getSplitProposals(orderId: String): List<ApiSplitProposal> =
+        getJson("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals")
+
+    /**
+     * 提案の承認。`POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/approve`、本文は空の JSON。子 order は提案の題名・方針・周の上限で
+     * サーバーが作る(画面からは何も送らない)。409 は PROPOSAL_* や上限の code、403 は ORDER_MANAGE の無い利用者。
+     */
+    suspend fun approveSplitProposal(orderId: String, proposalId: String) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals/${percentEncode(proposalId)}/approve", EmptyJsonBody())
+
+    /** 提案の却下。`POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/reject`、本文は空の JSON。 */
+    suspend fun rejectSplitProposal(orderId: String, proposalId: String) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals/${percentEncode(proposalId)}/reject", EmptyJsonBody())
+
+    /** order の周の一覧(周番号順)。`GET /api/selfdev/orders/{id}/cycles`。 */
+    suspend fun getOrderCycles(orderId: String): List<ApiOrderCycle> =
+        getJson("/api/selfdev/orders/${percentEncode(orderId)}/cycles")
 
     /**
      * Task を投入する。種別 [SubmitKind.SIMULATED] は `POST /api/tasks`(本文とプロジェクトは送らない。旧 UI と同じ)。
@@ -171,13 +177,6 @@ object ApiClient {
         }
         return submitRequest("/api/tasks", SubmitTaskRequest(title, idempotencyKey))
     }
-
-    /**
-     * Goal を投入する。`POST /api/projects/{projectId}/tasks`(別名。本文の projectId は path と同じ)。projectId は必須(ADR 0022)。
-     * 503 は自律運転が無効。
-     */
-    suspend fun submitGoal(title: String, body: String?, projectId: String, idempotencyKey: String): SubmitResult =
-        submitRequest(ProjectApi.goalSubmit(projectId), SubmitGoalRequest(title, body?.takeIf { it.isNotBlank() }, idempotencyKey, projectId))
 
     /**
      * 投入の共通処理。成功は 202(作成)か 200(再送)で、応答の id と state を読む。失敗は [ApiException] の status から
@@ -268,6 +267,17 @@ object ApiClient {
     suspend fun deleteProjectClaudeAccount(projectId: String) =
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}/claude-account", EmptyJsonBody())
 
+    /** 運用者: 登録済みの Claude アカウントの一覧（V68）。 */
+    suspend fun getClaudeAccounts(): ApiClaudeAccountList = getJson("/api/claude-accounts")
+
+    /** 運用者: アカウントを登録する（同じ id は上書き）。 */
+    suspend fun putClaudeAccount(accountId: String, body: ClaudeAccountBody) =
+        writeWith(HttpMethod.Put, "/api/claude-accounts/${percentEncode(accountId)}", body)
+
+    /** 運用者: 登録したアカウントを削除する（環境変数の seed は消せない）。 */
+    suspend fun deleteClaudeAccount(accountId: String) =
+        writeWith(HttpMethod.Delete, "/api/claude-accounts/${percentEncode(accountId)}", EmptyJsonBody())
+
     /**
      * 運用者: プロジェクトのメンバーの一覧。`GET /api/projects/{id}/members`(ORDER_MANAGE。403 は運用者でない、404 は無いプロジェクト)。
      */
@@ -353,11 +363,18 @@ object ApiClient {
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}", EmptyJsonBody())
 
     /**
-     * Goal の再計画。`POST /api/selfdev/goals/{id}/replan`、本文 `{"version": n}`(読んだ version)。BLOCKED で計画の失敗のときだけ。
-     * 409 は状態・version の競合、403 は権限(GOAL_WRITE)、503 は自律運転が無効。
+     * order の作成(ルートの order)。`POST /api/projects/{projectId}/orders`(別名)、本文 `{title, policy, maxCycles, projectId}`。
+     * 冪等キーは送らない(サーバーの本文は厳密で、知らないフィールドは 400 になる)。ルートは複数作れる(2 つ目も受け付ける。ADR 0015 追補 2026-11-11)。
      */
-    suspend fun replanGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/goals/${percentEncode(taskId)}/replan", VersionRequest(version))
+    suspend fun createOrder(title: String, policy: String, maxCycles: Int, projectId: String, assigneeId: String? = null) =
+        postWrite(ProjectApi.orderCreate(projectId), CreateOrderBody(title, policy, maxCycles, projectId, assigneeId))
+
+    /** order の担当を設定する(null で解除)。`PUT`/`DELETE /api/projects/{projectId}/orders/{orderId}/assignee`(ADR 0024)。 */
+    suspend fun setOrderAssignee(projectId: String, orderId: String, assigneeId: String?) {
+        val path = "/api/projects/${percentEncode(projectId)}/orders/${percentEncode(orderId)}/assignee"
+        if (assigneeId == null) writeWith(HttpMethod.Delete, path, EmptyJsonBody())
+        else writeWith(HttpMethod.Put, path, OrderAssigneeBody(assigneeId))
+    }
 
     /**
      * 呼び出し者の役割と権限。`GET /api/selfdev/me`。どの運用者にも 200 で返る。失敗は [ApiException]
@@ -371,6 +388,124 @@ object ApiClient {
      * 401 はセッション切れ(旧 UI の refreshStatus と同じ)。
      */
     suspend fun getSelfDevStatus(): ApiSelfDevStatus = getJson("/api/selfdev/status")
+
+
+/** 改変要求の決定の本文(server `DecideModificationRequest`)。 */
+@Serializable private class HierarchyModificationDecideBody(val approverKind: String, val approverId: String, val approved: Boolean)
+
+/** Operation 更新の本文(server `HierarchyUpdateOperationRequest`)。 */
+@Serializable private class HierarchyUpdateOperationBody(
+    val operationKind: String?,
+    val operationConfig: Map<String, String>?,
+    val expectedRevision: Long,
+)
+
+/** Run 終端化の本文(server `HierarchyFinishRunRequest`)。 */
+@Serializable private class HierarchyFinishRunBody(val status: String)
+
+/** 成果物添付の本文(server `HierarchyAttachArtifactRequest`)。 */
+@Serializable private class HierarchyArtifactBody(val name: String)
+
+/** 依存関係の本文(server `HierarchyDependencyRequest`)。 */
+@Serializable private class HierarchyDependencyBody(val dependsOnId: String)
+
+/** 作成の応答(server `HierarchyCreateResponse`)。 */
+@Serializable private class HierarchyCreateReply(val id: String)
+
+/** Activity 作成の本文(server `HierarchyCreateActivityRequest`、camelCase)。 */
+@Serializable
+private class HierarchyCreateActivityBody(
+    val name: String,
+    val description: String?,
+    val type: String,
+    val parentId: String?,
+    val projectId: String? = null,
+    val domainBinds: List<ApiHierarchyPerm>? = null,
+    val scopedBinds: List<ApiHierarchyPerm>? = null,
+)
+
+/** Order 作成の本文(server `HierarchyCreateOrderRequest`)。 */
+@Serializable
+private class HierarchyCreateOrderBody(
+    val title: String,
+    val description: String?,
+    val activityId: String,
+    val parentOrderId: String?,
+    val domainBinds: List<ApiHierarchyPerm>? = null,
+    val scopedBinds: List<ApiHierarchyPerm>? = null,
+)
+
+/** Task 作成の本文(server `HierarchyCreateTaskRequest`)。 */
+@Serializable
+private class HierarchyCreateTaskBody(
+    val title: String,
+    val description: String?,
+    val orderId: String,
+    val parentTaskId: String?,
+    val execPerms: List<ApiHierarchyPerm>? = null,
+)
+
+/** Entity 参照の本文(server `EntityRefJson`)。 */
+@Serializable private class HierarchyEntityRefBody(val kind: String, val id: String)
+
+/** 割当失効の本文(server `HierarchyRevokeRequest`)。 */
+@Serializable private class HierarchyRevokeBody(val granter: HierarchyEntityRefBody, val target: HierarchyEntityRefBody)
+
+/** Message 送信の本文(server `SendMessageRequest`)。 */
+@Serializable private class HierarchySendMessageBody(val sender: HierarchyEntityRefBody, val recipient: HierarchyEntityRefBody, val type: String, val content: String)
+
+/** Budget 作成の本文(server `HierarchyCreateBudgetRequest`)。 */
+@Serializable private class HierarchyCreateBudgetBody(
+    val limitMinor: Long,
+    val currency: String,
+    val period: String,
+    val policy: List<String>,
+)
+
+/** 予算割当作成の本文(server `HierarchyCreateAllocationRequest`)。 */
+@Serializable private class HierarchyCreateAllocationBody(
+    val childId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val period: String,
+)
+
+/** 予算割当回収の本文(server `HierarchyRevokeAllocationRequest`)。 */
+@Serializable private class HierarchyRevokeAllocationBody(val childId: String, val period: String)
+
+/** 予算予約作成の本文(server `HierarchyCreateReservationRequest`)。 */
+@Serializable private class HierarchyCreateReservationBody(
+    val executorKind: String,
+    val executorId: String,
+    val estimatedMinor: Long,
+    val currency: String,
+    val expiresAt: String,
+)
+
+/** 予算予約精算の本文(server `HierarchySettleReservationRequest`)。 */
+@Serializable private class HierarchySettleReservationBody(val actualMinor: Long, val currency: String)
+
+/** 追加予算申請の本文(server `HierarchyCreateBudgetRequestRequest`)。 */
+@Serializable private class HierarchyCreateBudgetRequestBody(
+    val budgetId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val reason: String,
+)
+
+/** 申請決定の本文(server `HierarchyDecideBudgetRequestRequest`)。 */
+@Serializable private class HierarchyDecideBudgetRequestBody(val approverId: String, val approved: Boolean)
+
+/** 改変要求の本文(server `CreateModificationRequest`)。 */
+@Serializable private class HierarchyRequestModificationBody(
+    val targetKind: String,
+    val targetId: String,
+    val expectedRevision: Long,
+    val modificationKind: String = "UPDATE",
+    val targetPath: String,
+    val newValue: String,
+    val reason: String,
+)
 
     /**
      * `GET /health` が `{"status": "ok"}` で応えるか。/api ではないので、セッションの判定は行わない(旧 UI の checkHealth と同じ)。
@@ -386,12 +521,17 @@ object ApiClient {
             false
         }
 
+    /** Orders. [projectId] が null なら `GET /api/selfdev/orders`、あれば別名 `GET /api/projects/{id}/orders`。503 while the autopilot is off. */
+    suspend fun getOrders(projectId: String? = null): List<ApiOrder> =
+        getJson(ProjectApi.orders(projectId))
+
     /**
-     * Goals (= selfdev tasks). [projectId] が null なら `GET /api/selfdev/goals`、あれば別名 `GET /api/projects/{id}/tasks`。
-     * 503 `AUTOPILOT_DISABLED` while the autopilot is off.
+     * The approvals page's data: the pending stop requests of the orders. `GET /api/selfdev/stop-requests?state=PENDING`,
+     * or with [projectId] the alias `GET /api/projects/{id}/approvals?state=PENDING` (the project's orders' requests).
+     * 403 when the caller is not the root approver (the old UI hides the page then).
      */
-    suspend fun getGoals(projectId: String? = null): List<ApiGoal> =
-        getJson(ProjectApi.goals(projectId))
+    suspend fun getApprovals(projectId: String? = null): List<ApiStopRequest> =
+        getJson(ProjectApi.approvals(projectId))
 
     /** Memory notes (first page, up to the server's maximum of 100 items). `GET /api/selfdev/memory`. 503 while memory is off. */
     suspend fun getMemories(): List<ApiMemory> =
@@ -423,9 +563,9 @@ object ApiClient {
     suspend fun getAssignees(): List<ApiAssignee> =
         getJson("/api/selfdev/assignees")
 
-    // ---- Hierarchy (Activity / Order / Task / Message)。docs/design/18・19。projectId は持たない。 ----
+    // ---- Hierarchy (docs/design/19 §2). projectId は持たない。読み取りは READ、作成は ORDER_MANAGE (サーバー判定)。 ----
 
-    /** Activity の一覧。parentId が null なら全体、あればその子だけ。projectId で絞れる (ULID/"unassigned")。 */
+    /** Activity の一覧。`GET /api/hierarchy/activities[?parentId=][?projectId=]`。 */
     suspend fun getHierarchyActivities(parentId: String? = null, projectId: String? = null): List<ApiHierarchyActivity> {
         val query = listOfNotNull(
             parentId?.let { "parentId=${percentEncode(it)}" },
@@ -790,7 +930,9 @@ object ApiClient {
             ),
         )
         return replyJson.decodeFromString<HierarchyCreateReply>(text).id
-    }    /**
+    }
+
+    /**
      * 停止要求の承認。`POST /api/selfdev/stop-requests/{id}/approve`、本文 `{"digest": "..."}`(一覧で読んだ digest をそのまま返す)。
      * 応答は order の要約(使わない)。409 は状態の競合、403 は権限(root 承認者でない / 自分の要求)。
      */
@@ -803,20 +945,6 @@ object ApiClient {
      */
     suspend fun rejectStopRequest(requestId: String) =
         postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/reject", EmptyJsonBody())
-
-    /**
-     * 開発目標(Task)の承認。`POST /api/selfdev/tasks/{id}/approve`、本文 `{"version": n}`(読んだ version)。
-     * 409 は version の競合または状態の不整合、403 は権限(GOAL_WRITE)。計画の親タスク(revision > 0)は 409。
-     */
-    suspend fun approveGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/tasks/${percentEncode(taskId)}/approve", VersionRequest(version))
-
-    /**
-     * 開発目標(Task)の見送り(却下)。`POST /api/selfdev/tasks/{id}/reject`、本文 `{"version": n}`。
-     * 状態は SKIPPED になる。理由は取らない(app.js の「見送る」と同じ)。
-     */
-    suspend fun rejectGoal(taskId: String, version: Long) =
-        postWrite("/api/selfdev/tasks/${percentEncode(taskId)}/reject", VersionRequest(version))
 
     /**
      * 失敗・解放されたタスクの再投入。`POST /api/selfdev/tasks/{id}/requeue`、本文 `{"version": n}`。新しい Run が 1 つ作られる(費用が発生する)。
@@ -838,6 +966,74 @@ object ApiClient {
 
     /** サーキットブレーカーの手動再開(連続失敗の数を 0 に戻す)。`POST /api/selfdev/autopilot/reset-breaker`、本文 `{}`。 */
     suspend fun resetAutopilotBreaker() = postWrite("/api/selfdev/autopilot/reset-breaker", EmptyJsonBody())
+
+    /**
+     * order の一時停止。`POST /api/selfdev/orders/{id}/pause`、本文 `{"version": n}`(読んだ version)。
+     * 409 は状態・version の競合、403 は権限(ORDER_MANAGE)。
+     */
+    suspend fun pauseOrder(orderId: String, version: Long) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/pause", VersionRequest(version))
+
+    /**
+     * order の再開。`POST /api/selfdev/orders/{id}/resume`、本文 `{"version": n}`。LIMIT_REACHED / EXPIRED の一時停止は 409。
+     */
+    suspend fun resumeOrder(orderId: String, version: Long) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/resume", VersionRequest(version))
+
+    /**
+     * order の延長(運用者のみ)。`POST /api/selfdev/orders/{id}/extend`、本文 `{"version": n, "addCycles": 1.., "extendDays": 1..14}`。
+     * 読んだ version を送る。どちらかは null でよい(その項目は延ばさない)。400 は上限・期限の超過(MAX_CYCLES_INVALID など)、
+     * 409 は版の競合(STALE)や延長できない状態(NOT_ROOT など)。判定の詳細は OrderExtendRules.kt。
+     */
+    suspend fun extendOrder(orderId: String, version: Long, addCycles: Int?, extendDays: Int?) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/extend", ExtendOrderBody(version, addCycles, extendDays))
+
+    /**
+     * order の停止要求。`POST /api/selfdev/orders/{id}/stop-requests`、本文 `{"version": n, "reasonCode": "..."}`。
+     * reasonCode は要求できる 4 種のいずれか(一覧から選ぶ)。承認されるまで order は止まらない。403 は権限(STOP_REQUEST)。
+     */
+    suspend fun requestOrderStop(orderId: String, version: Long, reasonCode: String) =
+        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/stop-requests", OrderStopRequest(version, reasonCode))
+
+    /**
+     * 待っている停止要求の取り消し。`POST /api/selfdev/stop-requests/{id}/cancel`、本文 `{}`。
+     * 403 は要求者でも停止の判断者でもない時。取り消すと order は一時停止中になる。
+     */
+    suspend fun cancelOrderStopRequest(requestId: String) =
+        postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/cancel", EmptyJsonBody())
+
+    /**
+     * Task への依頼の一覧(ADR 0025)。`GET /api/projects/{id}/requests`。自分の依頼と、判断者なら他人の PENDING も含む
+     * (サーバーが最大 50 件に絞る)。未分類には依頼が無いので呼ばない。
+     */
+    suspend fun getTaskRequests(projectId: String): List<ApiTaskRequest> =
+        getJson(ProjectApi.taskRequests(projectId))
+
+    /**
+     * 依頼の作成。`POST /api/projects/{id}/requests`、本文 `{"title": "...", "idempotencyKey": "..."}`。
+     * 201 は新しい依頼、200 は同じキーの再送(同じ依頼)。409 は同じキーを違う内容(題名)で使ったとき。
+     * 403 は権限(REQUEST_SUBMIT)。
+     */
+    suspend fun submitTaskRequest(projectId: String, title: String, idempotencyKey: String) =
+        postWrite(ProjectApi.taskRequests(projectId), SubmitTaskRequestBody(title, idempotencyKey))
+
+    /**
+     * 依頼の承認。`POST /api/projects/{id}/requests/{rid}/approve`、本文 `{}`。承認すると依頼者の Run が 1 本できる。
+     * 403 は権限(REQUEST_DECIDE)か自分の依頼、409 は PENDING でない(既に判断済み)。
+     */
+    suspend fun approveTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "approve"), EmptyJsonBody())
+
+    /** 依頼の却下。`POST .../{rid}/reject`、本文 `{"reason": "..."}`(理由は省略できる)。 */
+    suspend fun rejectTaskRequest(projectId: String, requestId: String, reason: String? = null) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "reject"), RejectTaskRequestBody(reason?.takeIf { it.isNotBlank() }))
+
+    /**
+     * 自分の依頼の取り消し。`POST .../{rid}/cancel`、本文 `{}`。取消は依頼者だけ(PENDING の間だけ)。
+     * 他人の依頼は 404、PENDING でなければ 409。
+     */
+    suspend fun cancelTaskRequest(projectId: String, requestId: String) =
+        postWrite(ProjectApi.taskRequest(projectId, requestId, "cancel"), EmptyJsonBody())
 
     /**
      * 書き込みの共通処理。2xx 以外は [ApiException](HTTP ステータス付き)を投げる。通信の失敗は status を null にした [ApiException]。
@@ -971,12 +1167,11 @@ object ApiClient {
     suspend fun releaseRun(runId: String, kind: ReleaseKind, reason: String) =
         postWrite(releasePath(runId, kind), ReasonRequest(reason))
 
-    /**
-     * Goal(Task)の中止。`POST /api/selfdev/goals/{id}/stop`、本文 `{"version": n, "reason": "..."}`(読んだ version)。
-     * 理由はサーバーが保存もログもしない。409 は状態・version の競合、503 は自律運転が無効、403 は権限(GOAL_STOP)。
-     */
-    suspend fun stopGoal(taskId: String, version: Long, reason: String) =
-        postWrite("/api/selfdev/goals/${percentEncode(taskId)}/stop", StopGoalRequest(version, reason))
+    suspend fun setDailyLimit(jpy: String) =
+        writeWith(HttpMethod.Put, "/api/admin/budget/daily", SetDailyLimitRequest(jpy))
+
+    suspend fun clearDailyLimit() =
+        writeWith(HttpMethod.Delete, "/api/admin/budget/daily", EmptyJsonBody())
 
     /**
      * 未確定の予約の解除(運用者)。`POST /api/admin/budget/acknowledge`。本文は scopeId・period・reservationKey(一覧の行の値)、
@@ -1182,7 +1377,6 @@ object ApiClient {
 
 @Serializable private class ReasonRequest(val reason: String)
 
-@Serializable private class StopGoalRequest(val version: Long, val reason: String)
 
 @Serializable private class VersionRequest(val version: Long)
 
@@ -1199,131 +1393,26 @@ object ApiClient {
 
 @Serializable private class DrainBody(val targetProjectId: String)
 
+/** order の作成の本文(server `CreateOrderRequest`)。冪等キーは持たない(サーバーは知らないフィールドを拒否する)。 */
+@Serializable private class CreateOrderBody(val title: String, val policy: String, val maxCycles: Int, val projectId: String, @kotlinx.serialization.SerialName("assignee_id") val assigneeId: String? = null)
 
+/** order の停止要求の本文(server `RequestStopRequest`)。フィールドは厳密に検査されるので、この二つだけ送る。 */
+@Serializable private class OrderStopRequest(val version: Long, val reasonCode: String)
 
+/** order の延長の本文(server `ExtendOrderRequest`)。フィールドは厳密に検査されるので、この三つだけ送る。 */
+@Serializable private class ExtendOrderBody(val version: Long, val addCycles: Int? = null, val extendDays: Int? = null)
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
 @Serializable private class EmptyJsonBody
 
+/** 依頼の作成の本文(server `SubmitRequestRequest`)。フィールドは厳密に検査されるので、path の projectId は送らない。 */
+@Serializable private class SubmitTaskRequestBody(val title: String, val idempotencyKey: String)
+
+/** 依頼の却下の本文(server `RejectRequestRequest`)。理由は省略できる。 */
+@Serializable private class RejectTaskRequestBody(val reason: String?)
+
 /** 担当の作成の本文(server `CreateAssigneeRequest`)。 */
 @Serializable private class CreateAssigneeBody(val displayName: String, val role: String)
-
-/** 改変要求の決定の本文(server `DecideModificationRequest`)。 */
-@Serializable private class HierarchyModificationDecideBody(val approverKind: String, val approverId: String, val approved: Boolean)
-
-/** Operation 更新の本文(server `HierarchyUpdateOperationRequest`)。 */
-@Serializable private class HierarchyUpdateOperationBody(
-    val operationKind: String?,
-    val operationConfig: Map<String, String>?,
-    val expectedRevision: Long,
-)
-
-/** Run 終端化の本文(server `HierarchyFinishRunRequest`)。 */
-@Serializable private class HierarchyFinishRunBody(val status: String)
-
-/** 成果物添付の本文(server `HierarchyAttachArtifactRequest`)。 */
-@Serializable private class HierarchyArtifactBody(val name: String)
-
-/** 依存関係の本文(server `HierarchyDependencyRequest`)。 */
-@Serializable private class HierarchyDependencyBody(val dependsOnId: String)
-
-/** 作成の応答(server `HierarchyCreateResponse`)。 */
-@Serializable private class HierarchyCreateReply(val id: String)
-
-/** Activity 作成の本文(server `HierarchyCreateActivityRequest`、camelCase)。 */
-@Serializable
-private class HierarchyCreateActivityBody(
-    val name: String,
-    val description: String?,
-    val type: String,
-    val parentId: String?,
-    val projectId: String? = null,
-    val domainBinds: List<ApiHierarchyPerm>? = null,
-    val scopedBinds: List<ApiHierarchyPerm>? = null,
-)
-
-/** Order 作成の本文(server `HierarchyCreateOrderRequest`)。 */
-@Serializable
-private class HierarchyCreateOrderBody(
-    val title: String,
-    val description: String?,
-    val activityId: String,
-    val parentOrderId: String?,
-    val domainBinds: List<ApiHierarchyPerm>? = null,
-    val scopedBinds: List<ApiHierarchyPerm>? = null,
-)
-
-/** Task 作成の本文(server `HierarchyCreateTaskRequest`)。 */
-@Serializable
-private class HierarchyCreateTaskBody(
-    val title: String,
-    val description: String?,
-    val orderId: String,
-    val parentTaskId: String?,
-    val execPerms: List<ApiHierarchyPerm>? = null,
-)
-
-/** Entity 参照の本文(server `EntityRefJson`)。 */
-@Serializable private class HierarchyEntityRefBody(val kind: String, val id: String)
-
-/** 割当失効の本文(server `HierarchyRevokeRequest`)。 */
-@Serializable private class HierarchyRevokeBody(val granter: HierarchyEntityRefBody, val target: HierarchyEntityRefBody)
-
-/** Message 送信の本文(server `SendMessageRequest`)。 */
-@Serializable private class HierarchySendMessageBody(val sender: HierarchyEntityRefBody, val recipient: HierarchyEntityRefBody, val type: String, val content: String)
-
-/** Budget 作成の本文(server `HierarchyCreateBudgetRequest`)。 */
-@Serializable private class HierarchyCreateBudgetBody(
-    val limitMinor: Long,
-    val currency: String,
-    val period: String,
-    val policy: List<String>,
-)
-
-/** 予算割当作成の本文(server `HierarchyCreateAllocationRequest`)。 */
-@Serializable private class HierarchyCreateAllocationBody(
-    val childId: String,
-    val amountMinor: Long,
-    val currency: String,
-    val period: String,
-)
-
-/** 予算割当回収の本文(server `HierarchyRevokeAllocationRequest`)。 */
-@Serializable private class HierarchyRevokeAllocationBody(val childId: String, val period: String)
-
-/** 予算予約作成の本文(server `HierarchyCreateReservationRequest`)。 */
-@Serializable private class HierarchyCreateReservationBody(
-    val executorKind: String,
-    val executorId: String,
-    val estimatedMinor: Long,
-    val currency: String,
-    val expiresAt: String,
-)
-
-/** 予算予約精算の本文(server `HierarchySettleReservationRequest`)。 */
-@Serializable private class HierarchySettleReservationBody(val actualMinor: Long, val currency: String)
-
-/** 追加予算申請の本文(server `HierarchyCreateBudgetRequestRequest`)。 */
-@Serializable private class HierarchyCreateBudgetRequestBody(
-    val budgetId: String,
-    val amountMinor: Long,
-    val currency: String,
-    val reason: String,
-)
-
-/** 申請決定の本文(server `HierarchyDecideBudgetRequestRequest`)。 */
-@Serializable private class HierarchyDecideBudgetRequestBody(val approverId: String, val approved: Boolean)
-
-/** 改変要求の本文(server `CreateModificationRequest`)。 */
-@Serializable private class HierarchyRequestModificationBody(
-    val targetKind: String,
-    val targetId: String,
-    val expectedRevision: Long,
-    val modificationKind: String = "UPDATE",
-    val targetPath: String,
-    val newValue: String,
-    val reason: String,
-)
 
 /** ロールの変更の本文(server `ChangeAssigneeRoleRequest`)。 */
 @Serializable private class ChangeRoleBody(val role: String, val version: Long)
@@ -1344,3 +1433,12 @@ private data class ApiMemoryList(val items: List<ApiMemory>)
 /** `POST /api/projects/{id}/chat` の本文(server `ChatSendMessageRequest`)。 */
 @Serializable
 private class ChatSendMessageRequest(val content: String, val title: String)
+
+@Serializable private class OrderAssigneeBody(@kotlinx.serialization.SerialName("assignee_id") val assigneeId: String)
+
+/** Hierarchy Activity の作成の本文 (server `HierarchyCreateActivityRequest`)。binds は送らない。 */
+/** Hierarchy Order の作成の本文 (server `HierarchyCreateOrderRequest`)。子 Order の指定は送らない。 */
+/** Hierarchy Task の作成の本文 (server `HierarchyCreateTaskRequest`)。子 Task・execPerms は送らない。 */
+/** 作成の応答 (server `HierarchyCreateResponse`)。id はサーバ採番の UUID。 */
+/** 自己改変の申請の本文(server `CreateModificationRequest`)。 */
+/** 改変要求の承認・却下の本文(server `DecideModificationRequest`)。 */

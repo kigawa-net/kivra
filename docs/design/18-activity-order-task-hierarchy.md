@@ -34,7 +34,7 @@
 - `hierarchy.TaskId` は Kivra 内部の Task 階層の ID。`core.TaskId` (fusha-task 参照 `fusha:{env}:{id}`) とは別物。
 - `hierarchy.TaskRunId` は Task の個別実行。`core.RunId` (DevelopmentRun) とは別物。
 
-## 永続化 (V68・V69・V70)
+## 永続化 (V73・V74 + V78・V79)
 
 - マイグレーション: `V68__hierarchy.sql` (§11 のテーブル群、すべて新規 = expand-only)。
   - `hierarchy_activities` / `hierarchy_orders` (各々自己参照 parent FK + activity FK) / `hierarchy_tasks` (order FK + 自己参照 parent FK) /
@@ -53,7 +53,7 @@
 - `DbOrderDependencyStore` / `DbTaskDependencyStore` (重複は拒否せず false を返す: 呼び出し側が ALREADY_EXISTS を判定する)、
   `DbMessageDeliveryStore`、`DbModificationRevisionStore` (seq は要求内で採番)。
 - テスト: `HierarchyDbTest` (round trip + Manager 経由の revision CAS + message/modification + binding 記録と失効カスケード + 巻き戻し永続化 + run/artifact + 依存・配送・履歴)。
-  - MigrationChainTest の `MIGRATION_FILES` / `EXPECTED_APPLIED_VERSIONS` に V68・V69・V70・V71 を追加。
+  - MigrationChainTest の `MIGRATION_FILES` / `EXPECTED_APPLIED_VERSIONS` に V73・V74 (main が V68・V69 を振り直し済み) と V78・V79・V80・V81 を追加。
 - `TaskRunManager` (core) と `DbTaskRunStore` / `DbArtifactStore` (kivra-app): Task 存在確認つきの run 開始、RUNNING からのみ終端状態へ (`WRONG_STATUS` 拒否で二重完了防止)、run 存在確認つきの artifact 添付。
   Task の状態は最新の実行イベントを反映する (2026-12-09 に確定): 開始で RUNNING、終端で結果に対応する状態
   (SUCCEEDED→COMPLETED、FAILED→FAILED、CANCELLED→CANCELLED)。再実行すれば再び RUNNING に戻り、PENDING は未開始を表す。
@@ -230,13 +230,13 @@
   TaskStatus は実行イベント駆動で確定済み (PENDING→RUNNING→COMPLETED/FAILED/CANCELLED、再実行で RUNNING に戻る)。
 - Task の改変権限は確定済み (2026-12-09。Activity/Order と同型): 子は親 Task が `updateChild` で改変 (CAS 付き、付け替え不可)、
   自己改変は `updateSelf` で親の承認が必須。承認者は親 Task、トップレベル Task は所属 Order。
-  適用は `ModificationApplier` の閉じたパス集合 (title/description/status)。永続化は V71 (`revision` 列)。
+  適用は `ModificationApplier` の閉じたパス集合 (title/description/status)。永続化は V79 (`revision` 列)。
 - Task の子への Exec 委譲は確定済み (2026-12-09): 子の Exec は親の部分集合 (`checkTaskChildExecAssignment`) かつ Order の Domain 範囲内。
   割り当て元は親 Task (`TASK_TO_CHILD_EXEC`) として記録し、失効は親子関係を辿って連鎖する。Task が Bind Perm (Domain/Scoped) を
   持つことはない (Activity/Order のみ)。`createChild` の検証はこの Exec 範囲に留める。
 - `covers` は確定済み (2026-12-11): 同一 resource かつ actions 部分集合かつ付与側制約 ⊆ 要求側制約で判定する。
   Domain / Scoped の包含関係の詳細 (割り当て規則の細部) は未確定のまま。以下「乖離・暫定」の `covers` 項に同じ。
-- Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V68・V69) を実装済み。
+- Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V73・V74) を実装済み。
   未確定なのは値域 (status 等の暫定値) と振る舞い本体であり、永続化の仕組み自体は後続ではない。
 - Operation の種類は定義済み (`noop` / `manual` / `polling` / `reactive` / `Custom`)。`polling` は内部ポーラで駆動する。
   `intervalSeconds` は作成・更新時に検証し (5〜3600 の整数。2026-12-09 に確定)、範囲外・非数値は拒否する。
@@ -259,7 +259,7 @@
 
 | 現行 (SelfDev order) | hierarchy での表現 |
 |---|---|
-| Order (project 直結、ACTIVE/PAUSED/STOP_REQUESTED/STOPPED) | Order (Activity 所属。project は Activity 鎖で解決、V70)。STOP_REQUESTED→Modification の REQUESTED、STOPPED→CANCELLED。PAUSED は廃止のため対応なし |
+| Order (project 直結、ACTIVE/PAUSED/STOP_REQUESTED/STOPPED) | Order (Activity 所属。project は Activity 鎖で解決、V78)。STOP_REQUESTED→Modification の REQUESTED、STOPPED→CANCELLED。PAUSED は廃止のため対応なし |
 | 停止要求 (作成/一覧/承認/却下/取消) | 改変フロー (request/decide/apply、REQUESTED→APPROVED/REJECTED→APPLIED) + 承認キュー UI。取消は却下で代用 |
 | 一時停止/再開 | 廃止 (2026-12-10 決定)。中断は CANCELLED、再開は新規 Order で行う |
 | サイクル (開始/一覧/破棄) | TaskRun (start/finish)。破棄は finish(CANCELLED)。サイクル予算は P3 で確定 |
@@ -293,7 +293,7 @@
     - (c) 集約タスク: order ごとに「cycle 用 Task」1件だけ自動生成し、全 cycle の Run をそこに記録。自動生成は1回のみ。
     決定は (c) (2026-12-10)。実装: 現行 order ごとに集約 Task 1件だけ自動生成し、全 cycle の Run をそこに記録する。
     鎖は Root → project Activity (project_id。無所属 order は Root 直下) → mirror Order (IN_PROGRESS) → cycle Task。
-    対応は `hierarchy_cycle_task_links` (V72、追記のみ) で保持し、Bind は空のまま。
+    対応は `hierarchy_cycle_task_links` (V80、追記のみ) で保持し、Bind は空のまま。
     記録点は4箇所 (`SelfDevOrderRepository` の sink 引数、既定 null): 自動開始・手動開始→Run 開始、
     `evaluateEndedCycles`→SUCCEEDED/FAILED、`abandonCycle`→CANCELLED。記録の失敗は cycle 動作に影響させない (fail-open)。
     配線: `Application` が `CycleTaskRecorder` を作り `OrderWatch` と `SelfDevOrderRouteDeps` に渡す。
@@ -315,7 +315,7 @@
     - UI は Activity 詳細の Budget タブ・Budget Graph レイヤー・コスト分析 (後続スライス)。
   - 実装スライス:
     - S1 (済): コアの値モデルと検証則 (`Budget.kt`: Money/Period/Policy/CostType、利用可能額・割当可否の純粋関数 + 試験)。
-    - S2 (済): `Activity.budgetIds` の追加と7テーブルの永続化 (V73 + Db stores + round-trip 試験)。
+    - S2 (済): `Activity.budgetIds` の追加と7テーブルの永続化 (V81 + Db stores + round-trip 試験)。
     - S3 (済): Budget Manager (割当・回収・予約・精算・期限切れ掃除・申請・決定) と REST
       (`HierarchyBudgetRoutes`: Budget 一覧・作成、割当一覧・作成・回収、予約作成・取消・精算、
       コスト一覧、申請一覧・作成・決定。読み取り READ、書き込み ORDER_MANAGE。上限の直接変更 API は無し)。
@@ -341,23 +341,23 @@
     - c1 合意: P4b dry-run の件数・対応プレビューを提示し、本番調整 (実施日時・書込停止の周知) と共に承認を取る。
     - c2 書込停止: `orderSettings.enabled=false` (503 gate) で現行 order 系の書込を止める。hierarchy 側は通常動作。
     - c3 直前 backup: 日次 CronJob の直近世代を確認 (`docs/runbook-db-backup-restore.md` §2)。無ければ手動取得。
-    - c4 V74 移行適用 (INSERT のみ。既存行は消さない): P4b mapping 通りに mirror Order (+ STOP_REQUESTED 分の改変要求) を作る。
+    - c4 V82 移行適用 (INSERT のみ。既存行は消さない): P4b mapping 通りに mirror Order (+ STOP_REQUESTED 分の改変要求) を作る。
       冪等にし、適用後に「現行件数 = mirror 件数 (+改変要求数)」を照合する。不一致は c3 に戻る (リストア)。
-    - c5 V75 旧テーブル drop + コード削除 (同 PR で一体にし、分離しない):
+    - c5 V83 旧テーブル drop + コード削除 (同 PR で一体にし、分離しない):
       REST (`SelfDevOrderRoutes` 全 23 経路の登録)・`SelfDevOrderRepository` / `SelfDevOrderAssignmentRepository`・
       `selfdev_orders` 系テーブル (V23・V25〜V29・V42・V49・V53・V58 由来の drop は新規 migration で行い既存 migration は触らない)・
       MCP (`McpOrderTools` と配線)・autopilot (`OrderWatch`、`OrderCycleGoalStop`、`LlmStopJudgeWiring/Job`、`SelfDevOrderSettings`)・
       UI (Orders 画面・`ApiClient` order 系・`Navigation` entries)・chat (`ChatToolExecutor` の order 参照)。
       参照側 (`ProjectRepository`、`ProjectDrain`、`ProjectBackfill`、`SelfDevOperatorRepository`、`ProjectChatActionRepository`) も同時に切る。
-      `MigrationChainTest` の期待版に V74・V75 を追加する。
+      `MigrationChainTest` の期待版に V82・V83 を追加する。
     - c6 受入: `selfdev_orders` / `SelfDevOrder*` / `kivra_order_*` の grep がゼロ + 全テスト緑。
-      失敗時はコード revert (V75 適用済み DB には戻さない。DB は c3 の世代へリストア)。
+      失敗時はコード revert (V83 適用済み DB には戻さない。DB は c3 の世代へリストア)。
     - c7 ロールバック則: c4 までは DB リストアで戻る。c5 以降の戻しは revert PR + リストアの組合せとし、部分的な戻しはしない。
   - P4c 実施結果 (2026-12-11。working tree のみ。DB への適用なし。ブランチ `wt/kivra-ui-shell`、未コミット):
-    - V74 (`V74__hierarchy_p4c_mirror.sql`) は INSERT のみ・冪等 (NOT EXISTS ガード)。fresh DB では no-op。`HierarchyP4cMirrorTest` (H2) 緑 + `MigrationChainTest` に V74 追加。dev で read-only dry-run Job (root order 3 件 PAUSED・project 1 件・STOP_REQUESTED 0・hierarchy root なし。Job は削除済み)。
-    - V75 (`V75__hierarchy_p4c_drop_orders.sql`) は order 系 6 テーブル drop + 生存側の detach。V74 root ガード付き。`MigrationChainTest` + hierarchy 緑。`MigrationExpandOnlyTest` に V75 の 11 件 (selfdev_tasks detach 5 + drop 6) を許可リスト追加。
+    - V82 (`V82__hierarchy_p4c_mirror.sql`) は INSERT のみ・冪等 (NOT EXISTS ガード)。fresh DB では no-op。`HierarchyP4cMirrorTest` (H2) 緑 + `MigrationChainTest` に V82 追加。dev で read-only dry-run Job (root order 3 件 PAUSED・project 1 件・STOP_REQUESTED 0・hierarchy root なし。Job は削除済み)。
+    - V83 (`V83__hierarchy_p4c_drop_orders.sql`) は order 系 6 テーブル drop + 生存側の detach。V82 root ガード付き。`MigrationChainTest` + hierarchy 緑。`MigrationExpandOnlyTest` に V83 の 11 件 (selfdev_tasks detach 5 + drop 6) を許可リスト追加。
     - コード削除: order routes・repos・McpOrderTools・OrderWatch・LlmStopJudge 配線/job/store・SelfDevOrderSettings・chat ORDER_*・order UI 画面/route/nav。`SelfDevEnv` 等の共有部は移設し重複させない。`ProjectChatActionRepository.refresh()` は ORDER 提案の失効のみに縮小。
-    - 受入: main 側の旧 order loop 参照は grep ゼロ (hierarchy `HierarchyOrderDetail` の誤検出のみ)。`:kivra-app:test` 2264 件 0 失敗・`:kivra-compose-ui:jvmTest` 緑 (JDK 21)。MariaDB 実機は未実施 (docker daemon なし。H2 のみ。CI が MariaDB を担う)。V70+ は dev 未デプロイのため V74 の本番対象はまだ無い。
+    - 受入: main 側の旧 order loop 参照は grep ゼロ (hierarchy `HierarchyOrderDetail` の誤検出のみ)。`:kivra-app:test` 2264 件 0 失敗・`:kivra-compose-ui:jvmTest` 緑 (JDK 21)。MariaDB 実機は未実施 (docker daemon なし。H2 のみ。CI が MariaDB を担う)。V70+ は dev 未デプロイのため V82 の本番対象はまだ無い。
   - P4 削除対象 (2026-12-10 時点の棚卸し。P2/P3 完了後に着手):
     - REST 23経路 (`SelfDevOrderRoutes`): `/api/selfdev/orders*`、`/api/selfdev/stop-requests*`、
       `/api/projects/{projectId}/orders*`、`/api/projects/{projectId}/approvals`、chat actions の confirm/dismiss。
@@ -386,7 +386,7 @@
   Order 側の別項目ではなく所属関係で定まる (作成・改変・承認は所属 Activity のみが行うため)。所属不明時は null (fail-closed)。
 - Order 自己改変は例外なく承認 (§5.3, §9.1): `needsApprovalForOrderSelfModification() = true`。
   承認者は Activity 直下→所属 Activity、Order 直下→親 Order (`resolveSelfModificationApprover` / `resolveRequestApprover`) で全体仕様 §5.3 通り。
-- Task の親子と依存分離 (§6.1 相当): `Dependencies.kt` + V69 で親子 FK と依存テーブルを分離。
+- Task の親子と依存分離 (§6.1 相当): `Dependencies.kt` + V74 で親子 FK と依存テーブルを分離。
 - Message トポロジー (§7.1〜§7.2): `canSendMessage` + `resolveMessageRelation` が Network 型 (Activity) / ドメイン限定 (Order) / ツリー型 (Task) を実装。
   Order→子 Task 送信は全体仕様の設計案注記 (※) 通りに存置し、双方向成立用とする。
 - Perm 分類 (§8.1〜§8.2): `ExecPerm` / `DomainBindPerm` / `ScopedBindPerm` を型分離。Activity/Order は `BindPermHolder` のみ、Task は `ExecPermHolder` のみ。
@@ -403,7 +403,7 @@
 
 ### 乖離・暫定 (全体仕様 §19 に対応)
 
-- Task の改変権限・Revision・子への Exec 委譲: 確定・実装済み (2026-12-09、V71、`TASK_TO_CHILD_EXEC`)。
+- Task の改変権限・Revision・子への Exec 委譲: 確定・実装済み (2026-12-09、V79、`TASK_TO_CHILD_EXEC`)。
   残る未確定は Domain/Scoped 間の割り当て規則の詳細と、Task への Bind Perm 付与の要否 (現方針は付与しない) のみ。
 - ライフサイクル: Task は確定・実装済み (2026-12-09。最新の実行イベントを反映、再実行で再開)。
   Activity / Order も確定・実装済み (2026-12-10。状態遷移表を `checkActivityStatusTransition` / `checkOrderStatusTransition` で強制)。
@@ -418,7 +418,7 @@
 - 権限失効の実行中 Run への反映: 確定・実装済み (2026-12-09)。巻き戻しで権限を失った Task の RUNNING の Run を CANCELLED で閉じる。
   残る未確定は実行基盤 (exkes) 側の強制停止連携のみ (hierarchy Run は状態遷移のみで、外部プロセスの kill は行わない)。
 - 技術スタック: 全体仕様案の Spring Boot / React / NATS JetStream に対し、実装は Ktor / Compose Multiplatform Wasm / ai-scheduler 駆動。
-  MariaDB + Flyway・OIDC・Kubernetes・OpenBao/Qorynth 方針は一致。テーブル名は `hierarchy_*` prefix 付きで §15 案を具体化 (V68・V69・V70)。
+  MariaDB + Flyway・OIDC・Kubernetes・OpenBao/Qorynth 方針は一致。テーブル名は `hierarchy_*` prefix 付きで §15 案を具体化 (V73・V74・V78)。
 - UI: 全体仕様 §13 の Control Center 構想に対し、現状は最小 UI + API 先行。対応付け・差分は `19-control-center-ui.md` に維持し、本書では重複させない。
 - Operation 種類: `noop` / `manual` / `polling` / `reactive` / `Custom` を定義し、未知・未配線は fail-closed で拒否する。
   polling の `intervalSeconds` は作成・更新時に検証する (5〜3600 の整数。2026-12-09 に確定)。

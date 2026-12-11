@@ -151,3 +151,17 @@ URL 追加案 (hash、16 §3 の流儀):
 受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、Budget レイヤー、Canvas ノードの直接操作。
 複数 Workspace の名前管理は範囲外（単一 Workspace の復元のみ）。
 `wasmJsBrowserTest` は当該マシンでは karma が Chrome を捕捉できず失敗する（環境要因。jvmTest は緑）。
+
+## 8. 実サーバでの確認 (2026-12-09, wt/control-center-ui)
+
+- worktree に主 checkout の hierarchy バックエンド (core/hierarchy、app の stores/routes/mcp、V73/V74) を取り込んで
+  `:kivra-app:installDist` し、`scripts/compose-ui-crawl` の手順 (§A) で実サーバ検証した。作業 DIR は分離 (`/tmp/opencode/kivra-local-wt`)。
+- activities 巡回 (自作 `crawl-activities.mjs`): `#/activities`・Activity 詳細 (親子)・Order 詳細・Task 詳細・不正 id の 6 画面で
+  `pageErrors=0`、`apiFailures=0`。唯一の console エラーは favicon 404 (既知ノイズ)。
+- 書き込みフロー (API): Activity/Order/Task/Message の作成、改変の申請→照会→承認→適用→履歴を通した。
+  Order の title が変わり revision が 0→1 になること、履歴に REQUESTED→APPROVED→APPLIED が残ることを確認。
+  承認者不一致は 403 (`not_approver`)、Task→Activity の送信は 400 (`message_not_permitted`, fail-closed)。
+  照会の id 抽出は JSON パースで行うこと (`sed` の greedy マッチでは末尾の nested id を拾う)。
+- 既存画面の回帰巡回 (`crawl.mjs` 全画面): 新規失敗なし。`proj-dashboard` の `/api/.../chat` 404×2 は
+  チャットセッション未作成の正常応答 (シード対象外) で、本差分の範囲外。
+- 権限の出し分けは UX のみ (`CallerPermissions`、ORDER_MANAGE 相当)。最終判定はサーバー。

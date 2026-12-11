@@ -1,12 +1,15 @@
 package net.kigawa.kivra.routes
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -23,7 +26,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import net.kigawa.kivra.auth.AssigneeAccess
+import net.kigawa.kivra.auth.AssigneeLookup
+import net.kigawa.kivra.auth.PermissionMode
+import net.kigawa.kivra.auth.PermissionService
+import net.kigawa.kivra.auth.Role
+import net.kigawa.kivra.auth.RolesDefault
 import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.db.TestDb
+import net.kigawa.kivra.db.newDbStore
 import net.kigawa.kivra.modelgateway.AcknowledgeResult
 import net.kigawa.kivra.modelgateway.AcknowledgeUnpriced
 import net.kigawa.kivra.modelgateway.BudgetAmount
@@ -81,6 +93,64 @@ private fun validBody(key: String, actual: String? = "600", extra: String = ""):
 }
 
 class BudgetAdminRoutesTest {
+    @Test
+    fun `editing the daily budget requires identity permission and same origin JSON`() = TestDb().use { db ->
+        testApplication {
+            val store = newDbStore(db, Clock.systemUTC(), daily = "100")
+            val lookup = object : AssigneeLookup {
+                override fun accessOf(ownerKey: String) =
+                    AssigneeAccess(if (ownerKey == "alice") Role.OPERATOR else Role.VIEWER, active = true)
+            }
+            val guard = PermissionGuard(PermissionService(PermissionMode.ENFORCE, RolesDefault.NONE, null, null, lookup))
+            application {
+                install(ContentNegotiation) { json() }
+                routing { configureBudgetAdminRoutes(store, headerIdentity, operatorView = store, guard = guard) }
+            }
+
+            suspend fun statusFor(operator: String): HttpResponse = client.get("/api/admin/budget/status") {
+                header("X-Test-Operator", operator)
+            }
+            val viewerStatus = statusFor("viewer")
+            assertEquals(HttpStatusCode.OK, viewerStatus.status)
+            assertFalse(viewerStatus.bodyAsText().contains("canEditDailyLimit"))
+            assertTrue(statusFor("alice").bodyAsText().contains(""""canEditDailyLimit":true"""))
+
+            val valid = """{"dailyLimitJpy":"500"}"""
+            suspend fun edit(
+                method: HttpMethod,
+                operator: String? = "alice",
+                body: String = if (method == HttpMethod.Put) valid else "{}",
+                fetchSite: String? = null,
+            ) = client.request("/api/admin/budget/daily") {
+                this.method = method
+                contentType(ContentType.Application.Json)
+                operator?.let { header("X-Test-Operator", it) }
+                fetchSite?.let { header("Sec-Fetch-Site", it) }
+                setBody(body)
+            }
+
+            for (method in listOf(HttpMethod.Put, HttpMethod.Delete)) {
+                assertEquals(HttpStatusCode.Unauthorized, edit(method, operator = null).status)
+                assertEquals(HttpStatusCode.Forbidden, edit(method, operator = "viewer").status)
+                assertEquals(HttpStatusCode.Forbidden, edit(method, fetchSite = "cross-site").status)
+            }
+            val invalidBodies = listOf(
+                "not json", "{}", """{"dailyLimitJpy":500}""", """{"dailyLimitJpy":null}""",
+            ) + listOf("0", "-1", "1.5", "1e2", "1000000000000").map { """{"dailyLimitJpy":"$it"}""" }
+            for (body in invalidBodies) {
+                assertEquals(HttpStatusCode.BadRequest, edit(HttpMethod.Put, body = body).status, body)
+            }
+            assertEquals("env", store.operatorStatus().dailyLimitSource)
+
+            assertEquals(HttpStatusCode.OK, edit(HttpMethod.Put).status)
+            assertEquals("db", store.operatorStatus().dailyLimitSource)
+            assertEquals(BigDecimal("500"), store.operatorStatus().daily?.limitJpy)
+            assertEquals(HttpStatusCode.OK, edit(HttpMethod.Delete).status)
+            assertEquals("env", store.operatorStatus().dailyLimitSource)
+            assertEquals(BigDecimal("100"), store.operatorStatus().daily?.limitJpy)
+        }
+    }
+
     @Test
     fun `without an identity (KIVRA_AUTH_MODE unset) no route is registered (fail closed)`() = testApplication {
         setUp(controllerWithUnpriced("k1"), identity = null)

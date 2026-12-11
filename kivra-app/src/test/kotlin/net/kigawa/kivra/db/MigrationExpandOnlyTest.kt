@@ -105,6 +105,9 @@ class MigrationExpandOnlyTest {
             "V66:DROP (ALTER TABLE SELFDEV_INCIDENT_ISSUES DROP CONSTRAINT CK_SELFDEV_INCIDENT_ISSUES_CODE)" to
                 "V66 replaces the incident code CHECK with one that accepts every value the old one did and adds MAIN_CI_RED (ADR 0030). " +
                 "An old Writer never writes MAIN_CI_RED, so its rows pass the new CHECK as they passed the old one. No Contract step is needed.",
+            "V68:DROP (ALTER TABLE SELFDEV_INCIDENT_ISSUES DROP CONSTRAINT CK_SELFDEV_INCIDENT_ISSUES_CODE)" to
+                "V68 replaces the incident code CHECK with one that accepts every value V66 accepted and adds FX_EXPIRED (ADR 0033). " +
+                "An old Writer never writes FX_EXPIRED, so its rows pass the new CHECK as they passed the old one. No Contract step is needed.",
             "V2:ADD NOT NULL development_runs.completion_mode" to
                 "NOT NULL without DEFAULT. A pre-V2 Writer INSERT into development_runs does not name this column, so on MariaDB " +
                 "(strict mode) it fails with ERROR 1364 once V2 is applied. The old Writer must be drained before V2, or the column " +
@@ -185,30 +188,30 @@ class MigrationExpandOnlyTest {
             "V58:DROP (ALTER TABLE SELFDEV_ORDERS DROP CONSTRAINT CK_SELFDEV_ORDERS_POLICY)" to
                 "V58 replaces the policy length CHECK with a wider one (1 to 8000). An old Writer writes 1 to 2000 characters, so its rows " +
                     "pass the new CHECK as they passed the old one. No Contract step is needed.",
-            // V75 (P4c c5): the order loop's tables are dropped and the survivors detached. The data was mirrored to hierarchy_* by V74;
+            // V83 (P4c c5): the order loop's tables are dropped and the survivors detached. The data was mirrored to hierarchy_* by V82;
             // the order code was deleted in the same change, so no Writer targets these tables anymore. The c4 backup restores them.
-            "V75:DROP (ALTER TABLE SELFDEV_TASKS DROP CONSTRAINT FK_SELFDEV_TASKS_ORDER)" to
-                "V75 detaches selfdev_tasks from the dropped selfdev_orders (P4c c5). No Writer references the order tables anymore.",
-            "V75:DROP (ALTER TABLE SELFDEV_TASKS DROP INDEX UX_SELFDEV_TASKS_ORDER_CYCLE)" to
-                "V75 drops the unique index on the detached order columns (P4c c5).",
-            "V75:DROP (ALTER TABLE SELFDEV_TASKS DROP INDEX IX_SELFDEV_TASKS_ORDER)" to
-                "V75 drops the index on the detached order column (P4c c5).",
-            "V75:DROP (ALTER TABLE SELFDEV_TASKS DROP COLUMN ORDER_ID)" to
-                "V75 drops selfdev_tasks.order_id (P4c c5). The hierarchy mirror (V74) carries the order links now.",
-            "V75:DROP (ALTER TABLE SELFDEV_TASKS DROP COLUMN CYCLE_NO)" to
-                "V75 drops selfdev_tasks.cycle_no (P4c c5). The hierarchy mirror (V74) carries the cycle links now.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_SPLIT_PROPOSALS)" to
-                "V75 drops selfdev_order_split_proposals (P4c c5). Mirrored to hierarchy_* by V74.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_ASSIGNMENTS)" to
-                "V75 drops selfdev_order_assignments (P4c c5). Mirrored to hierarchy_* by V74.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_CYCLE_SPEND)" to
-                "V75 drops selfdev_order_cycle_spend (P4c c5). Mirrored to hierarchy_* by V74.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_STOP_REQUESTS)" to
-                "V75 drops selfdev_order_stop_requests (P4c c5). Mirrored to hierarchy_* by V74.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_EVENTS)" to
-                "V75 drops selfdev_order_events (P4c c5). Mirrored to hierarchy_* by V74.",
-            "V75:DROP (DROP TABLE IF EXISTS SELFDEV_ORDERS)" to
-                "V75 drops selfdev_orders (P4c c5). Mirrored to hierarchy_* by V74.",
+            "V83:DROP (ALTER TABLE SELFDEV_TASKS DROP CONSTRAINT FK_SELFDEV_TASKS_ORDER)" to
+                "V83 detaches selfdev_tasks from the dropped selfdev_orders (P4c c5). No Writer references the order tables anymore.",
+            "V83:DROP (ALTER TABLE SELFDEV_TASKS DROP INDEX UX_SELFDEV_TASKS_ORDER_CYCLE)" to
+                "V83 drops the unique index on the detached order columns (P4c c5).",
+            "V83:DROP (ALTER TABLE SELFDEV_TASKS DROP INDEX IX_SELFDEV_TASKS_ORDER)" to
+                "V83 drops the index on the detached order column (P4c c5).",
+            "V83:DROP (ALTER TABLE SELFDEV_TASKS DROP COLUMN ORDER_ID)" to
+                "V83 drops selfdev_tasks.order_id (P4c c5). The hierarchy mirror (V82) carries the order links now.",
+            "V83:DROP (ALTER TABLE SELFDEV_TASKS DROP COLUMN CYCLE_NO)" to
+                "V83 drops selfdev_tasks.cycle_no (P4c c5). The hierarchy mirror (V82) carries the cycle links now.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_SPLIT_PROPOSALS)" to
+                "V83 drops selfdev_order_split_proposals (P4c c5). Mirrored to hierarchy_* by V82.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_ASSIGNMENTS)" to
+                "V83 drops selfdev_order_assignments (P4c c5). Mirrored to hierarchy_* by V82.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_CYCLE_SPEND)" to
+                "V83 drops selfdev_order_cycle_spend (P4c c5). Mirrored to hierarchy_* by V82.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_STOP_REQUESTS)" to
+                "V83 drops selfdev_order_stop_requests (P4c c5). Mirrored to hierarchy_* by V82.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDER_EVENTS)" to
+                "V83 drops selfdev_order_events (P4c c5). Mirrored to hierarchy_* by V82.",
+            "V83:DROP (DROP TABLE IF EXISTS SELFDEV_ORDERS)" to
+                "V83 drops selfdev_orders (P4c c5). Mirrored to hierarchy_* by V82.",
         )
     }
 }

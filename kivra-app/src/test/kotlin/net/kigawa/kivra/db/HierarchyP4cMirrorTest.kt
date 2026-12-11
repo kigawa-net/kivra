@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * P4c c4 (V74): selfdev_orders → hierarchy mirror Orders.
+ * P4c c4 (V82): selfdev_orders → hierarchy mirror Orders.
  * Applies the migration file's statements onto sample current orders and
  * checks the P4b mapping (statuses, parent linkage, project Activities,
  * STOP_REQUESTED modification). Re-running changes nothing.
@@ -24,8 +24,8 @@ class HierarchyP4cMirrorTest {
         }
     }
 
-    private fun applyV74(db: TestDb) {
-        val sql = javaClass.getResource("/db/migration/V74__hierarchy_p4c_mirror.sql")!!.readText()
+    private fun applyV82(db: TestDb) {
+        val sql = javaClass.getResource("/db/migration/V82__hierarchy_p4c_mirror.sql")!!.readText()
         runSql(db, sql)
     }
 
@@ -76,8 +76,8 @@ class HierarchyP4cMirrorTest {
     }
 
     @Test
-    fun `v74 mirrors orders with the p4b mapping and is re-runnable`() =
-        TestDb({ ds -> migrateOnly(ds, *((1..21) + (23..29) + (31..74)).toList().toIntArray()) }).use { db ->
+    fun `v82 mirrors orders with the p4b mapping and is re-runnable`() =
+        TestDb({ ds -> migrateOnly(ds, *((1..21) + (23..29) + (31..81)).toList().toIntArray()) }).use { db ->
             val project = ProjectRepository(db.database, clock).create("P1", null).projectId
         val r1 = "01P4C00000000000000000001"
         val r2 = "01P4C00000000000000000002"
@@ -88,7 +88,7 @@ class HierarchyP4cMirrorTest {
         insertOrder(db, r2, null, 0, null, "STOPPED", null)
         insertOrder(db, r3, null, 0, null, "PAUSED", project)
 
-        applyV74(db)
+        applyV82(db)
 
         assertEquals("IN_PROGRESS", cell(db, "SELECT status FROM hierarchy_orders WHERE id = 'p4c-mirror-$r1'"))
         assertEquals("IN_PROGRESS", cell(db, "SELECT status FROM hierarchy_orders WHERE id = 'p4c-mirror-$c1'"))
@@ -127,7 +127,7 @@ class HierarchyP4cMirrorTest {
 
         val mirrors = count(db, "SELECT COUNT(*) FROM hierarchy_orders WHERE id LIKE 'p4c-mirror-%'")
         val mods = count(db, "SELECT COUNT(*) FROM hierarchy_modification_requests WHERE id LIKE 'p4c-stopmod-%'")
-        applyV74(db)
+        applyV82(db)
         assertEquals(mirrors, count(db, "SELECT COUNT(*) FROM hierarchy_orders WHERE id LIKE 'p4c-mirror-%'"))
         assertEquals(mods, count(db, "SELECT COUNT(*) FROM hierarchy_modification_requests WHERE id LIKE 'p4c-stopmod-%'"))
         assertTrue(mirrors == 4 && mods == 1)

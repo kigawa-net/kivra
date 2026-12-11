@@ -35,7 +35,6 @@ class PermissionsTest {
     private val table: Map<Permission, String> = mapOf(
         Permission.READ to "YYYYYY",
         Permission.READ_TEXT to "YYNNNN",
-        Permission.GOAL_STOP to "YYNNNN",
         Permission.ORDER_MANAGE to "YYNNNN",
         Permission.ORDER_ASSIGN to "YYNNNN",
         Permission.STOP_REQUEST to "YYYYNN",
@@ -176,21 +175,28 @@ class PermissionsTest {
     }
 
     @Test
-    fun `the env AI principal is an AI whatever the store says`() {
+    fun `the AI principal follows the store, and the env key grants nothing by itself`() {
+        // bound to an ADMIN assignee: the store decides, ADMIN (the env key is the seed only)
         val s = svc(PermissionMode.ENFORCE, Fake(mapOf(ai to AssigneeAccess(Role.ADMIN, true))))
         val a = s.access(ai, true)
-        assertEquals(Role.AI, a.role)
-        assertEquals(AccessSource.ENV_AI_CONFLICT, a.source)
-        assertFalse(allowed(s, ai, Permission.ORDER_MANAGE))
-        assertFalse(allowed(s, ai, Permission.BUDGET_OVERRIDE))
-        assertTrue(allowed(s, ai, Permission.SPEND_START))
-        // matching role: no conflict; disabled or unbound: still AI
+        assertEquals(Role.ADMIN, a.role)
+        assertEquals(AccessSource.ASSIGNEE, a.source)
+        assertTrue(allowed(s, ai, Permission.ORDER_MANAGE))
+        // bound to an AI assignee: AI, from the store
+        val s2 = svc(PermissionMode.ENFORCE, Fake(mapOf(ai to AssigneeAccess(Role.AI, true))))
+        val a2 = s2.access(ai, true)
+        assertEquals(Role.AI, a2.role)
+        assertEquals(AccessSource.ASSIGNEE, a2.source)
+        assertFalse(allowed(s2, ai, Permission.ORDER_MANAGE))
+        assertFalse(allowed(s2, ai, Permission.BUDGET_OVERRIDE))
+        assertTrue(allowed(s2, ai, Permission.SPEND_START))
+        // disabled: refused like any disabled assignee
         assertEquals(
-            AccessSource.ENV_AI,
-            svc(PermissionMode.ENFORCE, Fake(mapOf(ai to AssigneeAccess(Role.AI, true)))).access(ai, true).source,
+            AccessSource.ASSIGNEE_DISABLED,
+            svc(PermissionMode.ENFORCE, Fake(mapOf(ai to AssigneeAccess(Role.AI, false)))).access(ai, true).source,
         )
-        assertEquals(Role.AI, svc(PermissionMode.ENFORCE, Fake(mapOf(ai to AssigneeAccess(Role.AI, false)))).access(ai, true).role)
-        assertEquals(Role.AI, svc(PermissionMode.ENFORCE).access(ai, true).role)
+        // unbound: the default, like anyone else
+        assertEquals(AccessSource.LEGACY_DEFAULT, svc(PermissionMode.ENFORCE, Fake()).access(ai, true).source)
     }
 
     @Test
@@ -201,7 +207,7 @@ class PermissionsTest {
             assertEquals(AccessSource.LOOKUP_FAILED, a.source)
             for (p in Permission.entries) assertFalse(allowed(s, human, p))
         }
-        assertEquals(Role.AI, svc(PermissionMode.ENFORCE, Fake(fail = true)).access(ai, true).role)
+        assertEquals(AccessSource.LOOKUP_FAILED, svc(PermissionMode.ENFORCE, Fake(fail = true)).access(ai, true).source)
     }
 
     @Test

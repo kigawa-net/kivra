@@ -130,10 +130,10 @@ data class ApiProject(
 )
 
 /**
- * `GET /api/selfdev/goals` element = server `TaskSummaryResponse` (a goal is a task in the V40 model).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskSummaryResponse` (a task of the cycle tree; the former goal).
  */
 @Serializable
-data class ApiGoal(
+data class ApiTask(
     val taskId: String,
     val title: String,
     val state: String,
@@ -147,15 +147,134 @@ data class ApiGoal(
     val attempts: Int,
     val createdAt: String,
     val updatedAt: String,
+    val projectId: String? = null,
 )
 
 /**
- * `GET /api/selfdev/goals/{id}` = server `TaskDetailResponse`: the goal ([task]) and its body (the plan text, null when empty).
+ * `GET /api/selfdev/tasks/{id}` = server `TaskDetailResponse`: the task ([task]) and its body (null when empty).
  */
 @Serializable
-data class ApiGoalDetail(
-    val task: ApiGoal,
+data class ApiTaskDetail(
+    val task: ApiTask,
     val body: String? = null,
+)
+
+/**
+ * `GET /api/selfdev/orders/{id}` = server `OrderDetailResponse`. The server's title and policy are not listed: the old UI does not
+ * show them on this screen either.
+ */
+@Serializable
+data class ApiOrderDetail(
+    val order: ApiOrder,
+    val pendingStopRequest: ApiStopRequest? = null,
+    /** 進行中の周の状態(2026-11-11 に追加)。周が無い(`currentGoalId` が null)ときと、古いサーバーでは null。 */
+    val currentCycle: ApiCurrentCycle? = null,
+)
+
+/**
+ * server `CurrentCycleResponse`。`currentGoalId` が指す Task の状態。[taskMissing] が true なら、その ID の Task が無い
+ * (V40 で消えた旧 Goal)ので、[taskState] と [taskReason] は null。
+ */
+@Serializable
+data class ApiCurrentCycle(
+    val taskId: String,
+    val taskState: String? = null,
+    val taskReason: String? = null,
+    val taskMissing: Boolean = false,
+)
+
+/**
+ * `GET /api/selfdev/orders/{id}/split-proposals` element = server `SplitProposalResponse` (ADR 0015 追補 2026-11-22, PR2). [title] and [instruction]
+ * are the Planner's text: shown as plain text only. [createdChildOrderId] is set once the proposal is APPROVED.
+ */
+@Serializable
+data class ApiSplitProposal(
+    val proposalId: String,
+    val planId: String,
+    val ordinal: Int,
+    val title: String,
+    val instruction: String,
+    val maxCycles: Int,
+    val state: String,
+    val createdAt: String,
+    val createdChildOrderId: String? = null,
+)
+
+/** `GET /api/selfdev/orders/{id}/cycles` element = server `CycleResponse`. [goalId] is the goal the cycle started. */
+@Serializable
+data class ApiOrderCycle(
+    val cycleNo: Int,
+    val goalId: String,
+    val goalState: String,
+    val stateReason: String? = null,
+    val createdAt: String,
+)
+
+/**
+ * `GET /api/selfdev/orders` element = server `OrderSummaryResponse`. The summary has no title (the detail view has it).
+ * Amounts are whole yen as JSON numbers.
+ */
+@Serializable
+data class ApiOrder(
+    val orderId: String,
+    val parentOrderId: String? = null,
+    val depth: Int,
+    val state: String,
+    val stateReason: String? = null,
+    val cyclesStarted: Int,
+    val maxCycles: Int,
+    val currentGoalId: String? = null,
+    val consecutiveFailedCycles: Int,
+    val expiresAt: String,
+    val version: Long,
+    val createdAt: String,
+    val updatedAt: String,
+    val orderBudgetJpy: Long,
+    val allocatedJpy: Long,
+    val childCount: Int,
+    val spentJpy: Long,
+    val cycleBudgetJpy: Long,
+    val remainingJpy: Long,
+    /** Null means unassigned to a project. */
+    val projectId: String? = null,
+    val assigneeId: String? = null,
+    val assignedAt: String? = null,
+)
+
+/**
+ * `GET /api/selfdev/stop-requests?state=PENDING` element = server `StopRequestResponse`. These are the approvals of the
+ * old UI's approval page. [digest] is shown to the root approver only (null otherwise).
+ */
+@Serializable
+data class ApiStopRequest(
+    val requestId: String,
+    val orderId: String,
+    val requesterKind: String,
+    val reasonCode: String,
+    val state: String,
+    val orderVersion: Long,
+    val digest: String? = null,
+    val expiresAt: String,
+    val createdAt: String,
+    val targetIsRoot: Boolean,
+)
+
+/**
+ * `GET /api/projects/{id}/requests` element = server `TaskRequestResponse` (ADR 0025). The requester sees its own requests;
+ * a decider also sees the PENDING ones of the others ([requestedBy] is set only then). [runId] is set once an approval created
+ * the Run. [decisionNote] is the rejecter's reason.
+ */
+@Serializable
+data class ApiTaskRequest(
+    val requestId: String,
+    val projectId: String,
+    val title: String,
+    val state: String,
+    val createdAt: String,
+    val decidedAt: String? = null,
+    val decisionNote: String? = null,
+    val runId: String? = null,
+    val requestedBy: String? = null,
 )
 
 /**
@@ -196,6 +315,8 @@ data class ApiBudget(
     val dailyCommittedJpy: String? = null,
     val dailyReservedJpy: String? = null,
     val dailyRemainingJpy: String? = null,
+    val dailyLimitSource: String = if (dailyLimitJpy == null) "none" else "env",
+    val canEditDailyLimit: Boolean = false,
 ) {
     val limitValue: Double? get() = limitJpy.toDoubleOrNull()
 
@@ -206,6 +327,9 @@ data class ApiBudget(
         return committed + reserved
     }
 }
+
+@Serializable
+data class SetDailyLimitRequest(val dailyLimitJpy: String)
 
 @Serializable
 data class ApiBudgetPaths(val api: ApiBudgetPathAmount, val cli: ApiBudgetPathAmount)
@@ -231,6 +355,8 @@ data class ApiUnpricedReservation(
 @Serializable
 data class ApiAssignee(
     val assigneeId: String,
+    /** The worker id (ADR 0033 stage 2 parallel naming). Absent on old payloads. */
+    val workerId: String? = null,
     val displayName: String,
     val role: String,
     val state: String,
@@ -239,223 +365,7 @@ data class ApiAssignee(
     val activeTokenCount: Int,
     /** Null means unassigned to a project. */
     val projectId: String? = null,
-)
-
-/** Hierarchy Activity (server `HierarchyActivityJson`)。binds は表示専用。 */
-@Serializable
-data class ApiHierarchyActivity(
-    val id: String,
-    val parentId: String? = null,
-    val type: String,
-    val name: String,
-    val description: String,
-    val operationKind: String,
-    val operationConfig: Map<String, String> = emptyMap(),
-    val revision: Long,
-    val status: String,
-    val domainBinds: List<ApiHierarchyPerm> = emptyList(),
-    val scopedBinds: List<ApiHierarchyPerm> = emptyList(),
-    /** 所属プロジェクト (ULID)。null は無所属。 */
-    val projectId: String? = null,
-    /** P3: 活動予算への参照 (V73)。 */
-    val budgetIds: List<String> = emptyList(),
-)
-
-/** Hierarchy Order (server `HierarchyOrderJson`)。 */
-@Serializable
-data class ApiHierarchyOrder(
-    val id: String,
-    val activityId: String,
-    val parentId: String? = null,
-    val title: String,
-    val description: String,
-    val revision: Long,
-    val status: String,
-    val domainBinds: List<ApiHierarchyPerm> = emptyList(),
-    val scopedBinds: List<ApiHierarchyPerm> = emptyList(),
-)
-
-/** Hierarchy Task (server `HierarchyTaskJson`)。 */
-@Serializable
-data class ApiHierarchyTask(
-    val id: String,
-    val orderId: String,
-    val parentId: String? = null,
-    val title: String,
-    val description: String,
-    val revision: Long = 0,
-    val status: String,
-    val execPerms: List<ApiHierarchyPerm> = emptyList(),
-)
-
-@Serializable
-data class ApiHierarchyPerm(
-    val resource: String,
-    val actions: List<String>,
-    val constraints: List<String> = emptyList(),
-)
-
-/** Hierarchy TaskRun (server `HierarchyRunJson`)。 */
-@Serializable
-data class ApiHierarchyRun(
-    val id: String,
-    val taskId: String,
-    val status: String,
-    val createdAt: String,
-)
-
-/** Hierarchy Artifact (server `HierarchyArtifactJson`)。名前のみ返す。 */
-@Serializable
-data class ApiHierarchyArtifact(
-    val id: String,
-    val taskRunId: String,
-    val name: String,
-    val createdAt: String,
-)
-
-/** Hierarchy Modification (server `ModificationJson`)。承認キュー表示用。 */
-@Serializable
-data class ApiHierarchyModification(
-    val id: String,
-    val target: ApiHierarchyEntityRef,
-    val requester: ApiHierarchyEntityRef,
-    val approver: ApiHierarchyEntityRef,
-    val expectedRevision: Long,
-    val status: String,
-    val modificationKind: String = "UPDATE",
-    val targetPath: String = "",
-    val newValue: String = "",
-    val reason: String = "",
-)
-
-@Serializable
-data class ApiHierarchyModificationRevision(
-    val seq: Long,
-    val fromStatus: String,
-    val toStatus: String,
-    val at: String,
-)
-
-/** Hierarchy 依存関係 (server `HierarchyDependencyList`)。 */
-@Serializable
-data class ApiHierarchyDependencyList(
-    val dependsOn: List<String> = emptyList(),
-    val dependents: List<String> = emptyList(),
-)
-
-/** Hierarchy 割当記録 (server `HierarchyBindingJson`)。付与元・割当種別・権限集合。 */
-@Serializable
-data class ApiHierarchyBinding(
-    val granter: ApiHierarchyEntityRef,
-    val assignment: String,
-    val execPerms: List<ApiHierarchyPerm> = emptyList(),
-)
-
-/** Hierarchy 失効結果 (server `HierarchyRevokeResponse`)。 */
-@Serializable
-data class ApiHierarchyRevokeResult(
-    val revoked: Int = 0,
-    val stripped: List<ApiHierarchyEntityRef> = emptyList(),
-    val cancelledRuns: List<String> = emptyList(),
-)
-
-/** Hierarchy 受領応答 (server `HierarchyAckResponse`)。 */
-@Serializable
-data class ApiHierarchyAck(val id: String, val status: String)
-
-/** Hierarchy Budget (server `HierarchyBudgetJson`)。金額は最小通貨単位の整数。 */
-@Serializable
-data class ApiHierarchyBudget(
-    val id: String,
-    val activityId: String,
-    val limitMinor: Long,
-    val currency: String,
-    val period: String,
-    val policy: List<String> = emptyList(),
-    val revision: Long,
-)
-
-/** Hierarchy 予算割当 (server `HierarchyAllocationJson`)。 */
-@Serializable
-data class ApiHierarchyBudgetAllocation(
-    val id: String,
-    val parentActivityId: String,
-    val childActivityId: String,
-    val amountMinor: Long,
-    val currency: String,
-    val period: String,
-)
-
-/** Hierarchy 予算予約 (server `HierarchyReservationJson`)。 */
-@Serializable
-data class ApiHierarchyBudgetReservation(
-    val id: String,
-    val activityId: String,
-    val executorKind: String,
-    val executorId: String,
-    val estimatedMinor: Long,
-    val currency: String,
-    val expiresAt: String,
-)
-
-/** Hierarchy コスト記録 (server `HierarchyCostEntryJson`)。追記のみ。 */
-@Serializable
-data class ApiHierarchyCostEntry(
-    val id: String,
-    val activityId: String,
-    val executorKind: String,
-    val executorId: String,
-    val costType: String,
-    val amountMinor: Long,
-    val currency: String,
-    val createdAt: String,
-)
-
-/** Hierarchy 追加予算申請 (server `HierarchyBudgetRequestJson`)。 */
-@Serializable
-data class ApiHierarchyBudgetRequest(
-    val id: String,
-    val activityId: String,
-    val budgetId: String,
-    val amountMinor: Long,
-    val currency: String,
-    val reason: String,
-    val status: String,
-)
-
-/** Hierarchy 予算集計 (server `HierarchyBudgetSummaryJson`)。 */
-@Serializable
-data class ApiHierarchyBudgetSummary(
-    val budgetId: String,
-    val activityId: String,
-    val period: String,
-    val currency: String,
-    val limitMinor: Long,
-    val allocatedMinor: Long,
-    val reservedMinor: Long,
-    val consumedMinor: Long,
-    val availableMinor: Long,
-)
-
-/** Hierarchy 予算概況 (server `HierarchyBudgetOverviewJson`)。Graph の Budget レイヤー用。 */
-@Serializable
-data class ApiHierarchyBudgetOverview(
-    val summaries: List<ApiHierarchyBudgetSummary> = emptyList(),
-    val allocations: List<ApiHierarchyBudgetAllocation> = emptyList(),
-)
-
-/** Hierarchy Message (server `MessageJson`). content は運用者にだけ返す想定。 */
-@Serializable
-data class ApiHierarchyMessage(
-    val id: String,
-    val sender: ApiHierarchyEntityRef,
-    val recipient: ApiHierarchyEntityRef,
-    val type: String,
-    val content: String,
-    val conversationId: String,
-    val replyToId: String? = null,
-    val createdAt: String,
-)
-
-@Serializable
-data class ApiHierarchyEntityRef(val kind: String, val id: String)
+) {
+    /** The worker-basis identity (ADR 0033 stage 2): the worker id when the server sends one, else the assignee id. */
+    val workerRef: String get() = workerId ?: assigneeId
+}

@@ -29,6 +29,17 @@ sealed class GitHubAuth {
     }
 }
 
+/** Which forge the self-development worker writes to. Forgejo is the canonical forge of this deployment; GitHub is kept for compatibility. */
+enum class SelfDevForge { GITHUB, FORGEJO }
+
+/**
+ * Forgejo (Gitea API) settings. [apiBase] ends at the API root (for example `https://git.kigawa.net/api/v1`). [botUserId] is the Gitea
+ * user id of the pull request author. [toString] never shows the token.
+ */
+class ForgejoSettings(val token: Secret, val apiBase: String, val botUserId: Secret) {
+    override fun toString(): String = "ForgejoSettings(apiBase=$apiBase, token=***)"
+}
+
 /**
  * Anthropic Workload Identity Federation settings (ADR 0008 part 7). The IDs are not secret, but they are held in [Secret] so a
  * settings dump cannot print them. [identityTokenFile] is a path to the projected ServiceAccount token; it is read at exchange time,
@@ -74,7 +85,10 @@ class SelfDevSettings private constructor(
     val anthropicApiKeyEnvVar: String?,
     /** Present only when [enabled] and Workload Identity Federation is used. */
     val anthropicWif: AnthropicWifSettings?,
-    /** Present only when [enabled]. The GitHub user id that must have opened a merged pull request (the App bot or the PAT owner). */
+    /**
+     * Present only when [enabled]. The forge user id that must have opened a merged pull request: the GitHub App bot / PAT owner, or the
+     * Forgejo bot user. The field keeps its GitHub-era name so callers do not change.
+     */
     val githubBotUserId: Secret?,
     /** Present only when [enabled]. */
     val modelRegistryPath: String?,
@@ -87,10 +101,20 @@ class SelfDevSettings private constructor(
     /** `KIVRA_SELFDEV_PR_REBASE_MAX_READS_PER_TICK` (issue #351). Read only when [prRebaseEnabled]. */
     val prRebaseMaxReadsPerTick: Int = PrRebaseSettings.DEFAULT_MAX_READS_PER_TICK,
     /**
+     * `KIVRA_SELFDEV_PR_REBASE_UPDATE_MARKER` (ADR 0014 addendum U-11 option A). On by default when [prRebaseEnabled]: a verified re-bind also
+     * moves the pull request's `kivra-head-sha:` marker, so the Run stays eligible for the automatic merge. Off: the marker stays, and the
+     * Run is refused with HEAD_MISMATCH.
+     */
+    val prRebaseMarkerUpdateEnabled: Boolean = true,
+    /**
      * `KIVRA_SELFDEV_PR_ABANDON_CLOSE_ENABLED` (ADR 0008 追補 2026-11-18). Off by default: a timed-out pull request is left open, as before.
      * Read only when [enabled].
      */
     val prAbandonCloseEnabled: Boolean = false,
+    /** `KIVRA_SELFDEV_FORGE`: `github` (default) or `forgejo`. */
+    val forge: SelfDevForge = SelfDevForge.GITHUB,
+    /** Present only when [enabled] and [forge] is [SelfDevForge.FORGEJO]. */
+    val forgejo: ForgejoSettings? = null,
 ) {
     override fun toString(): String = "SelfDevSettings(enabled=$enabled)"
 
@@ -105,6 +129,9 @@ class SelfDevSettings private constructor(
 
         /** The GitHub read budget of one tick for the pull request branch update (issue #351). Read only when the update is on. */
         const val ENV_PR_REBASE_MAX_READS_PER_TICK = "KIVRA_SELFDEV_PR_REBASE_MAX_READS_PER_TICK"
+
+        /** Moves the `kivra-head-sha:` marker on a re-bind (ADR 0014 addendum U-11 option A). On by default. */
+        const val ENV_PR_REBASE_UPDATE_MARKER = "KIVRA_SELFDEV_PR_REBASE_UPDATE_MARKER"
         const val ENV_TARGET_REPO = "KIVRA_SELFDEV_TARGET_REPO"
         const val ENV_BASE_BRANCH = "KIVRA_SELFDEV_BASE_BRANCH"
         const val ENV_GITHUB_TOKEN = "KIVRA_SELFDEV_GITHUB_TOKEN"
@@ -120,6 +147,19 @@ class SelfDevSettings private constructor(
         const val ENV_ANTHROPIC_WORKSPACE_ID = "KIVRA_SELFDEV_ANTHROPIC_WORKSPACE_ID"
         /** The GitHub user id of the pull request author (the App bot, or the PAT owner). A positive integer, required when enabled. */
         const val ENV_GITHUB_APP_BOT_USER_ID = "KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID"
+        /** The forge to write to: `github` (the default) or `forgejo`. */
+        const val ENV_FORGE = "KIVRA_SELFDEV_FORGE"
+
+        /** A Forgejo token with write access to the target repository. Required when [ENV_FORGE] is `forgejo`. */
+        const val ENV_FORGEJO_TOKEN = "KIVRA_SELFDEV_FORGEJO_TOKEN"
+
+        /** The Forgejo API root. Defaults to `https://git.kigawa.net/api/v1`. */
+        const val ENV_FORGEJO_API_BASE = "KIVRA_SELFDEV_FORGEJO_API_BASE"
+
+        /** The Forgejo user id of the bot that opens the pull requests. Falls back to [ENV_GITHUB_APP_BOT_USER_ID]. */
+        const val ENV_FORGEJO_BOT_USER_ID = "KIVRA_SELFDEV_FORGEJO_BOT_USER_ID"
+
+        const val DEFAULT_FORGEJO_API_BASE = "https://git.kigawa.net/api/v1"
         const val ENV_MODEL_REGISTRY_PATH = "KIVRA_SELFDEV_MODEL_REGISTRY_PATH"
         const val ENV_CONTEXT_PREFIXES = "KIVRA_SELFDEV_CONTEXT_PREFIXES"
         const val ENV_MAX_CONTEXT_FILE_BYTES = "KIVRA_SELFDEV_MAX_CONTEXT_FILE_BYTES"
@@ -172,9 +212,11 @@ class SelfDevSettings private constructor(
 
             val repo = parseRepo(env[ENV_TARGET_REPO]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_TARGET_REPO)
             val baseBranch = env[ENV_BASE_BRANCH]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_BASE_BRANCH
-            val auth = githubAuth(env)
+            val forge = forge(env)
+            val auth = if (forge == SelfDevForge.GITHUB) githubAuth(env) else null
             val wif = anthropicAuth(env)
-            val botUserId = botUserId(env)
+            val botUserId = botUserId(env, forge)
+            val forgejo = if (forge == SelfDevForge.FORGEJO) forgejoSettings(env, botUserId) else null
             val registry = required(env, ENV_MODEL_REGISTRY_PATH)
             val fx = FxConfig.fromEnv(env)
             check(fx.usdJpyRate != null && fx.fxAsOf != null) {
@@ -226,8 +268,35 @@ class SelfDevSettings private constructor(
                 fx = fx,
                 prRebaseEnabled = prRebase,
                 prRebaseMaxReadsPerTick = if (prRebase) prRebaseMaxReadsPerTick(env) else PrRebaseSettings.DEFAULT_MAX_READS_PER_TICK,
+                prRebaseMarkerUpdateEnabled = prRebase && prRebaseMarkerUpdateEnabled(env),
                 prAbandonCloseEnabled = prAbandonCloseEnabled(env),
+                forge = forge,
+                forgejo = forgejo,
             )
+        }
+
+        /** `KIVRA_SELFDEV_FORGE`: `github` (the default, kept for compatibility) or `forgejo`. The message names the variable. */
+        private fun forge(env: Map<String, String>): SelfDevForge =
+            when (val raw = env[ENV_FORGE]?.trim()?.takeIf { it.isNotEmpty() } ?: "github") {
+                "github" -> SelfDevForge.GITHUB
+                "forgejo" -> SelfDevForge.FORGEJO
+                else -> throw IllegalStateException("$ENV_FORGE must be github or forgejo")
+            }
+
+        /** The Forgejo token and API base. The failure messages name the variables, never the values. */
+        private fun forgejoSettings(env: Map<String, String>, botUserId: String): ForgejoSettings {
+            val token = required(env, ENV_FORGEJO_TOKEN)
+            val apiBase = env[ENV_FORGEJO_API_BASE]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FORGEJO_API_BASE
+            val uri = try {
+                java.net.URI(apiBase)
+            } catch (_: Exception) {
+                throw IllegalStateException("$ENV_FORGEJO_API_BASE is not a valid URL")
+            }
+            check(
+                uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+                    uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null,
+            ) { "$ENV_FORGEJO_API_BASE must be an HTTPS URL without credentials, query or fragment" }
+            return ForgejoSettings(Secret(token), apiBase, Secret(botUserId))
         }
 
         /** The message names the variable, never the value. */
@@ -243,6 +312,13 @@ class SelfDevSettings private constructor(
                 null, "", "false" -> false
                 "true" -> true
                 else -> throw IllegalStateException("$ENV_PR_REBASE_ENABLED must be true or false")
+            }
+
+        private fun prRebaseMarkerUpdateEnabled(env: Map<String, String>): Boolean =
+            when (env[ENV_PR_REBASE_UPDATE_MARKER]?.trim()) {
+                null, "", "true" -> true
+                "false" -> false
+                else -> throw IllegalStateException("$ENV_PR_REBASE_UPDATE_MARKER must be true or false")
             }
 
         /** The per-tick read budget of the pull request branch update. The message names the variable, never the value. */
@@ -299,11 +375,17 @@ class SelfDevSettings private constructor(
             return GitHubAuth.App(appId, installationId, Secret(pem))
         }
 
-        /** The PR author id. Validated as a positive decimal integer; the message names the variable, never the value. */
-        private fun botUserId(env: Map<String, String>): String {
-            val raw = required(env, ENV_GITHUB_APP_BOT_USER_ID)
+        /**
+         * The PR author id. Validated as a positive decimal integer; the message names the variable, never the value. In Forgejo mode
+         * `KIVRA_SELFDEV_FORGEJO_BOT_USER_ID` is preferred, with the GitHub-era variable as the shared fallback.
+         */
+        private fun botUserId(env: Map<String, String>, forge: SelfDevForge): String {
+            val name = if (forge == SelfDevForge.FORGEJO) ENV_FORGEJO_BOT_USER_ID else ENV_GITHUB_APP_BOT_USER_ID
+            val raw = env[name]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: env[ENV_GITHUB_APP_BOT_USER_ID]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: throw IllegalStateException("$name is required when $ENV_ENABLED=true")
             check(raw.all { it in '0'..'9' } && (raw.toLongOrNull() ?: 0L) > 0) {
-                "$ENV_GITHUB_APP_BOT_USER_ID must be a positive integer"
+                "$name must be a positive integer"
             }
             return raw
         }

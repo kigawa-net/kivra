@@ -27,6 +27,15 @@ fun roleHeaderOf(me: ApiMe?): RoleHeader? {
 }
 
 /**
+ * 保留中の承認の件数の表示(ヘッダーのリンクとサイドナビのバッジ)。件数が読めていない([count] が null)ときは出さない。
+ * ヘッダーは 1 件以上のときだけ出す(旧 UI の header-approvals)。バッジは 0 でも出す(旧 UI の nav-approvals-badge)。
+ */
+fun headerApprovalsText(count: Int?): String? = if (count == null || count < 1) null else "承認待ち $count 件"
+
+/** サイドナビの承認のバッジの文言。件数が読めていないときは null(バッジを出さない)。 */
+fun approvalsBadgeText(count: Int?): String? = count?.toString()
+
+/**
  * API の結果でサイドナビの項目を出すか(権限は別: [CallerPermissions.navVisible])。旧 UI の renderNav と同じ条件:
  * - 開発目標・order: 自律運転が有効なときだけ(旧 UI は自律運転が無効なら一覧ごと隠す)。
  * - 承認: 自律運転が有効で、承認の一覧が読めたとき(読めない・403・503 は件数が null)。
@@ -37,8 +46,10 @@ fun navVisibleForSections(
     destination: NavDestination,
     autopilot: AutopilotAvailability,
     budgetVisible: Boolean,
+    approvalsPending: Int?,
 ): Boolean = when (destination) {
-    NavDestination.Goals -> autopilot == AutopilotAvailability.ENABLED
+    NavDestination.Orders -> autopilot == AutopilotAvailability.ENABLED
+    NavDestination.Approvals -> autopilot == AutopilotAvailability.ENABLED && approvalsPending != null
     // 予算(全体の予算・FX と、プロジェクトの予算)は運用者だけが読める。
     NavDestination.Budget, NavDestination.ProjectBudget -> budgetVisible
     else -> true

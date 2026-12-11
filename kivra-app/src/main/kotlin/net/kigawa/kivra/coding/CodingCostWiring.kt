@@ -28,8 +28,15 @@ fun buildCodingCostLedger(
     budget: DbBudgetStore,
     tenantScope: String,
     database: Database,
+    /** The rate in force, swapped by the automatic refresher. Null keeps the env only (the previous behaviour). */
+    fxRates: net.kigawa.kivra.modelgateway.FxRates? = null,
 ): DbCodingCostLedger {
-    val converter = CostConverter(FxConfig.fromEnv(env))
+    val seed = fxRates?.current() ?: FxConfig.fromEnv(env)
+    val converter = if (fxRates != null) {
+        CostConverter(seed, configProvider = { fxRates.current() })
+    } else {
+        CostConverter(seed)
+    }
     val registry = env[SelfDevSettings.ENV_MODEL_REGISTRY_PATH]?.trim()?.takeIf { it.isNotEmpty() }?.let { loadRegistry(it) }
     return DbCodingCostLedger(
         budget = budget,

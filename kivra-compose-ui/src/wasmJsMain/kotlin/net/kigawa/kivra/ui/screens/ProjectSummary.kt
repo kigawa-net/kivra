@@ -29,6 +29,13 @@ internal data class ProjectSummary(
  */
 internal suspend fun loadProjectSummary(projectId: String): ProjectSummary {
     if (isUnassigned(projectId)) return loadUnassignedSummary()
+    val approvals = try {
+        unavailableAsEmpty { ApiClient.getApprovals(projectId) }.size
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
     val dashboard = try {
         loadProjectDashboard(projectId)
     } catch (e: CancellationException) {
@@ -37,7 +44,7 @@ internal suspend fun loadProjectSummary(projectId: String): ProjectSummary {
         null
     }
     return ProjectSummary(
-        approvals = null,
+        approvals = approvals,
         running = dashboard?.let { runningCountOf(it.tasks.byState) },
         attention = dashboard?.let { attentionRunCountOf(it.tasks.byState) },
         budget = dashboard?.budget,
@@ -57,17 +64,24 @@ private suspend fun loadUnassignedSummary(): ProjectSummary {
     } catch (e: Exception) {
         null
     }
-    val goals = try {
-        unavailableAsEmpty { ApiClient.getGoals(UNASSIGNED_PROJECT_ID) }.size
+    val approvals = try {
+        unavailableAsEmpty { ApiClient.getApprovals(UNASSIGNED_PROJECT_ID) }.size
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+    val orders = try {
+        unavailableAsEmpty { ApiClient.getOrders(UNASSIGNED_PROJECT_ID) }.size
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         null
     }
     val byState = runs?.groupingBy { it.state }?.eachCount()?.mapValues { it.value.toLong() }
-    val counts = listOf(runs?.size, goals)
+    val counts = listOf(runs?.size, approvals, orders)
     return ProjectSummary(
-        approvals = null,
+        approvals = approvals,
         running = byState?.let { runningCountOf(it) },
         attention = byState?.let { attentionRunCountOf(it) },
         budget = null,

@@ -10,12 +10,14 @@ class PermissionRulesTest {
 
     // サーバーの ROLE_PERMISSIONS(auth/Permissions.kt)と同じ組み立て。
     private val readOnly = listOf("READ")
-    private val approver = listOf("READ", "STOP_REQUEST", "STOP_DECIDE")
-    private val ai = listOf("READ", "STOP_REQUEST", "SPEND_START")
+    private val approver = listOf("READ", "STOP_REQUEST", "STOP_DECIDE", "REQUEST_DECIDE")
+    private val ai = listOf("READ", "STOP_REQUEST", "SPEND_START", "REQUEST_SUBMIT")
     private val operator = listOf(
-        "READ", "READ_TEXT", "GOAL_STOP", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
+        "READ", "READ_TEXT", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
+        "REQUEST_SUBMIT",
     )
-    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE")
+    // サーバーの ADMIN は OPERATOR に STOP_DECIDE / ASSIGNEE_MANAGE / REQUEST_DECIDE を足したもの。
+    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE", "REQUEST_DECIDE")
 
     private fun me(mode: String, permissions: List<String>, role: String = "OPERATOR") = ApiMe(mode, role, permissions)
 
@@ -60,7 +62,6 @@ class PermissionRulesTest {
     fun enforcedViewerSeesNoWriteButtons() {
         val viewer = enforced(readOnly)
         assertFalse(viewer.can(GatedOperation.APPROVE_GOAL))
-        assertFalse(viewer.can(GatedOperation.STOP_GOAL))
         assertFalse(viewer.can(GatedOperation.RELEASE_RUN))
         assertFalse(viewer.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertFalse(viewer.can(GatedOperation.SUBMIT_TASK))
@@ -83,7 +84,6 @@ class PermissionRulesTest {
     fun aiCanSubmitButNotStopOrRelease() {
         val p = enforced(ai)
         assertTrue(p.can(GatedOperation.SUBMIT_TASK))
-        assertFalse(p.can(GatedOperation.STOP_GOAL))
         assertFalse(p.can(GatedOperation.RELEASE_RUN))
         assertFalse(p.can(GatedOperation.CREATE_PROJECT))
     }
@@ -92,7 +92,6 @@ class PermissionRulesTest {
     fun operatorHasEveryRemainingOperation() {
         val p = enforced(operator)
         assertTrue(p.can(GatedOperation.APPROVE_GOAL))
-        assertTrue(p.can(GatedOperation.STOP_GOAL))
         assertTrue(p.can(GatedOperation.RELEASE_RUN))
         assertTrue(p.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertTrue(p.can(GatedOperation.SUBMIT_TASK))
@@ -120,11 +119,23 @@ class PermissionRulesTest {
     fun everyOperationNeedsTheNamedPermission() {
         // 対応表: 同じ権限を要する操作が、app.js と サーバーの規則どおりに並ぶ。
         assertEquals(SelfDevPermission.GOAL_WRITE, GatedOperation.APPROVE_GOAL.permission)
-        assertEquals(SelfDevPermission.GOAL_STOP, GatedOperation.STOP_GOAL.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.RELEASE_RUN.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.ACKNOWLEDGE_BUDGET.permission)
         assertEquals(SelfDevPermission.SPEND_START, GatedOperation.SUBMIT_TASK.permission)
         assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.CREATE_PROJECT.permission)
         assertEquals(SelfDevPermission.READ_TEXT, GatedOperation.READ_MEMORY.permission)
+    }
+
+    @Test
+    fun taskRequestsAreGatedByTheirOwnPermissions() {
+        // ADR 0025: 依頼は REQUEST_SUBMIT、判断は REQUEST_DECIDE。依頼した人が自分で承認はできない(サーバーが 403)。
+        assertEquals(SelfDevPermission.REQUEST_SUBMIT, GatedOperation.SUBMIT_TASK_REQUEST.permission)
+        assertEquals(SelfDevPermission.REQUEST_DECIDE, GatedOperation.DECIDE_TASK_REQUEST.permission)
+        val submitter = enforced(listOf("READ", "REQUEST_SUBMIT"))
+        assertTrue(submitter.can(GatedOperation.SUBMIT_TASK_REQUEST))
+        assertFalse(submitter.can(GatedOperation.DECIDE_TASK_REQUEST))
+        val decider = enforced(listOf("READ", "REQUEST_DECIDE"))
+        assertTrue(decider.can(GatedOperation.DECIDE_TASK_REQUEST))
+        assertFalse(decider.can(GatedOperation.SUBMIT_TASK_REQUEST))
     }
 }

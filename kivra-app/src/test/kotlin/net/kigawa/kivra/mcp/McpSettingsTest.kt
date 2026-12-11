@@ -9,13 +9,13 @@ import kotlin.test.assertTrue
 
 class McpSettingsTest {
     /**
-     * Fails if any MCP variable other than the switch is read. Used for the off case. The write switch (ADR 0013 section 5) and the Goal
+     * Fails if any MCP variable other than the switch is read. Used for the off case. The write switch (ADR 0013 section 5) and the Task
      * switches (ADR 0019 S1) are the exceptions: they are read while the endpoint is off only to refuse `true`.
      */
     private class TrapEnv(private val base: Map<String, String>) : Map<String, String> by base {
         override fun get(key: String): String? {
             val allowedWhileOff = setOf(
-                McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_GOAL_READ_ENABLED, McpSettings.ENV_GOAL_STOP_ENABLED, McpSettings.ENV_GOAL_SUBMIT_ENABLED, McpSettings.ENV_GOAL_TEXT_ENABLED,
+                McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_TASK_READ_ENABLED, McpSettings.ENV_TASK_STOP_ENABLED, McpSettings.ENV_TASK_SUBMIT_ENABLED, McpSettings.ENV_TASK_TEXT_ENABLED,
                 McpSettings.ENV_HIERARCHY_ENABLED, McpSettings.ENV_HIERARCHY_TEXT_ENABLED,
             )
             if ((key.startsWith("KIVRA_MCP_") || key == McpSettings.ENV_AGENT_ROLE) && key !in allowedWhileOff) {
@@ -146,13 +146,13 @@ class McpSettingsTest {
     }
 
     @Test
-    fun `the goal title switch defaults to off, and needs the endpoint and the goal read switch`() {
-        assertFalse(McpSettings.fromEnv(enabledEnv).goalTextEnabled)
-        val on = McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_GOAL_READ_ENABLED to "true") + (McpSettings.ENV_GOAL_TEXT_ENABLED to "true"))
-        assertTrue(on.goalTextEnabled)
-        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_GOAL_TEXT_ENABLED to "true")) }
-        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_GOAL_TEXT_ENABLED to "true")) }
-        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_GOAL_TEXT_ENABLED to "yes")) }
+    fun `the task title switch defaults to off, and needs the endpoint and the task read switch`() {
+        assertFalse(McpSettings.fromEnv(enabledEnv).taskTextEnabled)
+        val on = McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_TASK_READ_ENABLED to "true") + (McpSettings.ENV_TASK_TEXT_ENABLED to "true"))
+        assertTrue(on.taskTextEnabled)
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_TASK_TEXT_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_TASK_TEXT_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_TASK_TEXT_ENABLED to "yes")) }
     }
 
     @Test

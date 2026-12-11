@@ -18,7 +18,7 @@
 5. 依頼はプロジェクト(ADR 0022)の配下に置く。パスは `/api/projects/{projectId}/requests` で、`projectId` は ULID(`[0-9A-Z]{26}`)でなければ 404、存在しないプロジェクトも 404。作成・読み取り・承認・却下・取消のどれも、まず役割を(プロジェクト指定なしで)確認し、プロジェクトを解決したあと、そのプロジェクトでの役割を `checkInProject` で確認する(停止要求と同じ 2 回の permit)。本文に `projectId` を書くときはパスと一致しなければならず、違えば 400 `PROJECT_MISMATCH`。ほかのプロジェクトの依頼は 404。`task_requests.project_id` は CHAR(26) NOT NULL で `projects` への FK、索引は `(project_id, state, created_at)`。承認で作る Run の扱いは変えない。
 6. 応答に承認者の識別子は出さない。監査の行は承認者のオーナーキーの SHA-256 先頭 12 桁(`actor_ref`)だけを持つ。
 7. 却下の理由は任意で、500 文字以内の自由記述として依頼の行に保存する。ログと監査の行には出さない。
-8. 件数の上限は設けない(未決事項)。
+8. 件数の上限は設ける(追補 2026-12-08 で解消: 依頼者×プロジェクトで 20。当初は設けない案だった)。
 
 ## 決定
 
@@ -60,7 +60,7 @@
 
 採らなかった案: (a) から (c) を 1 つのトランザクションにする。`submitTask` は自分のトランザクションを開いて Run と監査を書くため、呼び出し側のトランザクションに参加させるには `submitTask` の書き換えが要る。今回は既存の冪等性に頼る。
 
-既知の限界: 依頼者が Task API で `request:` で始まるキーを使うと、(b) の冪等キーと衝突しうる。そこで Task API は `request:` で始まるキーを 400 で拒否する(予約の接頭辞)。ほかの投入口(MCP、自己開発の API)は、この予約をまだ持たない。衝突は依頼者自身の依頼にしか影響しないが、その場合 (b) は 409 になり、依頼は `APPROVED` で `run_id` が NULL のまま残る。その行は監査に見える。解消は手作業になる(未決事項)。
+既知の限界: 依頼者が Task API で `request:` で始まるキーを使うと、(b) の冪等キーと衝突しうる。そこで `request:` の予約は Run を作る全ての投入口で拒否する(追補 2026-12-08 で未決事項を解消: Task API に加え、自己開発の投入、MCP の `kivra_selfdev_start`、autopilot のタスク投入も 400 / -32602。チャット/MCP の依頼作成は `task_requests` 表の名前空間のため対象外)。
 
 ### 4. 権限
 
@@ -106,8 +106,42 @@
 - プロジェクトへの所属と読み取り範囲(ADR 0022 の PR-D に倣う)。
 - 通知(承認待ちの依頼の知らせ)。
 
-## 未決事項
+## 未決事項(すべて追補で解消済み)
 
-- 承認待ちの依頼の件数上限。依頼者ごとに上限を置くか。
-- `request:` の予約を、ほかの投入口(MCP、自己開発の API、`SelfDevGoalRoutes`)にも広げるか。現状は Task API だけ。
-- 「`APPROVED` で `run_id` が NULL のまま」の行を、運用者が再実行する手段(今は同じ承認の再送だけ)。
+- 承認待ちの依頼の件数上限。依頼者ごとに上限を置くか。→ 追補 2026-12-08 で解消(依頼者×プロジェクトで 20)。
+- `request:` の予約を、ほかの投入口(MCP、自己開発の API、`SelfDevGoalRoutes`)にも広げるか。現状は Task API だけ。→ 追補 2026-12-08 で解消(Run を作る全投入口に拡大)。
+- 「`APPROVED` で `run_id` が NULL のまま」の行を、運用者が再実行する手段(今は同じ承認の再送だけ)。→ 追補 2026-12-08 で解消(手段は承認の再送のまま、判断者の一覧と UI に再試行を追加)。
+
+## 追補 2026-12-07: Compose UI と MCP ツール(後続の 2 つ)
+
+- **Compose UI**: 承認画面(`#/projects/<id>/approvals`)の下に「Task への依頼」の節を追加した(`TaskRequestsSection.kt`)。一覧・作成・承認・却下(理由は任意)・自分の依頼の取り消し。UI の出し分けは `SelfDevPermission.REQUEST_SUBMIT` / `REQUEST_DECIDE` と `GatedOperation.SUBMIT_TASK_REQUEST` / `DECIDE_TASK_REQUEST`。off / shadow のときは何も隠さない(サーバーが判定する)。承認・却下は「判断者から見た他人の依頼」(`requestedBy != null`)だけ、取り消しは自分の依頼だけに出す(REST の `showRequester` と同じ規則)。
+- **MCP ツール**(`McpRequestTools.kt`): `kivra_task_request_submit`(作成)と `kivra_task_request_list`(一覧)。どちらもスコープ `kivra.selfdev.request`、権限は送信が `REQUEST_SUBMIT`、一覧が `READ`(dispatcher が判定する)。登録は REST の依頼ルートと同じ条件(Task API が有効なとき)で、送信だけは MCP の書き込みスイッチに従う(`write = false` の一覧は常に出る)。トークンのスコープは `TOKEN_ROLE_SCOPES` の AI に `SCOPE_SELFDEV_REQUEST` を足した(既定のトークン発行で AI が依頼を作れるようにするため)。一覧は**呼び出し元自身の依頼だけ**を返す(他者の依頼の見え方は REST ルートと UI に残す)。タイトルは `safeTaskTitle` を通し、`untrusted` と固定の注意書きを付ける。
+- チャットツールは未実装(後続のまま)。
+
+## 追補 2026-12-07: チャットツール(後続の 3 つ目)
+
+- **チャットツール**(`ChatTool.REQUEST_SUBMIT` と `ChatTool.REQUEST_LIST`)。プロジェクトのチャットの AI が、メッセージを送った運用者の principal で依頼を作り、自分の依頼の一覧を読む。
+- 作成は即時実行(`IMMEDIATE`): 依頼自体は安全で可逆であり(`CANCELLED` にできる)、Run ができるのは人間の承認を経てから。却下・承認は UI と REST ルートに残し、チャットは作らない。一覧は読み取り(`READ`)。
+- 作成の出し分けは `needsOrderManage = true`(運用者のみ) + `serves()` の `REQUEST_SUBMIT` 判定(REST と同じ権限)。一覧は読み取り権限があれば出る。どちらも依頼の repository が無い(Task API が無効)ときは出ない。
+- 引数は `title`(200 文字、1 行)と `idempotency_key`(1〜128 文字、モデルが毎回新しく作る)のみ。`ChatToolArguments` の厳密な検査に従い、余計なキーは拒否される。
+- `ChatToolDeps.requests` を `Application.kt` で `taskApiIdentity?.let { TaskRequestRepository(database) }` と配線した(REST の依頼ルートと同じ条件)。
+
+## 追補 2026-12-08: `request:` 予約の拡大(未決事項の解消)
+
+- 未決事項「`request:` の予約を、ほかの投入口にも広げるか」を解消した。予約の接頭辞を持つ冪等キーは、Run を作る全ての投入口で 400 / -32602 になる。
+- 対象は `runs.submitTask` にキーを渡す全ての経路: Task API(`POST /api/tasks`、従来どおり)、自己開発の投入(`POST /api/selfdev/tasks`)、MCP の `kivra_selfdev_start`、autopilot のタスク投入(`POST /api/projects/{id}/tasks`)。後者は dispatcher がタスクのキーを Run のキーに流用するため、タスクの時点で拒否する。
+- 対象外: チャットの `request_submit` と MCP の `kivra_task_request_submit` は `task_requests` 表の名前空間で、Run のキーと衝突しない。承認自体は予約キーで Run を作る(作る側であり、拒否しない)。
+
+## 追補 2026-12-08: 承認待ちの件数上限(未決事項の解消)
+
+- 未決事項「承認待ちの依頼の件数上限」を解消した。1 人の依頼者が 1 プロジェクトに持てる `PENDING` は `DEFAULT_MAX_PENDING_PER_REQUESTER`(20)まで。
+- 数え方は「(プロジェクト, 依頼者, PENDING)」で、再送と競合は枠を取らず、承認・却下・取消で空く。条件付き INSERT ではなく、同一トランザクション内の数え上げで判定する(同時投入で少し超えることはある)。
+- 上限を超えた新規作成は `TooManyPendingRequestsException` になる。REST は 429、MCP は `TOO_MANY_PENDING` の拒否、チャットは `TOO_MANY_PENDING` の失敗。既存の一覧・承認・却下・取消は変わらない。
+- 20 は人間には十分に余裕があり、暴走ループだけを止める値。依頼の用途が広がって足りなくなったら、コンストラクタ引数 `maxPendingPerRequester` で変える(環境変数の設定化は、そのときに行う)。
+
+## 追補 2026-12-08: stuck 行の運用者再実行(未決事項の解消)
+
+- 未決事項「`APPROVED` で `run_id` が NULL のままの行を、運用者が再実行する手段」を解消した。手段は「承認の再送」(既存の `NotPending` 経路)で、変えていない。変えたのは可視性と UI。
+- これまで判断者の一覧は「自分の行 + 他人の `PENDING`」だけで、他人の stuck 行は ID を知らないと辿れなかった。`list()` の判断者向け条件に「他人の `APPROVED` かつ `run_id` が NULL」を足した。リンク済みの `APPROVED` は出さない(要るのは未完了の行だけ)。
+- 承認済みかどうかにかかわらず、依頼者本人は再送できない(`decide` の自己承認禁止は状態を見ない)。stuck 行の完成は判断者の仕事のまま。
+- UI の承認画面: 判断者から見た他人の stuck 行に「Run を作り直す」ボタンを出す(既存の承認 API の再送)。自分の stuck 行には、判断者に再送を頼む旨の文言を出す。

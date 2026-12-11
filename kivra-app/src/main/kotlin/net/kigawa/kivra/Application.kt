@@ -42,10 +42,8 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevAssigneeTokenRepository
 import net.kigawa.kivra.db.SelfDevAutopilotControlRepository
-// SelfDevGoalRepository removed in V40
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-// SelfDevPlanRepository removed in V40
 import net.kigawa.kivra.db.NoPrMergeAuthority
 import net.kigawa.kivra.db.OutboxRepository
 import net.kigawa.kivra.db.ProjectRepository
@@ -80,20 +78,20 @@ import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
 import net.kigawa.kivra.routes.configureProjectRoutes
+import net.kigawa.kivra.routes.configureClaudeAccountRoutes
 import net.kigawa.kivra.routes.configureRunViewRoutes
 import net.kigawa.kivra.routes.configureScheduleCallbackRoutes
 import net.kigawa.kivra.routes.PermissionGuard
-import net.kigawa.kivra.routes.SelfDevGoalRouteDeps
+import net.kigawa.kivra.routes.SelfDevAutopilotRouteDeps
+import net.kigawa.kivra.routes.configureSelfDevAutopilotRoutes
 import net.kigawa.kivra.routes.configureSelfDevAdminRoutes
 import net.kigawa.kivra.routes.SelfDevMemoryRouteDeps
-import net.kigawa.kivra.routes.configureSelfDevGoalRoutes
 import net.kigawa.kivra.routes.configureSelfDevMemoryRoutes
 import net.kigawa.kivra.routes.SelfDevAssigneeRouteDeps
 import net.kigawa.kivra.routes.configureSelfDevAssigneeRoutes
 import net.kigawa.kivra.routes.requiredAgentRole
 import net.kigawa.kivra.routes.configureSelfDevRoutes
 import net.kigawa.kivra.routes.configureOidcSessionRoutes
-// AutoStopDeps removed in V40
 import net.kigawa.kivra.selfdev.AutopilotDispatcher
 import net.kigawa.kivra.selfdev.RolesSettings
 import net.kigawa.kivra.selfdev.bootstrapRolesIfEnabled
@@ -200,6 +198,10 @@ internal fun Application.appModule(env: Map<String, String>) {
     // area, never a source of truth, and never goes to recl.
     val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
     val projectRepo = ProjectRepository(database, java.time.Clock.systemUTC())
+    // The named Claude accounts an operator registers from the settings screen (V68, ADR 0010 追補 9). The proxy fetches them
+    // through the agent API; the environment seed (KIVRA_CLAUDE_ACCOUNTS) stays a read-only choice.
+    val claudeAccountRepo = net.kigawa.kivra.db.ClaudeAccountRepository(database, java.time.Clock.systemUTC())
+    val claudeAccountCatalog = net.kigawa.kivra.db.ClaudeAccountCatalog(claudeAccountRepo, claudeAccounts.available)
     val budgetConfig = BudgetConfig.from(environment.config)
     val budgetStore = DbBudgetStore(database, budgetConfig.tenantId, budgetConfig.tenantLimit(), dailyLimit = budgetConfig.dailyLimit())
     // The automatic release of unpriced reservations (ADR 0003 追補 2026-11-15). Off unless KIVRA_BUDGET_UNPRICED_AUTO_RELEASE_ENABLED=true;
@@ -211,15 +213,22 @@ internal fun Application.appModule(env: Map<String, String>) {
     val orphanAutoRelease = if (selfDevSettings.enabled) net.kigawa.kivra.config.SelfDevOrphanAutoReleaseSettings.fromEnv(env) else null
     // Built only when the agent API is enabled. Nothing about the coding runtime is created otherwise. It is shared by the agent API
     // routes and, with KIVRA_SELFDEV_RUNTIME=cli, by the self-development runner (ADR 0010).
+    // The FX rate in force (design 13 B2). The automatic refresher (KIVRA_FX_REFRESH_ENABLED) swaps it once a day; until then
+    // the env value is used, and an env change still wins while it is the newer one. Read only when a USD path is on.
+    val fxRates = if (agentApiSettings.auth != null || selfDevSettings.enabled) {
+        fxSettingsForWarning(env)?.let { net.kigawa.kivra.modelgateway.FxRates(it) }
+    } else {
+        null
+    }
     val codingResults = DbCodingResultStore(database)
     val codingService = agentApiSettings.auth?.let {
         CodingRuntimeService(
-            attempts = CodingAttemptRepository(database, audit = audit),
-            runs = DbCodingRunPort(runs, SqlLeaseStore(database)),
+            attempts = CodingAttemptRepository(database, audit = audit, workers = net.kigawa.kivra.db.WorkerRepository(database)),
+            runs = DbCodingRunPort(runs, SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))),
             results = codingResults,
             tasks = CodingTaskSource { run -> run.taskTitle },
             cost = buildCodingCostLedger(
-                env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database,
+                env, agentApiSettings.attemptReserveUsd, budgetStore, budgetConfig.tenantId, database, fxRates,
             ),
             projectClaudeAccount = projectRepo::claudeAccount,
             // The reference-data block of the run (design #6 section 5.3), kept by the Orchestrator at admission. It is DATA: the
@@ -277,9 +286,12 @@ internal fun Application.appModule(env: Map<String, String>) {
             assigneeRepo?.let { AssigneeStoreLookup(it) },
             projects = if (rolesSettings.projectMode == PermissionMode.OFF) null else ProjectMemberStore(database),
         ),
+        // The worker kind shadows the AI decision (ADR 0033 stage 2): mismatches are logged, the roles still decide.
+        // With the roles off the guard reads nothing.
+        workerKindOf = if (rolesSettings.mode == PermissionMode.OFF) null else net.kigawa.kivra.db.WorkerRepository(database)::findKindByOwnerKey,
     )
     // The autopilot's operator API (ADR 0011 section 1). Registered with the Task API identity, so the OIDC operator role is required. Its
-    // agent-role setting is read only while the autopilot is enabled. Every goal endpoint answers 503 while it is disabled.
+    // agent-role setting is read only while the autopilot is enabled.
     val operatorVerifier = if (taskApiIdentity != null) {
         resolveOperatorVerifier(env, if (autopilotSettings.enabled) requiredAgentRole(env) else null)
     } else {
@@ -294,14 +306,15 @@ internal fun Application.appModule(env: Map<String, String>) {
             tokens = assigneeRepo?.let { SelfDevAssigneeTokenRepository(database) },
             oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
             projects = projectRepo,
+            workers = assigneeRepo?.let { net.kigawa.kivra.db.WorkerRepository(database) },
         )
     }
     // The autopilot's operator API (ADR 0011) on the Task model (V40), registered with the operator check like the memory and order routes.
     // While the autopilot is disabled, every endpoint answers 503 AUTOPILOT_DISABLED.
     // The autopilot dispatcher is built below (it needs the orders); the status route reads it through this holder.
     val autopilotDispatcherHolder = arrayOfNulls<AutopilotDispatcher>(1)
-    val goalRoutes = operatorVerifier?.let { verifier ->
-        SelfDevGoalRouteDeps(
+    val autopilotRoutes = operatorVerifier?.let { verifier ->
+        SelfDevAutopilotRouteDeps(
             operators = verifier,
             autopilot = autopilotSettings,
             targetRepo = selfDevSettings.config?.repo?.let { "${it.owner}/${it.repo}" },
@@ -350,6 +363,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             memory = memoryRepo,
             // The repository reads (ADR 0023 追補 7): only while self-development is on (its GitHub reader and context rules).
             repo = selfDevParts?.chatRepo,
+            // The request tools of ADR 0025 exist while the Task API answers (the same condition as the REST request routes).
+            requests = taskApiIdentity?.let { TaskRequestRepository(database) },
         )
     }
     // Goal tools over MCP temporarily removed pending Task model migration (V40)
@@ -406,6 +421,8 @@ internal fun Application.appModule(env: Map<String, String>) {
         tokenAuth = if (rolesSettings.mode == PermissionMode.OFF) null else McpTokenAuth.forDatabase(database, rolesSettings.mode),
         selfDevEnabled = selfDevSettings.enabled, maxActiveSelfDev = selfDevSettings.maxActiveRuns, projects = projectRepo,
         aiPrincipal = aiPrincipal,
+        // The request tools of ADR 0025 exist while the Task API answers (the same condition as the REST request routes).
+        requests = taskApiIdentity?.let { TaskRequestRepository(database) },
         hierarchy = if (mcpSettings.hierarchyEnabled) McpHierarchyDeps(
             hierarchyActivityManager,
             hierarchyOrderManager,
@@ -427,7 +444,6 @@ internal fun Application.appModule(env: Map<String, String>) {
         ) else null,
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
-        // Goal tools temporarily removed pending Task model migration (V40)
     )
     // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
     val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(
@@ -477,7 +493,24 @@ internal fun Application.appModule(env: Map<String, String>) {
     // The FX expiry warning (daily). FX is read only when a USD path is on (the agent API or self-development, which need the rate);
     // otherwise nothing is read and nothing is started.
     val fxSettings = if (agentApiSettings.auth != null || selfDevSettings.enabled) fxSettingsForWarning(env) else null
-    fxSettings?.let { FxExpiryWatcher(it).start(this) }
+    // The expiry warning reads the rate in force, so it sees the automatic refresher's updates.
+    fxSettings?.let {
+        FxExpiryWatcher(it, configProvider = { fxRates?.current() ?: it }).start(this)
+        // The automatic refresh (KIVRA_FX_REFRESH_ENABLED). Off by default: it changes where the USD rate comes from. It loads
+        // the newest stored rate first, then fetches at startup and once per interval. A failure leaves the env value in force.
+        val refresh = net.kigawa.kivra.fx.FxRefreshSettings.fromEnv(env)
+        if (refresh.enabled && fxRates != null) {
+            val refresher = net.kigawa.kivra.fx.FxRateRefresher(
+                envConfig = it,
+                store = net.kigawa.kivra.fx.DbFxRateStore(database),
+                rates = fxRates,
+                source = net.kigawa.kivra.fx.FrankfurterFxQuoteSource(),
+                interval = refresh.interval,
+            )
+            refresher.loadStored()
+            refresher.start(this)
+        }
+    }
     // Built only when the autopilot is enabled (ADR 0011 section 5). Its monthly-budget check reads the same store as the coding ledger.
     autopilotSettings.config?.let { autopilot ->
         val dispatcher = AutopilotDispatcher(
@@ -504,7 +537,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     // The auto-recovery worker: periodically recovers RETRY_WAITING runs and reconciles UNKNOWN operations.
     // Always started so that stuck runs can recover even without the agent API.
     run {
-        val leaseStore = SqlLeaseStore(database)
+        val leaseStore = SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))
         val journalRepo = net.kigawa.kivra.db.OperationJournalRepository(
             database,
             net.kigawa.kivra.db.NoOpTrustedEvidenceAuthority,
@@ -591,7 +624,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 client = io.ktor.client.HttpClient(),
                 config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = exkesBaseUrl),
             )
-            val leaseStore = SqlLeaseStore(database)
+            val leaseStore = SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))
             val agentRepo = net.kigawa.kivra.db.AgentRepository(database)
             val journalRepo = net.kigawa.kivra.db.OperationJournalRepository(
                 database,
@@ -810,6 +843,13 @@ internal fun Application.appModule(env: Map<String, String>) {
             checkNotNull(codingService),
             AgentIdentity(auth, RefreshingJwkProvider(auth.jwksUrl)),
             checkNotNull(codingMonitor),
+            claudeAccounts = { claudeAccountRepo.list().map { acct ->
+                net.kigawa.kivra.routes.AgentClaudeAccountEntry(
+                    acct.accountId, acct.federationRuleId, acct.organizationId, acct.serviceAccountId, acct.workspaceId,
+                )
+            } },
+            // The agent's allowlist: registered plus seed ids, so a newly registered account reaches the agent without a restart.
+            claudeAccountIds = { claudeAccountCatalog.ids() },
         )
     }
 
@@ -889,14 +929,15 @@ internal fun Application.appModule(env: Map<String, String>) {
                 chatActions = projectChatActions,
                 chatReply = projectChatReply,
                 chatTools = projectChatTools,
-                claudeAccounts = claudeAccounts,
+                claudeAccounts = claudeAccountCatalog,
             )
+            configureClaudeAccountRoutes(claudeAccountRepo, claudeAccountCatalog, taskApiIdentityWithSession, permissionGuard)
             // The UI calls the Task API, so it is served only when the Task API is enabled.
             configureUiRoutes()
-            configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, operatorView = budgetStore, guard = permissionGuard)
+            configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
             configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
             configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo)
-            if (goalRoutes != null) configureSelfDevGoalRoutes(goalRoutes)
+            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes)
             if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes)
             if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes)
             executionDeps?.let { configureRunExecutionRoutes(it.withGuard(permissionGuard)) }

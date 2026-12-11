@@ -289,8 +289,8 @@ fun memberFailureText(status: Int?): String = when (status) {
  * 追加の候補: 有効(ACTIVE)で、まだメンバーでない担当(旧 UI の renderMemberCandidates)。受け取った順を保つ。
  */
 fun memberCandidates(assignees: List<ApiAssignee>, members: List<ApiProjectMember>): List<ApiAssignee> {
-    val member = members.mapTo(HashSet()) { it.assigneeId }
-    return assignees.filter { it.state == "ACTIVE" && it.assigneeId !in member }
+    val member = members.mapTo(HashSet()) { it.workerRef }
+    return assignees.filter { it.state == "ACTIVE" && it.workerRef !in member }
 }
 
 /** 一覧の行の名前。無効の担当には「（無効）」を付ける(旧 UI の renderProjectMembers)。 */

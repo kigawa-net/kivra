@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import net.kigawa.kivra.selfdev.SelfDevSettings.Companion.ENV_ENABLED
@@ -307,5 +308,49 @@ class SelfDevSettingsTest {
         }
         assertTrue("KIVRA_SELFDEV_ANTHROPIC_ORGANIZATION_ID" in e.message!!)
         assertFalse("not-a-uuid-VALUE" in e.message!!)
+    }
+
+    @Test
+    fun `the forge defaults to GitHub and any other value than forgejo is a startup error without the value`() {
+        assertEquals(SelfDevForge.GITHUB, SelfDevSettings.fromEnv(enabledEnv()).forge)
+        assertNull(SelfDevSettings.fromEnv(enabledEnv()).forgejo)
+        assertEquals(SelfDevForge.FORGEJO, SelfDevSettings.fromEnv(enabledEnv("KIVRA_SELFDEV_FORGE" to "forgejo", "KIVRA_SELFDEV_FORGEJO_TOKEN" to "fjo_TOKEN")).forge)
+        val e = assertFailsWith<IllegalStateException> { SelfDevSettings.fromEnv(enabledEnv("KIVRA_SELFDEV_FORGE" to "gitlab-VALUE")) }
+        assertTrue("KIVRA_SELFDEV_FORGE" in e.message!!)
+        assertFalse("gitlab-VALUE" in e.message!!)
+    }
+
+    @Test
+    fun `Forgejo mode needs its own token, not GitHub auth, and keeps the bot user id`() {
+        val forgejo = SelfDevSettings.fromEnv(
+            enabledEnv(
+                "KIVRA_SELFDEV_GITHUB_TOKEN" to null,
+                "KIVRA_SELFDEV_FORGE" to "forgejo",
+                "KIVRA_SELFDEV_FORGEJO_TOKEN" to "fjo_TOKEN_MUST_NOT_LEAK",
+                "KIVRA_SELFDEV_FORGEJO_BOT_USER_ID" to "77",
+            ),
+        )
+        assertNull(forgejo.githubAuth)
+        val settings = assertNotNull(forgejo.forgejo)
+        assertEquals("https://git.kigawa.net/api/v1", settings.apiBase)
+        assertEquals("fjo_TOKEN_MUST_NOT_LEAK", settings.token.reveal())
+        assertEquals("77", settings.botUserId.reveal())
+        assertEquals("77", forgejo.githubBotUserId!!.reveal())
+        assertFalse(forgejo.toString().contains("fjo_TOKEN_MUST_NOT_LEAK"))
+        // The token is required and its name (not its value) is in the failure.
+        val e = assertFailsWith<IllegalStateException> {
+            SelfDevSettings.fromEnv(enabledEnv("KIVRA_SELFDEV_GITHUB_TOKEN" to null, "KIVRA_SELFDEV_FORGE" to "forgejo"))
+        }
+        assertTrue("KIVRA_SELFDEV_FORGEJO_TOKEN" in e.message!!)
+        // A plain-HTTP API base is refused.
+        assertFailsWith<IllegalStateException> {
+            SelfDevSettings.fromEnv(
+                enabledEnv(
+                    "KIVRA_SELFDEV_FORGE" to "forgejo",
+                    "KIVRA_SELFDEV_FORGEJO_TOKEN" to "t",
+                    "KIVRA_SELFDEV_FORGEJO_API_BASE" to "http://git.kigawa.net/api/v1",
+                ),
+            )
+        }
     }
 }

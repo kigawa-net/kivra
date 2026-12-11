@@ -36,6 +36,7 @@ private class FakeSource(
     var counts: List<RunFailureCount> = emptyList(),
     var breaker: Boolean = false,
     var redMain: Long = 0,
+    var fxExpiredFlag: Boolean = false,
 ) : IncidentSource {
     var reads = 0
     override fun failedRunCounts(since: Instant): List<RunFailureCount> {
@@ -53,6 +54,11 @@ private class FakeSource(
     override fun mainCiRed(since: Instant): MainCiRed {
         reads++
         return MainCiRed(redMain, redMainSha)
+    }
+
+    override fun fxExpired(): Boolean {
+        reads++
+        return fxExpiredFlag
     }
 }
 
@@ -198,6 +204,38 @@ class IncidentIssueWatchTest {
         assertEquals(2, runBlocking { h.watch().tick() })
         val titles = h.github.issues.map { it.first }.toSet()
         assertEquals(setOf("[kivra-incident] RUN_UNKNOWN NONE", "[kivra-incident] BREAKER_OPEN NONE"), titles)
+    }
+
+    @Test
+    fun `an expired FX rate files one FX_EXPIRED incident inside its window`() = TestDb().use { db ->
+        val source = FakeSource(fxExpiredFlag = true)
+        val h = Harness(db, StepClock(T0), source)
+        assertEquals(1, runBlocking { h.watch().tick() })
+        val (title, body) = h.github.issues.single()
+        assertEquals("[kivra-incident] FX_EXPIRED NONE", title)
+        assertTrue(body.contains("code: FX_EXPIRED"), body)
+        // Same cause again inside the window: no second issue.
+        assertEquals(0, runBlocking { h.watch().tick() })
+        assertEquals(1, h.github.issues.size)
+    }
+
+    @Test
+    fun `the source reports the FX rate expired only past its maximum age`() = TestDb().use { db ->
+        val clock = StepClock(T0)
+        val asOf = T0
+        val fx = net.kigawa.kivra.modelgateway.FxConfig(
+            usdJpyRate = java.math.BigDecimal("164"),
+            fxAsOf = asOf,
+            maxAgeDays = 7,
+        )
+        val source = DbIncidentSource(db.database, SelfDevAutopilotControlRepository(db.database), fx, clock)
+        clock.now = asOf.plus(Duration.ofDays(7))
+        assertFalse(source.fxExpired(), "exactly at the expiry instant the rate is still usable")
+        clock.now = asOf.plus(Duration.ofDays(8))
+        assertTrue(source.fxExpired())
+        // No rate configured: nothing is refused for age.
+        val noFx = DbIncidentSource(db.database, SelfDevAutopilotControlRepository(db.database), null, clock)
+        assertFalse(noFx.fxExpired())
     }
 
     @Test

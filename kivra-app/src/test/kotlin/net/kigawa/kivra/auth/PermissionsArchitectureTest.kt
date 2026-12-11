@@ -23,8 +23,9 @@ class PermissionsArchitectureTest {
         val users = main.walkTopDown().filter { it.isFile && it.extension == "kt" && it.readText().contains("PermissionService") }
             .map { it.relativeTo(main).invariantSeparatorsPath }.toSet()
         // PermissionGuard.kt is the routes' one entrance and does the logging Permissions.kt must not.
-        // SelfDevGoalRoutes.kt and SelfDevMemoryRoutes.kt (PR 3b) name it to build the default guard of their deps (roles off, no store),
+        // SelfDevMemoryRoutes.kt (PR 3b) names it to build the default guard of its deps (roles off, no store),
         // so that a test that does not pass one gets today's rules, and for no other reason.
+        // (SelfDevAutopilotRoutes.kt takes the guard and never names the service.)
         // PR 3c: the REST routes take the guard (a PermissionGuard), and none of them names the service; the default guard comes from
         // offPermissionGuard() in PermissionGuard.kt, so no further file joins this set.
         // Application.kt builds it through RolesSettings and does not name the service.
@@ -33,7 +34,6 @@ class PermissionsArchitectureTest {
                 "net/kigawa/kivra/auth/Permissions.kt",
                 "net/kigawa/kivra/selfdev/RolesSettings.kt",
                 "net/kigawa/kivra/routes/PermissionGuard.kt",
-                "net/kigawa/kivra/routes/SelfDevGoalRoutes.kt",
                 "net/kigawa/kivra/routes/SelfDevMemoryRoutes.kt",
             ),
             users,

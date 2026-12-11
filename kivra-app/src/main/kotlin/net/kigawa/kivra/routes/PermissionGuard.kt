@@ -14,6 +14,7 @@ import net.kigawa.kivra.auth.READ_UNASSIGNED
 import net.kigawa.kivra.auth.ReadScope
 import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
+import net.kigawa.kivra.core.WorkerKind
 import org.slf4j.LoggerFactory
 
 /*
@@ -40,13 +41,14 @@ sealed interface GuardResult {
     data class Deny(val code: String) : GuardResult
 }
 
-/** The access of one request, looked up once. [isAi]: whether the caller acts as the AI under the current mode. */
+/** The access of one request, looked up once. [isAi]: whether the caller acts as the AI under the current mode. [workerKind]: the kind of the caller's worker row, when the guard was built with a worker lookup (ADR 0033 stage 2: the shadow source for [isAi]). */
 class GuardAccess internal constructor(
     internal val effective: PrincipalAccess,
     internal val legacy: PrincipalAccess,
     val isAi: Boolean,
+    val workerKind: WorkerKind? = null,
 ) {
-    override fun toString(): String = "GuardAccess(isAi=$isAi)"
+    override fun toString(): String = "GuardAccess(isAi=$isAi, workerKind=${workerKind?.name ?: "NONE"})"
 }
 
 /** Where the guard writes. A test replaces it. */
@@ -67,6 +69,12 @@ class PermissionGuard(
     /** Milliseconds; replaced by a test. */
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val windowMillis: Long = TimeUnit.SECONDS.toMillis(60),
+    /**
+     * Resolves an owner key to its worker kind (ADR 0033 stage 2). Read only in SHADOW and ENFORCE, after the role
+     * decision: a mismatch is logged, and the decision still follows the roles (the worker store never decides yet).
+     * Null keeps the guard store-free (OFF and every test that does not pass one).
+     */
+    private val workerKindOf: ((String) -> WorkerKind?)? = null,
 ) {
     val mode: PermissionMode get() = service.mode
 
@@ -92,7 +100,22 @@ class PermissionGuard(
             }
         }
         val isAi = if (service.mode == PermissionMode.ENFORCE) effective.role == Role.AI else legacy.role == Role.AI
-        return GuardAccess(effective, legacy, isAi)
+        val workerKind = workerKindOf?.let { lookup ->
+            try {
+                lookup(ownerKey)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (workerKind != null && (workerKind == WorkerKind.AI) != isAi) {
+            throttled("worker-kind|${workerKind.name}|$isAi|$via")?.let {
+                log.warn(
+                    "permission anomaly: source=WORKER_KIND_MISMATCH mode=${service.mode} via=$via workerKind=${workerKind.name} " +
+                        "isAi=$isAi suppressed=$it",
+                )
+            }
+        }
+        return GuardAccess(effective, legacy, isAi, workerKind)
     }
 
     /**

@@ -70,6 +70,17 @@ enum class ChatTool(
         ChatToolDisposition.PROPOSE, true,
         "Propose removing a member from this project. Only a proposal: the operator confirms it on the screen.",
     ),
+    REQUEST_SUBMIT(
+        ChatToolDisposition.IMMEDIATE, true,
+        "Request a Task for this project now (as the operator): approval is needed before kivra starts any run. Give a title " +
+            "(what should be done) and an idempotency_key that you generate (a new random value per new request; the same key with " +
+            "the same title returns the same request). A human approves or rejects it; approval creates one run for the operator.",
+    ),
+    REQUEST_LIST(
+        ChatToolDisposition.READ, false,
+        "List your own requests for this project (up to 50, oldest first): ids, states (PENDING, APPROVED, REJECTED, CANCELLED), " +
+            "titles, created_at, decided_at, decision_note and run_id.",
+    ),
     ;
 
     /** The name the model sees and calls (lower case of the enum name). */
@@ -110,6 +121,12 @@ object ChatToolArguments {
     /** The most entries one repo_tree returns. */
     const val REPO_TREE_LIMIT_MAX = 200
 
+    /** A Task request's title: the request routes' limit (200 code points, single line). */
+    const val REQUEST_TITLE_MAX = 200
+
+    /** A Task request's idempotency key: the request routes' limit (1-128 characters, no control characters). */
+    const val REQUEST_KEY_MAX = 128
+
     /** The largest line number a read may name. */
     const val LINE_MAX = 1_000_000
 
@@ -136,6 +153,7 @@ object ChatToolArguments {
     /** The text arguments a tool takes, with their maximum length. Optional unless in [requiredTextArgumentsOf]. */
     fun textArgumentsOf(tool: ChatTool): Map<String, Int> = when (tool) {
         ChatTool.PROJECT_UPDATE -> mapOf("name" to NAME_MAX, "description" to DESCRIPTION_MAX)
+        ChatTool.REQUEST_SUBMIT -> mapOf("title" to REQUEST_TITLE_MAX, "idempotency_key" to REQUEST_KEY_MAX)
         ChatTool.MEMORY_SEARCH -> mapOf("query" to QUERY_MAX)
         ChatTool.REPO_TREE -> mapOf("prefix" to REPO_PATH_MAX, "repo" to REPO_NAME_MAX)
         ChatTool.REPO_READ_FILE -> mapOf("path" to REPO_PATH_MAX, "repo" to REPO_NAME_MAX)
@@ -145,6 +163,7 @@ object ChatToolArguments {
     /** The text arguments that must be given. */
     fun requiredTextArgumentsOf(tool: ChatTool): Set<String> = when (tool) {
         ChatTool.REPO_READ_FILE -> setOf("path")
+        ChatTool.REQUEST_SUBMIT -> setOf("title", "idempotency_key")
         else -> emptySet()
     }
 

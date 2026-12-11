@@ -15,6 +15,7 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectFilter
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.selfdev.GitHubAuth
+import net.kigawa.kivra.selfdev.SelfDevForge
 import net.kigawa.kivra.selfdev.SelfDevSettings
 
 /**
@@ -39,6 +40,7 @@ private fun selfDevStatusBody(settings: SelfDevSettings, activeRuns: () -> Int):
         put("baseBranch", config.baseBranch)
         put("maxActiveRuns", settings.maxActiveRuns)
         put("activeRuns", activeRuns())
+        put("forge", if (settings.forge == SelfDevForge.FORGEJO) "forgejo" else "github")
         when (settings.githubAuth) {
             is GitHubAuth.Pat -> put("githubAuth", "pat")
             is GitHubAuth.App -> put("githubAuth", "app")

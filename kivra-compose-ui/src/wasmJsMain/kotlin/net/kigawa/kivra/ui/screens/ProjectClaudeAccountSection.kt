@@ -33,6 +33,7 @@ internal fun ProjectSettingsScreen(projectId: String) {
     DetailPage {
         SelectableText("設定", style = MaterialTheme.typography.headlineSmall)
         key(projectId) { ProjectClaudeAccountSection(projectId) }
+        ClaudeAccountRegistrySection()
     }
 }
 

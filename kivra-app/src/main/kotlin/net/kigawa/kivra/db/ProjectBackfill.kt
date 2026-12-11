@@ -90,7 +90,7 @@ data class BackfillReport(val dryRun: Boolean, val tables: Map<String, BackfillT
  * - a Task: its own `project_id`, else the project of its `target_repo`;
  * - an order: the project of its `target_repo` (a child order has its root's repository, as created);
  * - a Run: its own `project_id`, else the project of the Task that holds it (`selfdev_tasks.run_id`), as above;
- * - a memory record: the project of its goal's Task, else of its plan's Task, else of its Run (the order PR-C uses to write it).
+ * - a memory record: the project of its task's row, else of its plan's Task, else of its Run (the order PR-C uses to write it).
  *   The memory table is written only in its repository, so that part is [SelfDevMemoryRepository.projectBackfillTarget].
  *
  * Rows are read and written in batches of [batchSize] (LIMIT), each batch in its own transaction, so a long backfill never holds one

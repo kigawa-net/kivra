@@ -73,6 +73,8 @@ class TaskRequestRoutesTest {
                     BOB to AssigneeAccess(Role.OPERATOR, true),
                     APPROVER to AssigneeAccess(Role.APPROVER, true),
                     VIEWER to AssigneeAccess(Role.VIEWER, true),
+                    // The env key alone grants nothing (ADR 0033 stage 2): the AI acts through its bound assignee.
+                    AI to AssigneeAccess(Role.AI, true),
                 ),
             ),
         ),
@@ -215,6 +217,28 @@ class TaskRequestRoutesTest {
     }
 
     @Test
+    fun `a decider sees the others' stuck approvals in the list and finishes one by approving again`() = TestDb().use { db ->
+        // The state a failed link leaves behind: APPROVED with no run. The repository makes it directly, as a crash would.
+        val requests = TaskRequestRepository(db.database)
+        ensureProject(db)
+        val mine = (requests.submit(project, ALICE, "s-1", "Write the release notes") as TaskRequestSubmitResult.Created).request
+        val bobs = (requests.submit(project, BOB, "s-2", "Write the release notes") as TaskRequestSubmitResult.Created).request
+        requests.decide(project, bobs.requestId, ROOT, approve = true, note = null)
+        testApplication {
+            setUp(db)
+            val decider = client.getAs("/api/projects/$project/requests", ROOT).items()
+            assertEquals(setOf(mine.requestId, bobs.requestId), decider.map { it.str("requestId") }.toSet())
+            assertNull(decider.single { it.str("requestId") == bobs.requestId }.str("runId"))
+            val again = client.postJson("/api/projects/$project/requests/${bobs.requestId}/approve", ROOT)
+            assertEquals(HttpStatusCode.OK, again.status)
+            assertNotNull(again.obj().str("runId"))
+            // Linked: no longer listed to a decider.
+            val after = client.getAs("/api/projects/$project/requests", ROOT).items()
+            assertEquals(listOf(mine.requestId), after.map { it.str("requestId") })
+        }
+    }
+
+    @Test
     fun `a request of another caller is 404 for a read, and a decider reads it`() = TestDb().use { db ->
         testApplication {
             setUp(db)
@@ -324,6 +348,20 @@ class TaskRequestRoutesTest {
             setUp(db)
             assertEquals(HttpStatusCode.BadRequest, client.postJson("/api/tasks", ALICE, """{"title":"t","idempotencyKey":"request:01ABC"}""").status)
             assertEquals(0, db.count("development_runs"))
+        }
+    }
+
+    @Test
+    fun `a requester with too many pending requests is refused with 429, and a cancel frees a slot`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            repeat(20) { i ->
+                assertEquals(HttpStatusCode.Created, client.submit(ALICE, "Request $i", "k-$i").status)
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, client.submit(ALICE, "One more", "k-20").status)
+            val list = client.getAs("/api/projects/$project/requests", ALICE).items()
+            assertEquals(HttpStatusCode.OK, client.postJson("/api/projects/$project/requests/${list.first().str("requestId")}/cancel", ALICE).status)
+            assertEquals(HttpStatusCode.Created, client.submit(ALICE, "One more", "k-20").status)
         }
     }
 

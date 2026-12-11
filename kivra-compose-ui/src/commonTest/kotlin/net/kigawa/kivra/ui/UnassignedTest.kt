@@ -30,7 +30,7 @@ class UnassignedTest {
     @Test
     fun unassignedHasOnlyTheListPages() {
         assertEquals(
-            listOf(NavDestination.Tasks, NavDestination.Goals, NavDestination.Memory),
+            listOf(NavDestination.Tasks, NavDestination.Orders, NavDestination.Approvals, NavDestination.Memory),
             pagesOf("unassigned"),
         )
         assertEquals(NavDestination.projectPages, pagesOf(ulid))
@@ -53,8 +53,10 @@ class UnassignedTest {
     @Test
     fun parseRouteAcceptsTheUnassignedListPages() {
         assertEquals(Route.ProjectPage("unassigned", NavDestination.Tasks), parseRoute("#/projects/unassigned/tasks"))
+        assertEquals(Route.ProjectPage("unassigned", NavDestination.Approvals), parseRoute("#/projects/unassigned/approvals"))
         assertEquals(Route.ProjectPage("unassigned", NavDestination.Tasks), parseRoute("#/projects/unassigned"))
         assertEquals(Route.RunDetail("r1", "unassigned"), parseRoute("#/projects/unassigned/runs/r1"))
+        assertEquals(Route.OrderCycles("o1", "unassigned"), parseRoute("#/projects/unassigned/orders/o1/cycles"))
     }
 
     @Test
@@ -78,8 +80,8 @@ class UnassignedTest {
     fun legacyListGoesToUnassignedWhenItWasTheLastProject() {
         // 未分類は、プロジェクトが他にあっても、最後に選んでいれば行き先になる。
         assertEquals(
-            Route.ProjectPage("unassigned", NavDestination.Goals),
-            resolveLegacy(NavDestination.Goals, listOf(ulid, "p2"), "unassigned"),
+            Route.ProjectPage("unassigned", NavDestination.Orders),
+            resolveLegacy(NavDestination.Orders, listOf(ulid, "p2"), "unassigned"),
         )
         // 一覧の取得に失敗したときも、検証済みの最後の値をそのまま使う。
         assertEquals(
@@ -91,17 +93,17 @@ class UnassignedTest {
     @Test
     fun legacyListFallsBackWhenLastProjectIsGone() {
         assertEquals(
-            Route.ProjectPage(ulid, NavDestination.Goals),
-            resolveLegacy(NavDestination.Goals, listOf(ulid), "gone"),
+            Route.ProjectPage(ulid, NavDestination.Orders),
+            resolveLegacy(NavDestination.Orders, listOf(ulid), "gone"),
         )
-        assertTrue(resolveLegacy(NavDestination.Goals, listOf(ulid, "p2"), "gone") is Route.ProjectChooser)
+        assertTrue(resolveLegacy(NavDestination.Orders, listOf(ulid, "p2"), "gone") is Route.ProjectChooser)
     }
 
     @Test
     fun inProjectContextKeepsThePageWhenItExistsForTheTarget() {
         assertEquals(
-            Route.ProjectPage("unassigned", NavDestination.Tasks),
-            Route.ProjectPage(ulid, NavDestination.Tasks).inProjectContext("unassigned"),
+            Route.ProjectPage("unassigned", NavDestination.Orders),
+            Route.ProjectPage(ulid, NavDestination.Orders).inProjectContext("unassigned"),
         )
         // 予算(配下)は未分類には無いので、未分類のタスクへ行く。
         assertEquals(

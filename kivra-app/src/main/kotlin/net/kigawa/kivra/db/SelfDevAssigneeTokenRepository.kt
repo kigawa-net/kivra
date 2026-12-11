@@ -56,12 +56,13 @@ enum class InvalidReason { UNKNOWN, EXPIRED, REVOKED, ASSIGNEE_DISABLED, ROLE_NO
  */
 internal fun org.jetbrains.exposed.sql.Transaction.revokeActiveTokens(assigneeId: String, actor: String, at: LocalDateTime, clock: Clock): Int {
     val rows = execQuery(
-        "SELECT token_id, token_ref FROM selfdev_assignee_tokens WHERE assignee_id = ? AND revoked_at IS NULL AND expires_at > ? " +
+        "SELECT token_id, token_ref, token_hash FROM selfdev_assignee_tokens WHERE assignee_id = ? AND revoked_at IS NULL AND expires_at > ? " +
             "ORDER BY token_id FOR UPDATE",
         assigneeId, at,
-    ) { it.getString(1) to it.getString(2) }
-    for ((id, ref) in rows) {
+    ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
+    for ((id, ref, hash) in rows) {
         execUpdate("UPDATE selfdev_assignee_tokens SET revoked_at = ?, revoked_by = ? WHERE token_id = ? AND revoked_at IS NULL", at, actor, id)
+        deleteWorkerIdentity("TOKEN", hash)
         execUpdate(
             "INSERT INTO selfdev_assignee_events (event_id, assignee_id, kind, actor_ref, token_ref, occurred_at) VALUES (?, ?, 'TOKEN_REVOKED', ?, ?, ?)",
             Ulid.generate(clock), assigneeId, actor, ref, at,
@@ -135,6 +136,7 @@ class SelfDevAssigneeTokenRepository(
                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     id, assigneeId, hash, ref, actor, at, expires,
                 )
+                insertWorkerIdentity(assigneeId, "TOKEN", hash, at)
                 appendEvent(assigneeId, "TOKEN_ISSUED", actor, ref, at)
                 TokenResult.Ok(IssuedToken(id, plain, ref, expires))
             }
@@ -165,6 +167,11 @@ class SelfDevAssigneeTokenRepository(
                     at, actor, row[0],
                 )
                 if (changed != 1) throw Rollback(TokenRefusal.ALREADY_REVOKED)
+                execUpdate(
+                    "DELETE FROM worker_identities WHERE identity_kind = 'TOKEN' AND subject = " +
+                        "(SELECT token_hash FROM selfdev_assignee_tokens WHERE token_id = ?)",
+                    row[0],
+                )
                 appendEvent(row[1] as String, "TOKEN_REVOKED", actor, row[2] as String, at)
                 TokenResult.Ok(Unit)
             }

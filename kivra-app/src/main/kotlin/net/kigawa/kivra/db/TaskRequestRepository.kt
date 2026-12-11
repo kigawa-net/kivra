@@ -94,6 +94,15 @@ sealed interface TaskRequestTransition {
 /** The key a request's Run is submitted under. Task API keys must not start with [REQUEST_RUN_KEY_PREFIX] (ADR 0025 section 3). */
 const val REQUEST_RUN_KEY_PREFIX = "request:"
 
+/**
+ * How many PENDING requests one requester may hold in one project (ADR 0025 追補 2026-12-08). A replay or a conflict does not take a
+ * new slot; a cancel, an approval or a rejection frees one. Generous on purpose: it stops a stuck loop, not a human.
+ */
+const val DEFAULT_MAX_PENDING_PER_REQUESTER = 20
+
+/** Thrown by [TaskRequestRepository.submit] when the requester already holds the maximum PENDING requests of the project. */
+class TooManyPendingRequestsException : RuntimeException("too many pending requests")
+
 fun requestRunKey(requestId: String): String = REQUEST_RUN_KEY_PREFIX + requestId
 
 /**
@@ -104,6 +113,7 @@ fun requestRunKey(requestId: String): String = REQUEST_RUN_KEY_PREFIX + requestI
 class TaskRequestRepository(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    private val maxPendingPerRequester: Int = DEFAULT_MAX_PENDING_PER_REQUESTER,
 ) {
 
     /** A new request in PENDING, or the request the same (requester, key) already made. */
@@ -113,6 +123,7 @@ class TaskRequestRepository(
         try {
             transaction(database) {
                 val now = utcNow(clock)
+                if (countPending(projectId, requester) >= maxPendingPerRequester) throw TooManyPendingRequestsException()
                 TaskRequestsTable.insert {
                     it[TaskRequestsTable.requestId] = requestId
                     it[TaskRequestsTable.projectId] = projectId
@@ -140,6 +151,16 @@ class TaskRequestRepository(
     /** The request, only when it belongs to [projectId]: another project's request is absent. */
     fun get(projectId: String, requestId: String): TaskRequest? = transaction(database) { readIn(requestId)?.takeIf { it.projectId == projectId } }
 
+    /** PENDING rows of one requester in one project, counted in the caller's transaction (the submit holds it while inserting). */
+    private fun Transaction.countPending(projectId: String, requester: String): Long =
+        TaskRequestsTable.selectAll()
+            .where {
+                (TaskRequestsTable.projectId eq projectId) and
+                    (TaskRequestsTable.requestedBy eq requester) and
+                    (TaskRequestsTable.state eq TaskRequestState.PENDING.name)
+            }
+            .count()
+
     private fun findByKey(requester: String, idempotencyKey: String): TaskRequest? = transaction(database) {
         TaskRequestsTable.selectAll()
             .where { (TaskRequestsTable.requestedBy eq requester) and (TaskRequestsTable.idempotencyKey eq idempotencyKey) }
@@ -147,16 +168,17 @@ class TaskRequestRepository(
     }
 
     /**
-     * The requests [principal] made, newest first, at most [limit]. With [decidable], also the PENDING requests of the other requesters:
-     * the ones this caller may decide.
+     * The requests [principal] made, newest first, at most [limit]. With [decidable], also the PENDING requests of the other requesters
+     * (the ones this caller may decide) and their stuck rows: APPROVED without a run, whose Run a decider completes by approving again.
      */
     fun list(projectId: String, principal: String, decidable: Boolean, limit: Int): List<TaskRequest> = transaction(database) {
         val own = TaskRequestsTable.requestedBy eq principal
-        val visible = if (decidable) {
-            own or ((TaskRequestsTable.state eq TaskRequestState.PENDING.name) and (TaskRequestsTable.requestedBy neq principal))
-        } else {
-            own
-        }
+        val othersPending = (TaskRequestsTable.state eq TaskRequestState.PENDING.name) and (TaskRequestsTable.requestedBy neq principal)
+        // A Run that was not linked (the approval call failed after the decision) stays APPROVED with no run; any decider may finish it.
+        val othersStuck = (TaskRequestsTable.state eq TaskRequestState.APPROVED.name) and
+            TaskRequestsTable.runId.isNull() and
+            (TaskRequestsTable.requestedBy neq principal)
+        val visible = if (decidable) own or othersPending or othersStuck else own
         val condition = (TaskRequestsTable.projectId eq projectId) and visible
         TaskRequestsTable.selectAll()
             .where { condition }

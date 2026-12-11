@@ -167,10 +167,40 @@ class LeaseStoreTest {
     }
 
     @Test
+    fun `acquire records the system holder and release clears it, unknown holders stay NULL`() = TestDb().use { db ->
+        // TestDb.leases has no worker linkage: it records nothing (old behaviour, NULL).
+        val plain = db.runs.create("task-holder-plain", "test", RunCompletionMode.RELEASE)
+        db.leases.acquire(plain.runId, "orchestrator:1", TTL)!!
+        assertNull(holderOf(db, plain.runId.value))
+
+        // With the linkage, the system holders resolve to the V77 seeds and release clears the link.
+        val store = SqlLeaseStore(db.database, workers = WorkerRepository(db.database))
+        val run = db.runs.create("task-holder-linked", "test", RunCompletionMode.RELEASE)
+        val lease = assertNotNull(store.acquire(run.runId, "orchestrator:1", TTL))
+        assertEquals(WorkerRepository.ORCHESTRATOR_WORKER_ID, holderOf(db, run.runId.value))
+        assertTrue(store.release(lease))
+        assertNull(holderOf(db, run.runId.value))
+
+        // releaseAll clears the link too; an unknown holder (no AGENT_SUB yet) records NULL, not a failure.
+        val run2 = db.runs.create("task-holder-runner", "test", RunCompletionMode.RELEASE)
+        store.acquire(run2.runId, "selfdev-runner", TTL)!!
+        assertEquals(WorkerRepository.SELFDEV_RUNNER_WORKER_ID, holderOf(db, run2.runId.value))
+        assertEquals(1, store.releaseAll("selfdev-runner"))
+        assertNull(holderOf(db, run2.runId.value))
+        val run3 = db.runs.create("task-holder-ghost", "test", RunCompletionMode.RELEASE)
+        assertNotNull(store.acquire(run3.runId, "ghost-agent-sub", TTL))
+        assertNull(holderOf(db, run3.runId.value))
+    }
+
+    @Test
     fun `cancel cannot be requested once the run is releasing`() = TestDb().use { db ->
         val run = db.runs.create("task-1", "test", RunCompletionMode.RELEASE)
         db.leases.acquire(run.runId, "w", TTL)!!
         db.forceState(run.runId.value, DevelopmentRunState.RELEASING)
         assertFailsWith<InvalidTransitionException> { db.runs.requestCancel(run.runId, "admin") }
     }
+}
+
+private fun holderOf(db: TestDb, runId: String): String? = org.jetbrains.exposed.sql.transactions.transaction(db.database) {
+    execQuery("SELECT holder_worker_id FROM development_runs WHERE run_id = ?", runId) { it.getString(1) }.single()
 }

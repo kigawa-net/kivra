@@ -6,6 +6,7 @@ import java.sql.SQLException
 import java.text.Normalizer
 import java.time.Clock
 import java.time.LocalDateTime
+import net.kigawa.kivra.core.WorkerKind
 import net.kigawa.kivra.routes.validatedText
 import net.kigawa.kivra.selfdev.isOwnerKeyShape
 import org.jetbrains.exposed.sql.Database
@@ -244,6 +245,7 @@ class SelfDevAssigneeRepository(
                     now, id, current.version,
                 )
                 if (changed != 1) throw IllegalStateException("assignee recovery lost a race")
+                syncWorkerRow(id, WorkerKind.HUMAN, AssigneeState.ACTIVE.name, now)
                 if (promote) appendEvent(id, "ROLE_CHANGED", null, current.role.name, AssigneeRole.ADMIN.name, null, now)
                 if (reenable) appendEvent(id, "ENABLED", null, null, null, null, now)
             }
@@ -284,6 +286,7 @@ class SelfDevAssigneeRepository(
                 }
                 val ref = memberRef(ownerKey)
                 execUpdate("DELETE FROM selfdev_assignee_members WHERE member_ref = ? AND owner_key = ?", ref, ownerKey)
+                deleteWorkerIdentity("KEYCLOAK_SUB", ownerKey)
                 appendEvent(assigneeId, "MEMBER_UNBOUND", actorRef(actorKey), null, null, ref, utcNow(clock))
                 AssigneeResult.Moved(Unit)
             }
@@ -360,6 +363,7 @@ class SelfDevAssigneeRepository(
             val from = if (next.kind == "ROLE_CHANGED") current.role.name else null
             val to = if (next.kind == "ROLE_CHANGED") next.role.name else null
             appendEvent(assigneeId, next.kind, actorRef(actorKey), from, to, null, now)
+            syncWorkerRow(assigneeId, next.role.toWorkerKind(), next.state.name, now)
             // A disable or any role change ends the assignee's tokens in the same transaction, and enabling or changing the role back does
             // not bring them back. AI <-> VIEWER also revokes: the safe side, as a role change is a decision about what the holder may do.
             if (next.kind == "DISABLED" || next.kind == "ROLE_CHANGED") revokeActiveTokens(assigneeId, actorRef(actorKey), now, clock)
@@ -377,6 +381,7 @@ class SelfDevAssigneeRepository(
                 "VALUES (?, ?, ?, 'ACTIVE', 0, ?, ?, ?)",
             id, name, role.name, actor ?: BOOTSTRAP, now, now,
         )
+        insertWorkerRow(id, role.toWorkerKind(), name, AssigneeState.ACTIVE.name, now)
         appendEvent(id, "CREATED", actor, null, role.name, null, now)
         return Assignee(id, name, role, AssigneeState.ACTIVE, 0, actor ?: BOOTSTRAP, now, now, null)
     }
@@ -402,6 +407,8 @@ class SelfDevAssigneeRepository(
             "INSERT INTO selfdev_assignee_members (owner_key, member_ref, assignee_id, created_at) VALUES (?, ?, ?, ?)",
             ownerKey, ref, assigneeId, now,
         )
+        // A synthetic key (the token issue's derived key) authenticates nothing: only a real principal becomes an identity.
+        if (!isSyntheticOwnerKey(ownerKey)) insertWorkerIdentity(assigneeId, "KEYCLOAK_SUB", ownerKey, now)
         appendEvent(assigneeId, "MEMBER_BOUND", actor, null, null, ref, now)
     }
 

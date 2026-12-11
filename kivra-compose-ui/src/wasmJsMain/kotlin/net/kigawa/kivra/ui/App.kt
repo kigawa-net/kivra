@@ -105,6 +105,19 @@ fun KivraApp() {
     // 読み直しの度に、自己開発の有無・自律運転の有無と接続を読む(旧 UI の refreshStatus・refreshAutopilot と checkHealth)。
     // 自動化の項目を出すかだけに使う。自律運転の画面は自分で読む。
     LaunchedEffect(refreshCount) {
+        // 起動時の getMe が通信の失敗で読めていないときだけ読み直す(起動直後の abort が再現するため。成功後は送らない)。
+        // 401(セッション切れ)の後は送らず、バナーの案内に従う。表示の出し分けは UX のためで、判定はサーバーが行う。
+        if (me == null && !ApiSession.expired) {
+            val reread = try {
+                ApiClient.getMe()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            me = reread
+            permissions = reread?.let { CallerPermissions.of(it) } ?: CallerPermissions.UNKNOWN
+        }
         selfDev = try {
             selfDevAvailabilityOf(ApiClient.getSelfDevStatus().enabled)
         } catch (e: Exception) {

@@ -11,10 +11,12 @@ val copyComposeWebDist = tasks.register("copyComposeWebDist", Copy::class) {
     val distDir = project(":kivra-web").layout.buildDirectory.dir("dist/wasmJs/productionExecutable")
     from(distDir)
     into(layout.buildDirectory.dir("resources/main/ui/compose"))
-    // Only copy essential files: index.html, JS, wasm, and composeResources
+    // Only copy essential files: index.html, JS, CSS, wasm, the favicon, and composeResources
     include("index.html")
     include("*.js")
     include("*.css")
+    include("*.svg")
+    include("*.ico")
     include("*.wasm")
     include("composeResources/**")
 }

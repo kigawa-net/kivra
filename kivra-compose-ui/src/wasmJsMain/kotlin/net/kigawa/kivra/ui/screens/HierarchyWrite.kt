@@ -34,7 +34,7 @@ import net.kigawa.kivra.ui.api.ApiHierarchyDependencyList
  */
 private const val HIERARCHY_TEXT_LIMIT = 256
 
-private fun textError(value: String): String? = when {
+internal fun textError(value: String): String? = when {
     value.isBlank() -> "入力してください。"
     value.length > HIERARCHY_TEXT_LIMIT -> "256 文字以内で入力してください。"
     else -> null
@@ -53,7 +53,7 @@ private fun PermsInput(label: String, text: String, onChange: (String) -> Unit) 
 }
 
 @Composable
-private fun OptionDropdown(label: String, options: List<String>, value: String, onChange: (String) -> Unit) {
+internal fun OptionDropdown(label: String, options: List<String>, value: String, onChange: (String) -> Unit) {
     var expanded by remember(value) { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {

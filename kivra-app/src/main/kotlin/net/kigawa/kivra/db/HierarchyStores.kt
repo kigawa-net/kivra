@@ -19,6 +19,29 @@ import net.kigawa.kivra.core.hierarchy.BindAssignment
 import net.kigawa.kivra.core.hierarchy.BindingId
 import net.kigawa.kivra.core.hierarchy.BindingStore
 import net.kigawa.kivra.core.hierarchy.ConversationId
+import net.kigawa.kivra.core.hierarchy.Budget
+import net.kigawa.kivra.core.hierarchy.BudgetAllocation
+import net.kigawa.kivra.core.hierarchy.AllocationId
+import net.kigawa.kivra.core.hierarchy.BudgetAllocationStore
+import net.kigawa.kivra.core.hierarchy.BudgetId
+import net.kigawa.kivra.core.hierarchy.BudgetPeriod
+import net.kigawa.kivra.core.hierarchy.BudgetPolicy
+import net.kigawa.kivra.core.hierarchy.BudgetRequest
+import net.kigawa.kivra.core.hierarchy.BudgetRequestId
+import net.kigawa.kivra.core.hierarchy.BudgetRequestStatus
+import net.kigawa.kivra.core.hierarchy.BudgetRequestStore
+import net.kigawa.kivra.core.hierarchy.BudgetReservation
+import net.kigawa.kivra.core.hierarchy.BudgetReservationStore
+import net.kigawa.kivra.core.hierarchy.ReservationId
+import net.kigawa.kivra.core.hierarchy.BudgetRevision
+import net.kigawa.kivra.core.hierarchy.BudgetRevisionStore
+import net.kigawa.kivra.core.hierarchy.CostEntryId
+import net.kigawa.kivra.core.hierarchy.BudgetStore
+import net.kigawa.kivra.core.hierarchy.CostEntry
+import net.kigawa.kivra.core.hierarchy.CostEntryStore
+import net.kigawa.kivra.core.hierarchy.CostType
+import net.kigawa.kivra.core.hierarchy.CycleTaskLinkStore
+import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.core.hierarchy.DeliveryStatus
 import net.kigawa.kivra.core.hierarchy.DomainBindPerm
 import net.kigawa.kivra.core.hierarchy.EntityRef
@@ -60,6 +83,7 @@ import net.kigawa.kivra.core.hierarchy.TaskStore
 import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
@@ -107,6 +131,14 @@ private fun Set<ExecPerm>.toJson(): String =
 private fun execPermsFromJson(raw: String): Set<ExecPerm> =
     hierarchyJson.decodeFromString<List<ExecPermJson>>(raw).map { it.toModel() }.toSet()
 
+private fun Set<BudgetId>.toBudgetIdsJson(): String =
+    hierarchyJson.encodeToString(map { it.value })
+
+private fun budgetIdsFromJson(raw: String?): Set<BudgetId> {
+    if (raw.isNullOrBlank()) return emptySet()
+    return hierarchyJson.decodeFromString<List<String>>(raw).map { BudgetId(it) }.toSet()
+}
+
 private fun entityKind(ref: EntityRef): String = when (ref) {
     is EntityRef.Activity -> "ACTIVITY"
     is EntityRef.Order -> "ORDER"
@@ -141,6 +173,7 @@ private fun ResultRow.toActivity() = Activity(
     revision = this[HierarchyActivitiesTable.revision],
     status = ActivityStatus.valueOf(this[HierarchyActivitiesTable.status]),
     projectId = this[HierarchyActivitiesTable.projectId],
+    budgetIds = budgetIdsFromJson(this[HierarchyActivitiesTable.budgetIds]),
 )
 
 private fun ResultRow.toOrder() = Order(
@@ -246,6 +279,7 @@ class DbActivityStore(private val database: Database, private val clock: Clock) 
             it[revision] = activity.revision
             it[status] = activity.status.name
             it[projectId] = activity.projectId
+            it[budgetIds] = activity.budgetIds.toBudgetIdsJson()
             it[updatedAt] = now
         }
         if (updated == 0) {
@@ -262,6 +296,7 @@ class DbActivityStore(private val database: Database, private val clock: Clock) 
                 it[revision] = activity.revision
                 it[status] = activity.status.name
                 it[projectId] = activity.projectId
+                it[budgetIds] = activity.budgetIds.toBudgetIdsJson()
                 it[createdAt] = now
                 it[updatedAt] = now
             }
@@ -390,6 +425,12 @@ class DbTaskStore(private val database: Database, private val clock: Clock) : Ta
 }
 
 class DbMessageStore(private val database: Database, private val clock: Clock) : MessageStore {
+    override fun get(id: MessageId): Message? = transaction(database) {
+        HierarchyMessagesTable.selectAll()
+            .where { HierarchyMessagesTable.id eq id.value }
+            .firstOrNull()?.toMessage()
+    }
+
     override fun put(message: Message): Unit = transaction(database) {
         HierarchyMessagesTable.insert {
             it[id] = message.id.value
@@ -411,11 +452,19 @@ class DbMessageStore(private val database: Database, private val clock: Clock) :
                 (HierarchyMessagesTable.recipientKind eq entityKind(recipient)) and
                     (HierarchyMessagesTable.recipientId eq entityId(recipient))
             }
+            .orderBy(
+                HierarchyMessagesTable.createdAt to SortOrder.ASC,
+                HierarchyMessagesTable.id to SortOrder.ASC,
+            )
             .map { it.toMessage() }
     }
 
     override fun conversation(id: ConversationId): List<Message> = transaction(database) {
         HierarchyMessagesTable.selectAll().where { HierarchyMessagesTable.conversationId eq id.value }
+            .orderBy(
+                HierarchyMessagesTable.createdAt to SortOrder.ASC,
+                HierarchyMessagesTable.id to SortOrder.ASC,
+            )
             .map { it.toMessage() }
     }
 }
@@ -720,3 +769,300 @@ class DbModificationRevisionStore(private val database: Database, private val cl
         ModificationRevision(requestId, seq, fromStatus, toStatus, at)
     }
 }
+
+/** P2: 現行 order と集約 cycle Task の対応 (V72)。追記のみ。 */
+class DbCycleTaskLinkStore(private val database: Database) : CycleTaskLinkStore {
+    override fun findTaskId(currentOrderId: String): String? = transaction(database) {
+        HierarchyCycleTaskLinkTable.selectAll()
+            .where { HierarchyCycleTaskLinkTable.currentOrderId eq currentOrderId }
+            .firstOrNull()?.get(HierarchyCycleTaskLinkTable.taskId)
+    }
+
+    override fun put(currentOrderId: String, taskId: String): Unit = transaction(database) {
+        val updated = HierarchyCycleTaskLinkTable.update({ HierarchyCycleTaskLinkTable.currentOrderId eq currentOrderId }) {
+            it[HierarchyCycleTaskLinkTable.taskId] = taskId
+        }
+        if (updated == 0) {
+            HierarchyCycleTaskLinkTable.insert {
+                it[HierarchyCycleTaskLinkTable.currentOrderId] = currentOrderId
+                it[HierarchyCycleTaskLinkTable.taskId] = taskId
+                it[createdAt] = LocalDateTime.now(ZoneOffset.UTC)
+            }
+        }
+    }
+}
+
+/** P3: Activity 予算の永続化 (V73)。`put` は upsert で、与えられた行をそのまま書く。 */
+class DbHierarchyBudgetStore(private val database: Database, private val clock: Clock) : BudgetStore {
+    override fun get(id: BudgetId): Budget? = transaction(database) {
+        HierarchyBudgetsTable.selectAll()
+            .where { HierarchyBudgetsTable.id eq id.value }
+            .firstOrNull()?.toBudget()
+    }
+
+    override fun byActivity(activityId: ActivityId): List<Budget> = transaction(database) {
+        HierarchyBudgetsTable.selectAll()
+            .where { HierarchyBudgetsTable.activityId eq activityId.value }
+            .map { it.toBudget() }
+    }
+
+    override fun put(budget: Budget): Unit = transaction(database) {
+        val now = utcNow(clock)
+        val updated = HierarchyBudgetsTable.update({ HierarchyBudgetsTable.id eq budget.id.value }) {
+            it[activityId] = budget.activityId.value
+            it[limitMinor] = budget.limit.amountMinor
+            it[currency] = budget.limit.currency
+            it[period] = budget.period.name
+            it[policy] = budget.policy.toPolicyJson()
+            it[revision] = budget.revision
+            it[updatedAt] = now
+        }
+        if (updated == 0) {
+            HierarchyBudgetsTable.insert {
+                it[id] = budget.id.value
+                it[activityId] = budget.activityId.value
+                it[limitMinor] = budget.limit.amountMinor
+                it[currency] = budget.limit.currency
+                it[period] = budget.period.name
+                it[policy] = budget.policy.toPolicyJson()
+                it[revision] = budget.revision
+                it[createdAt] = now
+                it[updatedAt] = now
+            }
+        }
+    }
+
+    override fun remove(id: BudgetId): Boolean = transaction(database) {
+        HierarchyBudgetsTable.deleteWhere { HierarchyBudgetsTable.id eq id.value } > 0
+    }
+
+    private fun ResultRow.toBudget() = Budget(
+        id = BudgetId(this[HierarchyBudgetsTable.id]),
+        activityId = ActivityId(this[HierarchyBudgetsTable.activityId]),
+        limit = Money(this[HierarchyBudgetsTable.limitMinor], this[HierarchyBudgetsTable.currency]),
+        period = BudgetPeriod.valueOf(this[HierarchyBudgetsTable.period]),
+        policy = policyFromJson(this[HierarchyBudgetsTable.policy]),
+        revision = this[HierarchyBudgetsTable.revision],
+    )
+}
+
+/** P3: 子 Activity への予算割り当ての永続化 (V73)。 */
+class DbHierarchyBudgetAllocationStore(private val database: Database, private val clock: Clock) : BudgetAllocationStore {
+    override fun byParent(parentActivityId: ActivityId): List<BudgetAllocation> = transaction(database) {
+        HierarchyBudgetAllocationsTable.selectAll()
+            .where { HierarchyBudgetAllocationsTable.parentActivityId eq parentActivityId.value }
+            .map { it.toAllocation() }
+    }
+
+    override fun byChild(childActivityId: ActivityId): List<BudgetAllocation> = transaction(database) {
+        HierarchyBudgetAllocationsTable.selectAll()
+            .where { HierarchyBudgetAllocationsTable.childActivityId eq childActivityId.value }
+            .map { it.toAllocation() }
+    }
+
+    override fun put(allocation: BudgetAllocation): Unit = transaction(database) {
+        val now = utcNow(clock)
+        val updated = HierarchyBudgetAllocationsTable.update({ HierarchyBudgetAllocationsTable.id eq allocation.id.value }) {
+            it[parentActivityId] = allocation.parentActivityId.value
+            it[childActivityId] = allocation.childActivityId.value
+            it[amountMinor] = allocation.amount.amountMinor
+            it[currency] = allocation.amount.currency
+            it[period] = allocation.period.name
+        }
+        if (updated == 0) {
+            HierarchyBudgetAllocationsTable.insert {
+                it[id] = allocation.id.value
+                it[parentActivityId] = allocation.parentActivityId.value
+                it[childActivityId] = allocation.childActivityId.value
+                it[amountMinor] = allocation.amount.amountMinor
+                it[currency] = allocation.amount.currency
+                it[period] = allocation.period.name
+                it[createdAt] = now
+            }
+        }
+    }
+
+    override fun remove(id: AllocationId): Boolean = transaction(database) {
+        HierarchyBudgetAllocationsTable.deleteWhere { HierarchyBudgetAllocationsTable.id eq id.value } > 0
+    }
+
+    private fun ResultRow.toAllocation() = BudgetAllocation(
+        id = AllocationId(this[HierarchyBudgetAllocationsTable.id]),
+        parentActivityId = ActivityId(this[HierarchyBudgetAllocationsTable.parentActivityId]),
+        childActivityId = ActivityId(this[HierarchyBudgetAllocationsTable.childActivityId]),
+        amount = Money(this[HierarchyBudgetAllocationsTable.amountMinor], this[HierarchyBudgetAllocationsTable.currency]),
+        period = BudgetPeriod.valueOf(this[HierarchyBudgetAllocationsTable.period]),
+    )
+}
+
+/** P3: 実行前の予算予約の永続化 (V73)。 */
+class DbHierarchyBudgetReservationStore(private val database: Database, private val clock: Clock) : BudgetReservationStore {
+    override fun get(id: ReservationId): BudgetReservation? = transaction(database) {
+        HierarchyBudgetReservationsTable.selectAll()
+            .where { HierarchyBudgetReservationsTable.id eq id.value }
+            .firstOrNull()?.toReservation()
+    }
+
+    override fun all(): List<BudgetReservation> = transaction(database) {
+        HierarchyBudgetReservationsTable.selectAll().map { it.toReservation() }
+    }
+
+    override fun byActivity(activityId: ActivityId): List<BudgetReservation> = transaction(database) {
+        HierarchyBudgetReservationsTable.selectAll()
+            .where { HierarchyBudgetReservationsTable.activityId eq activityId.value }
+            .map { it.toReservation() }
+    }
+
+    override fun put(reservation: BudgetReservation): Unit = transaction(database) {
+        val now = utcNow(clock)
+        val updated = HierarchyBudgetReservationsTable.update({ HierarchyBudgetReservationsTable.id eq reservation.id.value }) {
+            it[activityId] = reservation.activityId.value
+            it[executorKind] = entityKind(reservation.executor)
+            it[executorId] = entityId(reservation.executor)
+            it[estimatedMinor] = reservation.estimatedCost.amountMinor
+            it[currency] = reservation.estimatedCost.currency
+            it[expiresAt] = LocalDateTime.ofInstant(reservation.expiresAt, ZoneOffset.UTC)
+        }
+        if (updated == 0) {
+            HierarchyBudgetReservationsTable.insert {
+                it[id] = reservation.id.value
+                it[activityId] = reservation.activityId.value
+                it[executorKind] = entityKind(reservation.executor)
+                it[executorId] = entityId(reservation.executor)
+                it[estimatedMinor] = reservation.estimatedCost.amountMinor
+                it[currency] = reservation.estimatedCost.currency
+                it[expiresAt] = LocalDateTime.ofInstant(reservation.expiresAt, ZoneOffset.UTC)
+                it[createdAt] = now
+            }
+        }
+    }
+
+    override fun remove(id: ReservationId): Boolean = transaction(database) {
+        HierarchyBudgetReservationsTable.deleteWhere { HierarchyBudgetReservationsTable.id eq id.value } > 0
+    }
+
+    private fun ResultRow.toReservation() = BudgetReservation(
+        id = ReservationId(this[HierarchyBudgetReservationsTable.id]),
+        activityId = ActivityId(this[HierarchyBudgetReservationsTable.activityId]),
+        executor = entityRef(this[HierarchyBudgetReservationsTable.executorKind], this[HierarchyBudgetReservationsTable.executorId]),
+        estimatedCost = Money(this[HierarchyBudgetReservationsTable.estimatedMinor], this[HierarchyBudgetReservationsTable.currency]),
+        expiresAt = this[HierarchyBudgetReservationsTable.expiresAt].toInstant(ZoneOffset.UTC),
+    )
+}
+
+/** P3: 実際のコスト記録の永続化 (V73)。追記のみ。 */
+class DbHierarchyCostEntryStore(private val database: Database, private val clock: Clock) : CostEntryStore {
+    override fun byActivity(activityId: ActivityId): List<CostEntry> = transaction(database) {
+        HierarchyCostEntriesTable.selectAll()
+            .where { HierarchyCostEntriesTable.activityId eq activityId.value }
+            .map { it.toEntry() }
+    }
+
+    override fun put(entry: CostEntry): Unit = transaction(database) {
+        HierarchyCostEntriesTable.insert {
+            it[id] = entry.id.value
+            it[activityId] = entry.activityId.value
+            it[executorKind] = entityKind(entry.executor)
+            it[executorId] = entityId(entry.executor)
+            it[costType] = entry.costType.name
+            it[amountMinor] = entry.amount.amountMinor
+            it[currency] = entry.amount.currency
+            it[createdAt] = LocalDateTime.ofInstant(entry.createdAt, ZoneOffset.UTC)
+        }
+    }
+
+    private fun ResultRow.toEntry() = CostEntry(
+        id = CostEntryId(this[HierarchyCostEntriesTable.id]),
+        activityId = ActivityId(this[HierarchyCostEntriesTable.activityId]),
+        executor = entityRef(this[HierarchyCostEntriesTable.executorKind], this[HierarchyCostEntriesTable.executorId]),
+        costType = CostType.valueOf(this[HierarchyCostEntriesTable.costType]),
+        amount = Money(this[HierarchyCostEntriesTable.amountMinor], this[HierarchyCostEntriesTable.currency]),
+        createdAt = this[HierarchyCostEntriesTable.createdAt].toInstant(ZoneOffset.UTC),
+    )
+}
+
+/** P3: 追加予算の申請の永続化 (V73)。 */
+class DbHierarchyBudgetRequestStore(private val database: Database, private val clock: Clock) : BudgetRequestStore {
+    override fun get(id: BudgetRequestId): BudgetRequest? = transaction(database) {
+        HierarchyBudgetRequestsTable.selectAll()
+            .where { HierarchyBudgetRequestsTable.id eq id.value }
+            .firstOrNull()?.toRequest()
+    }
+
+    override fun byActivity(activityId: ActivityId): List<BudgetRequest> = transaction(database) {
+        HierarchyBudgetRequestsTable.selectAll()
+            .where { HierarchyBudgetRequestsTable.activityId eq activityId.value }
+            .map { it.toRequest() }
+    }
+
+    override fun put(request: BudgetRequest): Unit = transaction(database) {
+        val now = utcNow(clock)
+        val updated = HierarchyBudgetRequestsTable.update({ HierarchyBudgetRequestsTable.id eq request.id.value }) {
+            it[activityId] = request.activityId.value
+            it[budgetId] = request.budgetId.value
+            it[amountMinor] = request.amount.amountMinor
+            it[currency] = request.amount.currency
+            it[reason] = request.reason
+            it[status] = request.status.name
+            it[updatedAt] = now
+        }
+        if (updated == 0) {
+            HierarchyBudgetRequestsTable.insert {
+                it[id] = request.id.value
+                it[activityId] = request.activityId.value
+                it[budgetId] = request.budgetId.value
+                it[amountMinor] = request.amount.amountMinor
+                it[currency] = request.amount.currency
+                it[reason] = request.reason
+                it[status] = request.status.name
+                it[createdAt] = now
+                it[updatedAt] = now
+            }
+        }
+    }
+
+    private fun ResultRow.toRequest() = BudgetRequest(
+        id = BudgetRequestId(this[HierarchyBudgetRequestsTable.id]),
+        activityId = ActivityId(this[HierarchyBudgetRequestsTable.activityId]),
+        budgetId = BudgetId(this[HierarchyBudgetRequestsTable.budgetId]),
+        amount = Money(this[HierarchyBudgetRequestsTable.amountMinor], this[HierarchyBudgetRequestsTable.currency]),
+        reason = this[HierarchyBudgetRequestsTable.reason],
+        status = BudgetRequestStatus.valueOf(this[HierarchyBudgetRequestsTable.status]),
+    )
+}
+
+/** P3: 予算変更履歴の永続化 (V73)。追記のみ。 */
+class DbHierarchyBudgetRevisionStore(private val database: Database, private val clock: Clock) : BudgetRevisionStore {
+    override fun of(budgetId: BudgetId): List<BudgetRevision> = transaction(database) {
+        HierarchyBudgetRevisionsTable.selectAll()
+            .where { HierarchyBudgetRevisionsTable.budgetId eq budgetId.value }
+            .orderBy(HierarchyBudgetRevisionsTable.seq)
+            .map {
+                BudgetRevision(
+                    budgetId = BudgetId(it[HierarchyBudgetRevisionsTable.budgetId]),
+                    seq = it[HierarchyBudgetRevisionsTable.seq],
+                    summary = it[HierarchyBudgetRevisionsTable.summary],
+                    at = it[HierarchyBudgetRevisionsTable.createdAt].toInstant(ZoneOffset.UTC),
+                )
+            }
+    }
+
+    override fun append(budgetId: BudgetId, summary: String, at: java.time.Instant): BudgetRevision = transaction(database) {
+        val seq = (HierarchyBudgetRevisionsTable.selectAll()
+            .where { HierarchyBudgetRevisionsTable.budgetId eq budgetId.value }
+            .maxOfOrNull { it[HierarchyBudgetRevisionsTable.seq] } ?: -1) + 1
+        HierarchyBudgetRevisionsTable.insert {
+            it[HierarchyBudgetRevisionsTable.budgetId] = budgetId.value
+            it[HierarchyBudgetRevisionsTable.seq] = seq
+            it[HierarchyBudgetRevisionsTable.summary] = summary
+            it[createdAt] = LocalDateTime.ofInstant(at, ZoneOffset.UTC)
+        }
+        BudgetRevision(budgetId, seq, summary, at)
+    }
+}
+
+private fun Set<BudgetPolicy>.toPolicyJson(): String =
+    hierarchyJson.encodeToString(map { it.name })
+
+private fun policyFromJson(raw: String): Set<BudgetPolicy> =
+    hierarchyJson.decodeFromString<List<String>>(raw).map { BudgetPolicy.valueOf(it) }.toSet()

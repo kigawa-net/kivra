@@ -37,13 +37,11 @@ import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.db.Assignee
 import net.kigawa.kivra.db.AssigneeRole
 import net.kigawa.kivra.db.AssigneeResult
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.ProjectMemberRepository
 import net.kigawa.kivra.db.ProjectMemberStore
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.github.RepoRef
@@ -51,8 +49,7 @@ import net.kigawa.kivra.routes.GuardLog
 import net.kigawa.kivra.routes.PermissionGuard
 
 /**
- * The read scope of the projects (ADR 0022 PR-D3) on the MCP read tools `kivra_run_list`, `kivra_run_get`, `kivra_order_list` and
- * `kivra_order_get`, through the production wiring on H2. Three callers: the global ADMIN, a member of Alpha (and not of Beta), and an
+ * The read scope of the projects (ADR 0022 PR-D3) on the MCP read tools `kivra_run_list`, `kivra_run_get`, through the production wiring on H2. Three callers: the global ADMIN, a member of Alpha (and not of Beta), and an
  * outsider. Rows: Alpha's, Beta's, and rows with no project; the member created all of them.
  *
  *  - OFF: every row, as before, and no membership is read.
@@ -115,7 +112,7 @@ class McpReadScopeTest {
             ),
         )
 
-        /** The guard of the roles ENFORCE with the given project mode. The member's runs and orders are its own, whatever the project. */
+        /** The guard of the roles ENFORCE with the given project mode. The member's runs are its own, whatever the project. */
         fun guard(projectMode: PermissionMode, log: GuardLog = Log()): PermissionGuard = PermissionGuard(
             PermissionService(PermissionMode.ENFORCE, RolesDefault.NONE, null, null, owners, projectMode, store),
             log,
@@ -124,19 +121,10 @@ class McpReadScopeTest {
         val runAlpha = run("run-a", alpha)
         val runBeta = run("run-b", beta)
         val runNone = run("run-n", null)
-        val orderAlpha = order("order-a", alpha)
-        val orderBeta = order("order-b", beta)
-        val orderNone = order("order-n", null)
 
         private fun run(key: String, projectId: String?): String =
             (db.runs.submitTask(memberOwner, key, "Run $key", selfDev = true, projectId = projectId) as TaskSubmitResult.Created)
                 .run.runId.value
-
-        private fun order(key: String, projectId: String?): String =
-            assertIs<CreateRootResult.Created>(
-                SelfDevOrderRepository(db.database).createRoot(memberOwner, "Order $key", "policy", "kigawa-net/kivra", 1, projectId),
-            ).order.orderId
-    }
 
     private fun env(): Map<String, String> = mapOf(
         "KIVRA_AUTH_MODE" to "oidc-jwt",
@@ -150,13 +138,12 @@ class McpReadScopeTest {
         McpSettings.ENV_WRITE_ENABLED to "false",
     )
 
-    /** The production wiring as Application builds it, with the given guard and the order tools on. */
+    /** The production wiring as Application builds it, with the given guard. */
     private fun deps(db: TestDb, guard: PermissionGuard): McpRouteDeps {
         val e = env()
         return buildMcpRouteDeps(
             McpSettings.fromEnv(e), e, db.runs, repo,
             jwkProvider = OidcTestTokens.jwks(), selfDevEnabled = true, maxActiveSelfDev = 1,
-            orders = McpOrderDeps(SelfDevOrderRepository(db.database), null, projects = ProjectRepository(db.database, clock), operations = SelfDevOperatorRepository(db.database)),
             guard = guard,
             projects = ProjectRepository(db.database, clock),
         )!!
@@ -190,7 +177,6 @@ class McpReadScopeTest {
         Json.parseToJsonElement(body).jsonObject.structured()[list]!!.jsonArray.map { it.jsonObject[key]!!.jsonPrimitive.content }
 
     private fun runIds(body: String) = ids(body, "runs", "run_id")
-    private fun orderIds(body: String) = ids(body, "orders", "order_id")
 
     private fun runListArgs() = "{}"
     private fun idArgs(key: String, id: String) = """{"$key":"$id"}"""
@@ -205,11 +191,8 @@ class McpReadScopeTest {
             setUp(deps(db, fx.guard(PermissionMode.OFF)))
             val runs = runIds(callTool("kivra_run_list", runListArgs(), "sub-member"))
             assertTrue(fx.runAlpha in runs && fx.runBeta in runs && fx.runNone in runs, "every run of the member: $runs")
-            val orders = orderIds(callTool("kivra_order_list", "{}", "sub-member"))
-            assertTrue(fx.orderAlpha in orders && fx.orderBeta in orders && fx.orderNone in orders, "every order: $orders")
             assertTrue(Json.parseToJsonElement(callTool("kivra_run_get", idArgs("run_id", fx.runBeta), "sub-member")).jsonObject.structured()
                 .let { it["run_id"]!!.jsonPrimitive.content == fx.runBeta })
-            assertFalse(Json.parseToJsonElement(callTool("kivra_order_get", idArgs("order_id", fx.orderBeta), "sub-member")).jsonObject.isError())
             assertEquals(0, fx.store.reads, "OFF reads no membership")
         }
     }
@@ -224,15 +207,13 @@ class McpReadScopeTest {
             setUp(deps(db, fx.guard(PermissionMode.SHADOW, log)))
             val runs = runIds(callTool("kivra_run_list", runListArgs(), "sub-member"))
             assertTrue(fx.runBeta in runs && fx.runNone in runs, "shadow: the member still lists Beta's and the unassigned run")
-            val orders = orderIds(callTool("kivra_order_list", "{}", "sub-member"))
-            assertTrue(fx.orderBeta in orders, "shadow: the member still lists Beta's order")
             assertFalse(Json.parseToJsonElement(callTool("kivra_run_get", idArgs("run_id", fx.runBeta), "sub-member")).jsonObject.isError())
         }
         val text = log.lines.joinToString("\n")
         assertTrue("project read shadow: wouldHide code=PROJECT_READ_NOT_MEMBER" in text, "not a member is logged: $text")
         assertTrue("project read shadow: wouldHide code=PROJECT_READ_UNASSIGNED" in text, "the unassigned row is logged: $text")
         assertTrue("via=mcp" in text, "the log says it came through MCP")
-        for (secret in listOf(memberOwner, outsiderOwner, fx.alpha, fx.beta, fx.runBeta, fx.orderBeta, "sub-member")) {
+        for (secret in listOf(memberOwner, outsiderOwner, fx.alpha, fx.beta, fx.runBeta, "sub-member")) {
             assertFalse(secret in text, "the log names no person and no row")
         }
     }
@@ -246,13 +227,7 @@ class McpReadScopeTest {
             setUp(deps(db, fx.guard(PermissionMode.ENFORCE)))
             val runs = runIds(callTool("kivra_run_list", runListArgs(), "sub-member"))
             assertEquals(listOf(fx.runAlpha), runs, "only Alpha's run: no Beta run, no unassigned run")
-            val orders = orderIds(callTool("kivra_order_list", "{}", "sub-member"))
-            assertEquals(listOf(fx.orderAlpha), orders, "only Alpha's order")
-
-            // The run lists are the caller's own runs (the member's, not the admin's). The order list is every order: the global ADMIN sees all.
-            assertEquals(emptyList(), runIds(callTool("kivra_run_list", runListArgs(), "sub-admin")), "the admin owns no run here")
-            val adminOrders = orderIds(callTool("kivra_order_list", "{}", "sub-admin"))
-            assertTrue(fx.orderAlpha in adminOrders && fx.orderBeta in adminOrders && fx.orderNone in adminOrders, "the global ADMIN lists every order")
+            // The run lists are the caller's own runs (the member's, not the admin's).
         }
     }
 
@@ -273,13 +248,6 @@ class McpReadScopeTest {
                 callTool("kivra_run_get", idArgs("run_id", fx.runNone), "sub-member"),
                 "a run with no project is the same answer as a missing run",
             )
-            assertTrue(callTool("kivra_order_get", idArgs("order_id", fx.orderAlpha), "sub-member").contains(fx.orderAlpha))
-            assertEquals(
-                callTool("kivra_order_get", idArgs("order_id", missing), "sub-member"),
-                callTool("kivra_order_get", idArgs("order_id", fx.orderBeta), "sub-member"),
-                "an order of Beta is the same answer as a missing order",
-            )
-            assertTrue(callTool("kivra_order_get", idArgs("order_id", fx.orderBeta), "sub-admin").contains(fx.orderBeta), "the global ADMIN gets Beta's order")
         }
     }
 
@@ -290,14 +258,11 @@ class McpReadScopeTest {
             setUp(deps(db, fx.guard(PermissionMode.ENFORCE)))
             fx.store.fail = true
             assertEquals(emptyList(), runIds(callTool("kivra_run_list", runListArgs(), "sub-member")))
-            assertEquals(emptyList(), orderIds(callTool("kivra_order_list", "{}", "sub-member")))
             assertEquals(
                 callTool("kivra_run_get", idArgs("run_id", missing), "sub-member"),
                 callTool("kivra_run_get", idArgs("run_id", fx.runAlpha), "sub-member"),
                 "a failed store is the same not-found",
             )
-            // The global ADMIN does not ask the store, so it still reads.
-            assertTrue(callTool("kivra_order_get", idArgs("order_id", fx.orderBeta), "sub-admin").contains(fx.orderBeta))
         }
     }
 
@@ -308,7 +273,8 @@ class McpReadScopeTest {
             setUp(deps(db, fx.guard(PermissionMode.ENFORCE)))
             // The outsider's own runs: none, since the member created them. Its lists show no row of any project.
             assertEquals(emptyList(), runIds(callTool("kivra_run_list", runListArgs(), "sub-outsider")))
-            assertEquals(emptyList(), orderIds(callTool("kivra_order_list", "{}", "sub-outsider")))
         }
     }
+}
+
 }

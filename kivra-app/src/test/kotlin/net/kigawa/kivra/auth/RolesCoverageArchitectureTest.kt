@@ -32,7 +32,7 @@ class RolesCoverageArchitectureTest {
 
     /**
      * Files that may name the AI principal or the human-only rule. PermissionGuard.kt is the one entrance that applies the rules. The roles'
-     * settings (selfdev/RolesSettings.kt, SelfDevOrderSettings.kt) and the Application.kt wiring are outside routes/ and mcp/, so they are not
+     * settings (selfdev/RolesSettings.kt) and the Application.kt wiring are outside routes/ and mcp/, so they are not
      * scanned at all. Nothing in routes/ or mcp/ is allowed today.
      */
     private val IDENTITY_RULE_ALLOWED = setOf("routes/PermissionGuard.kt")
@@ -79,44 +79,15 @@ class RolesCoverageArchitectureTest {
         "POST /api/admin/selfdev/runs/{id}/release" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-unbound-pr" to Permission.BUDGET_OVERRIDE,
         "POST /api/admin/selfdev/runs/{id}/release-stuck-developing" to Permission.BUDGET_OVERRIDE,
-        "GET /api/selfdev/orders" to Permission.READ,
-        "POST /api/selfdev/orders" to Permission.ORDER_MANAGE,
-        "GET /api/selfdev/orders/{id}" to Permission.READ,
-        "GET /api/selfdev/orders/{id}/cycles" to Permission.READ,
-        "POST /api/selfdev/orders/{id}/cycles" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/children" to Permission.ORDER_MANAGE,
-        // The Planner's child proposals (ADR 0015 addendum 2026-11-22, PR2): reading is READ; approving creates the child (ORDER_MANAGE, U-19).
-        "GET /api/selfdev/orders/{id}/split-proposals" to Permission.READ,
-        "POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/approve" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/reject" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/pause" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/resume" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/extend" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/cycles/abandon" to Permission.ORDER_MANAGE,
-        "POST /api/selfdev/orders/{id}/stop-requests" to Permission.STOP_REQUEST,
-        "GET /api/selfdev/stop-requests" to Permission.STOP_DECIDE,
-        // The project-scoped aliases (ADR 0022 PR-E2) run the same handlers as the old routes above, so they need the same permission.
+        // P4c: the current order loop is deleted (hierarchy one-way). The project-scoped aliases below run the same
+        // handlers as the remaining routes, so they need the same permission.
         "GET /api/projects/{projectId}/tasks" to Permission.READ,
         "POST /api/projects/{projectId}/tasks" to Permission.GOAL_WRITE,
-        "GET /api/projects/{projectId}/orders" to Permission.READ,
-        "POST /api/projects/{projectId}/orders" to Permission.ORDER_MANAGE,
-        "POST /api/projects/{projectId}/orders/{id}/children" to Permission.ORDER_MANAGE,
-        "PUT /api/projects/{projectId}/orders/{orderId}/assignee" to Permission.ORDER_ASSIGN,
-        "DELETE /api/projects/{projectId}/orders/{orderId}/assignee" to Permission.ORDER_ASSIGN,
-        "GET /api/projects/{projectId}/orders/{orderId}/assignments" to Permission.READ,
-        "GET /api/projects/{projectId}/approvals" to Permission.STOP_DECIDE,
-        // The project chat's action confirm and dismiss (ADR 0023): the permission is the action code's (ORDER_MANAGE for the order codes,
-        // GOAL_WRITE for TASK_REPLAN), so the row names the order codes' one and the handler resolves it per code (PER_CODE_PERMISSION_ROUTES).
-        "POST /api/projects/{projectId}/chat/actions/{actionId}/confirm" to Permission.ORDER_MANAGE,
-        "POST /api/projects/{projectId}/chat/actions/{actionId}/dismiss" to Permission.ORDER_MANAGE,
         "GET /api/projects/{projectId}/memory" to Permission.READ_TEXT,
         "GET /api/projects/{projectId}/assignees" to Permission.ASSIGNEE_MANAGE,
         // The Run aliases (ADR 0022 PR-I): the same handlers as the old Run routes above (the list and the submission).
         "GET /api/projects/{projectId}/runs" to Permission.READ,
         "POST /api/projects/{projectId}/runs" to Permission.SPEND_START,
-        "POST /api/selfdev/stop-requests/{id}/approve" to Permission.STOP_DECIDE,
-        "POST /api/selfdev/stop-requests/{id}/reject" to Permission.STOP_DECIDE,
-        "POST /api/selfdev/stop-requests/{id}/cancel" to Permission.STOP_REQUEST,
         // The autopilot and goal (task) routes: SelfDevGoalRoutes.kt, on the V40 Task model.
         "GET /api/selfdev/autopilot" to Permission.READ,
         "GET /api/selfdev/autopilot/promotion" to Permission.READ,
@@ -180,6 +151,21 @@ class RolesCoverageArchitectureTest {
         "GET /api/hierarchy/orders/{id}/bindings" to Permission.READ,
         "GET /api/hierarchy/tasks/{id}/bindings" to Permission.READ,
         "DELETE /api/hierarchy/bindings" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/activities/{id}/budgets" to Permission.READ,
+        "POST /api/hierarchy/activities/{id}/budgets" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/activities/{id}/allocations" to Permission.READ,
+        "POST /api/hierarchy/activities/{id}/allocations" to Permission.ORDER_MANAGE,
+        "DELETE /api/hierarchy/activities/{id}/allocations" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/activities/{id}/reservations" to Permission.READ,
+        "POST /api/hierarchy/activities/{id}/reservations" to Permission.ORDER_MANAGE,
+        "DELETE /api/hierarchy/reservations/{id}" to Permission.ORDER_MANAGE,
+        "POST /api/hierarchy/reservations/{id}/settle" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/activities/{id}/costs" to Permission.READ,
+        "GET /api/hierarchy/activities/{id}/budget-requests" to Permission.READ,
+        "POST /api/hierarchy/activities/{id}/budget-requests" to Permission.ORDER_MANAGE,
+        "POST /api/hierarchy/budget-requests/{id}/decide" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/budget-overview" to Permission.READ,
+        "POST /api/hierarchy/bindings" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/orders/{id}/dependencies" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/orders/{id}/dependencies" to Permission.READ,
         "DELETE /api/hierarchy/orders/{id}/dependencies" to Permission.ORDER_MANAGE,
@@ -189,6 +175,9 @@ class RolesCoverageArchitectureTest {
         "POST /api/hierarchy/messages" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/messages" to Permission.READ,
         "POST /api/hierarchy/messages/{id}/acknowledge" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/messages/pending" to Permission.READ,
+        "POST /api/hierarchy/messages/{id}/redeliver" to Permission.ORDER_MANAGE,
+        "POST /api/hierarchy/activities/{id}/execute" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/modifications" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/modifications" to Permission.READ,
         "GET /api/hierarchy/modifications/{id}" to Permission.READ,
@@ -207,6 +196,7 @@ class RolesCoverageArchitectureTest {
         // /ui and /ui/ only redirect to /ui/compose (the legacy vanilla UI assets /ui/app.js and /ui/app.css were removed).
         for (r in listOf("GET /health", "GET /ready", "GET /metrics", "GET /", "GET /ui", "GET /ui/",
             "GET /ui/compose", "GET /ui/compose/", "GET /ui/compose/kivra-web.js",
+            "GET /ui/compose/favicon.svg", "GET /favicon.ico",
             "GET /ui/compose/{wasmFile}")) put(r, "PUBLIC")
         for (r in listOf(
             "POST /api/agent/v1/claim",
@@ -269,13 +259,11 @@ class RolesCoverageArchitectureTest {
     }
 
     /**
-     * Routes whose permission depends on a value of the request's row (the chat action's code, ADR 0023): the handler resolves it through
-     * `permissionOfChatAction(`, so the first-permission rule does not apply to them.
+     * Routes whose permission depends on a value of the request's row (ADR 0023): the handler resolves it per code,
+     * so the first-permission rule does not apply to them. Empty since P4c removed the chat confirm/dismiss routes;
+     * kept for the next per-code route.
      */
-    private val PER_CODE_PERMISSION_ROUTES = setOf(
-        "POST /api/projects/{projectId}/chat/actions/{actionId}/confirm",
-        "POST /api/projects/{projectId}/chat/actions/{actionId}/dismiss",
-    )
+    private val PER_CODE_PERMISSION_ROUTES = emptySet<String>()
 
     @Test
     fun `a route's handler names the permission its row says`() {
@@ -306,18 +294,12 @@ class RolesCoverageArchitectureTest {
     private val MCP_TOOL_PERMISSIONS: Map<String, Permission> = mapOf(
         "kivra_run_list" to Permission.READ,
         "kivra_run_get" to Permission.READ,
-        "kivra_order_list" to Permission.READ,
-        "kivra_order_get" to Permission.READ,
         "kivra_task_list" to Permission.READ,
         // Goal MCP tools removed in V40
         // "kivra_goal_list" to Permission.READ,
         // "kivra_goal_get" to Permission.READ,
         // "kivra_goal_get_titles" to Permission.READ_TEXT,
         "kivra_selfdev_start" to Permission.SPEND_START,
-        "kivra_order_request_stop" to Permission.STOP_REQUEST,
-        "kivra_order_create" to Permission.ORDER_MANAGE,
-        "kivra_order_extend" to Permission.ORDER_MANAGE,
-        "kivra_order_resume" to Permission.ORDER_MANAGE,
         "kivra_task_requeue" to Permission.GOAL_WRITE,
         "kivra_task_approve" to Permission.GOAL_WRITE,
         "kivra_task_skip" to Permission.GOAL_WRITE,
@@ -336,6 +318,7 @@ class RolesCoverageArchitectureTest {
         "kivra_hierarchy_order_binding_list" to Permission.READ,
         "kivra_hierarchy_task_binding_list" to Permission.READ,
         "kivra_hierarchy_binding_revoke" to Permission.ORDER_MANAGE,
+        "kivra_hierarchy_binding_grant" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_modification_request" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_modification_decide" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_modification_apply" to Permission.ORDER_MANAGE,
@@ -362,6 +345,9 @@ class RolesCoverageArchitectureTest {
         "kivra_hierarchy_task_dependency_list" to Permission.READ,
         "kivra_hierarchy_modification_revisions" to Permission.READ,
         "kivra_hierarchy_message_acknowledge" to Permission.ORDER_MANAGE,
+        "kivra_hierarchy_message_pending" to Permission.READ,
+        "kivra_hierarchy_message_redeliver" to Permission.ORDER_MANAGE,
+        "kivra_hierarchy_activity_execute" to Permission.ORDER_MANAGE,
         // "kivra_goal_stop" to Permission.GOAL_STOP,
         // "kivra_goal_submit" to Permission.GOAL_WRITE,
     )
@@ -398,7 +384,7 @@ class RolesCoverageArchitectureTest {
      * outside routes/ and mcp/ may make such a call (the implementations are the entrances themselves).
      *
      * Authentication call types:
-     *  - `operators.authenticate(` — Roles-based authentication (SelfDevOrderRoutes, SelfDevGoalRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
+     *  - `operators.authenticate(` — Roles-based authentication (SelfDevGoalRoutes, SelfDevMemoryRoutes, SelfDevAssigneeRoutes)
      *  - `identity.principal(` — Task API identity resolution (TaskApiRoutes, OperationApiRoutes, RunViewRoutes, SelfDevRoutes, SelfDevAdminRoutes,
      *    BudgetAdminRoutes, ProjectRoutes, RunExecutionRoutes)
      *  - `identity.authenticate(` — Agent API's own identity (AgentApiRoutes, not a member)
@@ -407,7 +393,6 @@ class RolesCoverageArchitectureTest {
      * MetricsRoutes makes none: it has no member authentication.
      */
     private val AUTH_CALLS: Map<String, Int> = mapOf(
-        "routes/SelfDevOrderRoutes.kt" to 1,
         "routes/SelfDevGoalRoutes.kt" to 1,
         "routes/SelfDevMemoryRoutes.kt" to 1,
         // PR T3: the assignee admin API and /me share one `operators.authenticate(` (the roles' routes, then `guard.resolve`).
@@ -415,12 +400,14 @@ class RolesCoverageArchitectureTest {
         "routes/TaskApiRoutes.kt" to 4,
         // ADR 0025: the six approval-request handlers each resolve the Task API identity once.
         "routes/TaskRequestRoutes.kt" to 6,
-        // The nine hierarchy communication handlers each resolve the Task API identity once.
-        "routes/HierarchyCommsRoutes.kt" to 9,
-        // The twenty-nine hierarchy handlers each resolve the Task API identity once.
-        "routes/HierarchyRoutes.kt" to 29,
+        // The eleven hierarchy communication handlers each resolve the Task API identity once.
+        "routes/HierarchyCommsRoutes.kt" to 11,
+        // The thirty-one hierarchy handlers each resolve the Task API identity once.
+        "routes/HierarchyRoutes.kt" to 31,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 5,
+        // The thirteen budget handlers each resolve the Task API identity once.
+        "routes/HierarchyBudgetRoutes.kt" to 14,
         "routes/OperationApiRoutes.kt" to 1,
         // Issue #387: the Project API now resolves the caller's Task API identity once per handler.
         "routes/ProjectRoutes.kt" to 1,

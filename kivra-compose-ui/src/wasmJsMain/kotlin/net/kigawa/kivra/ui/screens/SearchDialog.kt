@@ -40,9 +40,6 @@ fun SearchDialog(projectId: String?, onDismiss: () -> Unit, onNavigate: (Route) 
         try {
             ApiClient.getGoals(projectId).forEach { hits += SearchHit(Route.GoalDetail(it.taskId), "Goal", it.title, it.taskId, it.state) }
         } catch (e: Exception) { errors += "Goal" }
-        try {
-            ApiClient.getOrders(projectId).forEach { hits += SearchHit(Route.OrderDetail(it.orderId), "order", it.orderId, it.orderId, it.state) }
-        } catch (e: Exception) { errors += "order" }
         all = hits
         failed = errors
         loading = false

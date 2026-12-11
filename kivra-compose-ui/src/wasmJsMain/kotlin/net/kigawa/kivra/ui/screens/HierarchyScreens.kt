@@ -54,6 +54,7 @@ import net.kigawa.kivra.ui.layoutActivityTree
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiHierarchyBinding
+import net.kigawa.kivra.ui.api.ApiHierarchyBudgetOverview
 import net.kigawa.kivra.ui.api.ApiHierarchyArtifact
 import net.kigawa.kivra.ui.api.ApiHierarchyMessage
 import net.kigawa.kivra.ui.api.ApiHierarchyModification
@@ -114,7 +115,7 @@ fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
         )
         CreateToggle("Activity を作成", canCreate) { ActivityCreateForm(parentId = null) { reload++ } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Hierarchy", "Messages", "Permissions", "Execution").forEach { name ->
+            listOf("Hierarchy", "Messages", "Permissions", "Execution", "Budget").forEach { name ->
                 FilterChip(selected = mode == name, onClick = { mode = name }, label = { SelectableText(name) })
             }
         }
@@ -128,18 +129,33 @@ fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
             val targetBindings: Loaded<List<ApiHierarchyBinding>> = if (mode == "Permissions" && target != null) {
                 rememberLoad(target to mode) { ApiClient.getHierarchyBindings("activities", target) }
             } else Loaded()
+            val budgetOverview: Loaded<ApiHierarchyBudgetOverview> = if (mode == "Budget") {
+                rememberLoad(mode) { ApiClient.getHierarchyBudgetOverview() }
+            } else Loaded()
             val highlightEdges = when (mode) {
                 "Messages" -> edgeMessages.value?.let { messageEdges(it, ids) } ?: emptyList()
                 "Permissions" -> if (target != null) {
                     targetBindings.value?.let { bindingEdges(it, target, ids) } ?: emptyList()
                 } else emptyList()
+                "Budget" -> budgetOverview.value?.let { budgetEdges(it, ids) } ?: emptyList()
                 else -> emptyList()
             }
-            ActivityGraph(rows, mode, selectedId, highlightEdges, onSelect = { selectedId = it })
+            val budgetUsage = when (mode) {
+                "Budget" -> budgetOverview.value?.let { budgetUsage(it) } ?: emptyMap()
+                else -> emptyMap()
+            }
+            val budgetWidths = when (mode) {
+                "Budget" -> budgetOverview.value?.let { budgetEdgeWidths(it) } ?: emptyMap()
+                else -> emptyMap()
+            }
+            ActivityGraph(rows, mode, selectedId, highlightEdges, budgetUsage, budgetWidths, onSelect = { selectedId = it })
             if (selectedId != null) {
                 TextButton(onClick = { selectedId?.let { onNavigate(Route.ActivityDetail(it)) } }) {
                     SelectableText("詳細を開く")
                 }
+            }
+            if (mode == "Budget") {
+                BudgetOverviewList(budgetOverview, rows)
             }
             if (mode == "Messages" && target != null) {
                 LoadedList(edgeMessages, emptyText = "選択中の Activity の Message がありません。") { msgs ->
@@ -209,7 +225,8 @@ private fun ApprovalQueue(onNavigate: (Route) -> Unit) {
 
 /**
  * Activity Graph の v1 (docs/design/19 §4.2)。Compose Canvas の手動配置 (深さ×順序)。
- * ラベル描画は下の一覧で行い、Canvas は構造 (ノードと親子線) のみ。Budget モードは dashboard の spend との対応が未確定のため出さない。
+ * ラベル描画は下の一覧で行い、Canvas は構造 (ノードと親子線) のみ。
+ * Budget モードは概況 API の使用率でノードを色分けし、割当額で親子線の太さを変える。
  */
 @Composable
 private fun ActivityGraph(
@@ -217,6 +234,8 @@ private fun ActivityGraph(
     mode: String,
     selectedId: String?,
     highlightEdges: List<GraphEdge> = emptyList(),
+    budgetUsage: Map<String, Float> = emptyMap(),
+    budgetWidths: Map<Pair<String, String>, Float> = emptyMap(),
     onSelect: (String) -> Unit,
 ) {
     val shown = remember(activities, mode) {
@@ -244,6 +263,8 @@ private fun ActivityGraph(
     val dim = MaterialTheme.colorScheme.surfaceVariant
     val selected = MaterialTheme.colorScheme.tertiary
     val highlight = MaterialTheme.colorScheme.tertiary
+    val budgetWarn = MaterialTheme.colorScheme.error
+    val budgetAccent = MaterialTheme.colorScheme.tertiary
     val hasBinds = { a: ApiHierarchyActivity -> a.domainBinds.isNotEmpty() || a.scopedBinds.isNotEmpty() }
     val radius = if (rows > 12) 10f else 14f
     Canvas(
@@ -258,11 +279,12 @@ private fun ActivityGraph(
             val c = points[child.id]
             val p = parent?.let { points[it.id] }
             if (parent != null && c != null && p != null) {
+                val weight = budgetWidths[parent.id to child.id]
                 drawLine(
                     color = dim,
                     start = androidx.compose.ui.geometry.Offset(xOf(p.depth), yOf(p.row)),
                     end = androidx.compose.ui.geometry.Offset(xOf(c.depth), yOf(c.row)),
-                    strokeWidth = 3f,
+                    strokeWidth = if (weight == null) 3f else 3f + 9f * weight,
                 )
             }
         }
@@ -283,6 +305,7 @@ private fun ActivityGraph(
             val pos = androidx.compose.ui.geometry.Offset(xOf(point.depth), yOf(point.row))
             val color = when {
                 a.id == selectedId -> selected
+                mode == "Budget" -> budgetNodeColor(budgetUsage[a.id], primary, dim, budgetWarn, budgetAccent)
                 mode == "Permissions" && !hasBinds(a) -> dim
                 a.status == "ACTIVE" -> primary
                 else -> dim
@@ -370,7 +393,7 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Overview", "Children", "Orders", "Messages", "Perms", "History", "Operation").forEach { name ->
+            listOf("Overview", "Children", "Orders", "Messages", "Perms", "Budget", "History", "Operation").forEach { name ->
                 FilterChip(selected = tab == name, onClick = { tab = name }, label = { SelectableText(name) })
             }
         }
@@ -460,6 +483,7 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                     SelectableText("Operation: ${a.operationKind}")
                 }
             }
+            "Budget" -> BudgetTab(activityId)
             else -> LoadedView(activity) { a ->
                 PermsView(
                     domainBinds = a.domainBinds,

@@ -30,7 +30,7 @@ class UnassignedTest {
     @Test
     fun unassignedHasOnlyTheListPages() {
         assertEquals(
-            listOf(NavDestination.Tasks, NavDestination.Goals, NavDestination.Orders, NavDestination.Approvals, NavDestination.Memory),
+            listOf(NavDestination.Tasks, NavDestination.Goals, NavDestination.Memory),
             pagesOf("unassigned"),
         )
         assertEquals(NavDestination.projectPages, pagesOf(ulid))
@@ -53,10 +53,8 @@ class UnassignedTest {
     @Test
     fun parseRouteAcceptsTheUnassignedListPages() {
         assertEquals(Route.ProjectPage("unassigned", NavDestination.Tasks), parseRoute("#/projects/unassigned/tasks"))
-        assertEquals(Route.ProjectPage("unassigned", NavDestination.Approvals), parseRoute("#/projects/unassigned/approvals"))
         assertEquals(Route.ProjectPage("unassigned", NavDestination.Tasks), parseRoute("#/projects/unassigned"))
         assertEquals(Route.RunDetail("r1", "unassigned"), parseRoute("#/projects/unassigned/runs/r1"))
-        assertEquals(Route.OrderCycles("o1", "unassigned"), parseRoute("#/projects/unassigned/orders/o1/cycles"))
     }
 
     @Test
@@ -102,8 +100,8 @@ class UnassignedTest {
     @Test
     fun inProjectContextKeepsThePageWhenItExistsForTheTarget() {
         assertEquals(
-            Route.ProjectPage("unassigned", NavDestination.Orders),
-            Route.ProjectPage(ulid, NavDestination.Orders).inProjectContext("unassigned"),
+            Route.ProjectPage("unassigned", NavDestination.Tasks),
+            Route.ProjectPage(ulid, NavDestination.Tasks).inProjectContext("unassigned"),
         )
         // 予算(配下)は未分類には無いので、未分類のタスクへ行く。
         assertEquals(

@@ -105,9 +105,8 @@ fun KivraApp() {
     var selfDev by remember { mutableStateOf(SelfDevAvailability.LOADING) }
     var autopilot by remember { mutableStateOf(AutopilotAvailability.LOADING) }
     var health by remember { mutableStateOf(HealthState()) }
-    // ナビの出し分け(旧 UI の予算の節・承認の節の表示条件)。予算は読めたときだけ、承認は件数が読めたときだけ。
+    // ナビの出し分け(旧 UI の予算の節の表示条件)。予算は読めたときだけ。
     var budgetVisible by remember { mutableStateOf(false) }
-    var pendingApprovals by remember { mutableStateOf<Int?>(null) }
 
     val refresh: () -> Unit = {
         refreshCount += 1
@@ -142,16 +141,6 @@ fun KivraApp() {
             AutopilotAvailability.HIDDEN
         }
         autopilot = autopilotNow
-        // 承認の件数。自律運転が有効なときだけ読む(旧 UI の ORD と同じ。読めない・403・503 は null で出さない)。
-        pendingApprovals = if (autopilotNow != AutopilotAvailability.ENABLED) {
-            null
-        } else {
-            try {
-                ApiClient.getApprovals().size
-            } catch (e: Exception) {
-                null
-            }
-        }
         budgetVisible = try {
             loadBudgetOrHidden() != null
         } catch (e: Exception) {
@@ -195,7 +184,6 @@ fun KivraApp() {
             onRefresh = onManualRefresh,
             autopilot = autopilot,
             roleHeader = roleHeaderOf(me),
-            pendingApprovals = pendingApprovals,
             budgetVisible = budgetVisible,
             me = me,
         )
@@ -209,7 +197,6 @@ private fun KivraAppContent(
     onRefresh: () -> Unit,
     autopilot: AutopilotAvailability,
     roleHeader: RoleHeader?,
-    pendingApprovals: Int?,
     budgetVisible: Boolean,
     me: ApiMe?,
 ) {
@@ -279,7 +266,7 @@ private fun KivraAppContent(
         projectLinkTargets(id).filter {
             perms.navVisible(it.dest) &&
                 navVisibleForAutopilot(it.dest, autopilot) &&
-                navVisibleForSections(it.dest, autopilot, budgetVisible, pendingApprovals)
+                navVisibleForSections(it.dest, autopilot, budgetVisible)
         }
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
@@ -396,7 +383,7 @@ private fun KivraAppContent(
                                 val items = section.items.filter {
                                     perms.navVisible(it.dest) &&
                                         navVisibleForAutopilot(it.dest, autopilot) &&
-                                        navVisibleForSections(it.dest, autopilot, budgetVisible, pendingApprovals)
+                                        navVisibleForSections(it.dest, autopilot, budgetVisible)
                                 }
                                 if (items.isEmpty()) return@forEach
                                 section.title?.let { title ->
@@ -475,12 +462,6 @@ private fun KivraAppContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             )
-                            // 承認待ちの件数(1 件以上のとき)。プロジェクトの中なら、そのプロジェクトの承認へ。全体ならホームの要対応へ。
-                            headerApprovalsText(pendingApprovals)?.let { text ->
-                                TextButton(onClick = {
-                                    navigate(if (projectId != null) Route.ProjectPage(projectId, NavDestination.Approvals) else Route.Page(NavDestination.Home))
-                                }) { Text(text) }
-                            }
                             // 役割と、判定の状態の補足(読めた時だけ)。
                             roleHeader?.let { role ->
                                 Column(modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -500,7 +481,7 @@ private fun KivraAppContent(
 
                         // 未分類にはダッシュボードが無いので、一覧への入口はここに出す。
                         if (isUnassigned(projectId)) {
-                            ProjectLinks(visibleLinks(UNASSIGNED_PROJECT_ID), approvalsBadgeText(pendingApprovals), route, navigate)
+                            ProjectLinks(visibleLinks(UNASSIGNED_PROJECT_ID), route, navigate)
                         }
 
                         // Main content
@@ -526,8 +507,6 @@ private fun KivraAppContent(
                                 NavDestination.Operations -> OperationsScreen(navigate, NodeRef(r.projectId, NodeKind.PROJECT))
                                 NavDestination.Tasks -> TasksScreen(r.projectId, navigate)
                                 NavDestination.Goals -> GoalsScreen(r.projectId, navigate)
-                                NavDestination.Orders -> OrdersScreen(r.projectId, navigate)
-                                NavDestination.Approvals -> ApprovalsScreen(r.projectId)
                                 NavDestination.Memory -> MemoryScreen(r.projectId)
                                 NavDestination.Assignees -> AssigneesScreen(r.projectId)
                                 NavDestination.ProjectBudget -> ProjectBudgetScreen(r.projectId)
@@ -544,8 +523,6 @@ private fun KivraAppContent(
                             is Route.OperationChildren -> OperationsScreen(navigate, NodeRef(r.operationId, NodeKind.OPERATION))
                             is Route.OperationDetail -> OperationDashboardScreen(r.operationId, r.operationParent, navigate)
                             is Route.GoalDetail -> GoalDetailScreen(r.taskId, navigate)
-                            is Route.OrderDetail -> OrderDetailScreen(r.orderId, navigate)
-                            is Route.OrderCycles -> OrderCyclesScreen(r.orderId, navigate)
                             is Route.ActivityDetail -> ActivityDetailScreen(r.activityId, navigate)
                             is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
                             is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.orderId, r.taskId)
@@ -564,7 +541,6 @@ private fun KivraAppContent(
                             route = route,
                             actingAsLabel = actingAs?.label ?: "Operator",
                             connection = connection,
-                            pendingApprovals = pendingApprovals,
                         )
                     }
                 }
@@ -575,7 +551,6 @@ private fun KivraAppContent(
                 // Status Bar (高さ24px): 稼働状態・予算・通知。
                 ShellStatusBar(
                     connection = connection,
-                    pendingApprovals = pendingApprovals,
                     budgetVisible = budgetVisible,
                     lastRefreshText = lastRefreshText,
                     actingAsLabel = actingAs?.label ?: "Operator",
@@ -659,18 +634,17 @@ fun ProjectSelectorDropdown(
 /** プロジェクトの項目へのリンクの並び。[current] と同じ項目は選択中にする。承認には件数のバッジを添える。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ProjectLinks(items: List<NavItem>, approvalsBadge: String?, current: Route, onNavigate: (Route) -> Unit) {
+internal fun ProjectLinks(items: List<NavItem>, current: Route, onNavigate: (Route) -> Unit) {
     if (items.isEmpty()) return
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items.forEach { item ->
-            val badge = approvalsBadge.takeIf { item.dest == NavDestination.Approvals }
             FilterChip(
                 selected = current.nav == item.dest && current.projectIdOrNull == item.target.projectIdOrNull,
                 onClick = { onNavigate(item.target) },
-                label = { Text(if (badge != null) "${item.dest.label} $badge" else item.dest.label) },
+                label = { Text(item.dest.label) },
             )
         }
     }
@@ -787,7 +761,6 @@ internal fun ShellInspectorPanel(
     route: Route,
     actingAsLabel: String,
     connection: String,
-    pendingApprovals: Int?,
 ) {
     VerticalDivider()
     Column(
@@ -805,7 +778,6 @@ internal fun ShellInspectorPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(connection, style = MaterialTheme.typography.bodySmall)
-        pendingApprovals?.let { Text("承認待ち: $it 件", style = MaterialTheme.typography.bodySmall) }
         Text(
             "権限の割当・継承の表示は Phase 4 で接続。失効の影響範囲もここに出す。",
             style = MaterialTheme.typography.bodySmall,
@@ -860,7 +832,6 @@ internal fun inspectorTargetText(route: Route): String = when (route) {
     is Route.HierarchyModificationDetail -> "Modification ${route.requestId}"
     is Route.RunDetail -> "Run ${route.runId}"
     is Route.GoalDetail -> "Goal ${route.taskId}"
-    is Route.OrderDetail -> "order ${route.orderId}"
     is Route.OperationDetail -> "Operation ${route.operationId}"
     is Route.ProjectPage -> "${route.projectId} / ${route.dest.label}"
     is Route.Page -> route.dest.label
@@ -886,7 +857,6 @@ internal fun ShellBottomPanel(connection: String, lastRefreshText: String) {
 @Composable
 internal fun ShellStatusBar(
     connection: String,
-    pendingApprovals: Int?,
     budgetVisible: Boolean,
     lastRefreshText: String,
     actingAsLabel: String,
@@ -898,7 +868,6 @@ internal fun ShellStatusBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(connection, style = MaterialTheme.typography.labelSmall)
-        pendingApprovals?.let { Text("承認待ち $it 件", style = MaterialTheme.typography.labelSmall) }
         if (budgetVisible) Text("予算: 取得済み", style = MaterialTheme.typography.labelSmall)
         Text(lastRefreshText, style = MaterialTheme.typography.labelSmall)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {

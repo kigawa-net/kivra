@@ -12,11 +12,7 @@ class RolesSettingsTest {
     private val approver = "1:i:kigawa"
     private val ai = "1:i:ai"
 
-    private fun orders(): OrderSettings = OrderSettings.fromEnv(
-        mapOf(OrderSettings.ENV_ENABLED to "true", OrderSettings.ENV_ROOT_APPROVER to approver),
-        enabledAutopilot,
-        ai,
-    )
+    private fun rootApprover(): String = approver
 
     private val enabledAutopilot: AutopilotSettings by lazy { AutopilotSettings.fromEnv(autopilotEnv(), selfDev()) }
 
@@ -43,16 +39,16 @@ class RolesSettingsTest {
         "KIVRA_SELFDEV_MODEL_REGISTRY_PATH" to "/nonexistent/registry.json",
     )
 
-    private fun load(env: Map<String, String>, aiKey: String? = ai) = RolesSettings.fromEnv(env, orders(), aiKey)
+    private fun load(env: Map<String, String>, aiKey: String? = ai) = RolesSettings.fromEnv(env, enabledAutopilot, rootApprover(), aiKey)
 
     @Test
-    fun `off by default, and reads nothing while the orders are off`() {
+    fun `off by default, and reads nothing while the autopilot is off`() {
         assertEquals(PermissionMode.OFF, load(emptyMap()).mode)
         assertEquals(PermissionMode.OFF, load(mapOf(RolesSettings.ENV_MODE to "off", RolesSettings.ENV_DEFAULT to "!!")).mode)
         val trap = object : Map<String, String> by emptyMap() {
             override fun get(key: String): String? = throw AssertionError("read $key")
         }
-        assertEquals(PermissionMode.OFF, RolesSettings.fromEnv(trap, OrderSettings.disabled(), null).mode)
+        assertEquals(PermissionMode.OFF, RolesSettings.fromEnv(trap, AutopilotSettings.disabled(), null, null).mode)
     }
 
     @Test

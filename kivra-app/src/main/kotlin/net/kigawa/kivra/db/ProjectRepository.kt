@@ -47,13 +47,12 @@ data class ProjectChildCounts(
     val members: Long,
     val budget: Long,
     val tasks: Long,
-    val orders: Long,
     val memory: Long,
     val runs: Long,
     val assignees: Long,
     val claudeAccount: Long,
 ) {
-    val total: Long get() = repos + members + budget + tasks + orders + memory + runs + assignees + claudeAccount
+    val total: Long get() = repos + members + budget + tasks + memory + runs + assignees + claudeAccount
 
     /** The kinds in a fixed order, for the API and the audit line. */
     fun toMap(): Map<String, Long> = linkedMapOf(
@@ -61,7 +60,6 @@ data class ProjectChildCounts(
         "members" to members,
         "budget" to budget,
         "tasks" to tasks,
-        "orders" to orders,
         "memory" to memory,
         "runs" to runs,
         "assignees" to assignees,
@@ -109,7 +107,7 @@ class ProjectRepository(private val database: Database, private val clock: Clock
 
     /**
      * Deletes [projectId] only when no row refers to it (ADR 0022). Nothing is cascaded or unassigned: a repository, a member, a budget,
-     * a Claude account setting, or a row of tasks, orders, memory, runs or assignees makes the answer [ProjectDeleteResult.NotEmpty],
+     * a Claude account setting, or a row of tasks, memory, runs or assignees makes the answer [ProjectDeleteResult.NotEmpty],
      * with the count of each kind.
      * The project row is locked (FOR UPDATE, as the member writes are) while the counts are read, so a child added by a concurrent write
      * waits for the outcome. The foreign keys stay the last defence: a violation at the delete is [ProjectDeleteResult.NotEmpty] too.
@@ -269,13 +267,12 @@ class ProjectRepository(private val database: Database, private val clock: Clock
         execQuery("SELECT project_id FROM projects WHERE project_id = ?" + if (lock) " FOR UPDATE" else "", projectId) { it.getString(1) }
             .isNotEmpty()
 
-    /** The rows that refer to [projectId], by kind: the RESTRICT foreign keys and the SET NULL ones (runs, orders, assignees) alike. */
+    /** The rows that refer to [projectId], by kind: the RESTRICT foreign keys and the SET NULL ones (runs, assignees) alike. */
     private fun Transaction.childCounts(projectId: String) = ProjectChildCounts(
         repos = countOf("SELECT COUNT(*) FROM project_repos WHERE project_id = ?", projectId),
         members = countOf("SELECT COUNT(*) FROM project_members WHERE project_id = ?", projectId),
         budget = countOf("SELECT COUNT(*) FROM project_budgets WHERE project_id = ?", projectId),
         tasks = countOf("SELECT COUNT(*) FROM selfdev_tasks WHERE project_id = ?", projectId),
-        orders = countOf("SELECT COUNT(*) FROM selfdev_orders WHERE project_id = ?", projectId),
         memory = countMemoryRecordsOfProject(projectId),
         runs = countOf("SELECT COUNT(*) FROM development_runs WHERE project_id = ?", projectId),
         assignees = countOf("SELECT COUNT(*) FROM selfdev_assignees WHERE project_id = ?", projectId),

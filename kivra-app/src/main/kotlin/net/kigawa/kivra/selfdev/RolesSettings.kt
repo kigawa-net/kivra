@@ -9,7 +9,7 @@ import net.kigawa.kivra.auth.TaskApiAuthMode
 import net.kigawa.kivra.auth.resolveTaskApiAuthMode
 
 /**
- * The roles settings. Fail-closed, like [OrderSettings]: while the orders are off no roles variable is read, and the mode is off.
+ * The roles settings. Fail-closed: while the autopilot is off no roles variable is read, and the mode is off.
  * A bad value is a startup failure whose message names the variable only.
  *
  * [projectMode] (`KIVRA_SELFDEV_PROJECT_MODE`, ADR 0022 PR-D) is the project check's mode. It needs the roles on: the membership is
@@ -23,8 +23,8 @@ class RolesSettings private constructor(
 ) {
     override fun toString(): String = "RolesSettings(mode=$mode, projectMode=$projectMode)"
 
-    fun service(orders: OrderSettings, aiPrincipal: String?, assignees: AssigneeLookup?, projects: ProjectMemberLookup? = null): PermissionService =
-        PermissionService(mode, default, aiPrincipal, orders.rootApprover, assignees, projectMode, projects)
+    fun service(rootApprover: String?, aiPrincipal: String?, assignees: AssigneeLookup?, projects: ProjectMemberLookup? = null): PermissionService =
+        PermissionService(mode, default, aiPrincipal, rootApprover, assignees, projectMode, projects)
 
     companion object {
         const val ENV_MODE = "KIVRA_SELFDEV_ROLES_MODE"
@@ -39,8 +39,8 @@ class RolesSettings private constructor(
 
         fun disabled(): RolesSettings = RolesSettings(PermissionMode.OFF, RolesDefault.OPERATOR)
 
-        fun fromEnv(env: Map<String, String>, orders: OrderSettings, aiPrincipal: String?): RolesSettings {
-            if (!orders.enabled) return disabled()
+        fun fromEnv(env: Map<String, String>, autopilot: AutopilotSettings, rootApprover: String?, aiPrincipal: String?): RolesSettings {
+            if (!autopilot.enabled) return disabled()
             val mode = when (env[ENV_MODE]?.trim()) {
                 null, "", "off" -> PermissionMode.OFF
                 "shadow" -> PermissionMode.SHADOW
@@ -63,8 +63,8 @@ class RolesSettings private constructor(
                 else -> throw IllegalStateException("$ENV_DEFAULT must be operator or none")
             }
             if (aiPrincipal != null) {
-                check(aiPrincipal != orders.rootApprover) {
-                    "${OrderSettings.ENV_AI_PRINCIPAL} must not be the root approver (${OrderSettings.ENV_ROOT_APPROVER})"
+                check(aiPrincipal != rootApprover) {
+                    "$ENV_AI_PRINCIPAL must not be the root approver ($ENV_ROOT_APPROVER)"
                 }
             }
             val authMode = resolveTaskApiAuthMode(env)

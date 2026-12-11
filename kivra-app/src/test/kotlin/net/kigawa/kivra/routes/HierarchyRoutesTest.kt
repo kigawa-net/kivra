@@ -70,6 +70,7 @@ class HierarchyRoutesTest {
                         net.kigawa.kivra.core.hierarchy.PermissionManager(bindings),
                         activities, orders, tasks,
                     ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
                     taskRuns = net.kigawa.kivra.core.hierarchy.TaskRunManager(
                         tasks,
                         net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
@@ -649,6 +650,66 @@ class HierarchyRoutesTest {
                 setBody("{\"name\":\"A\\u0001B\",\"type\":\"AI\"}")
             }
             assertEquals(HttpStatusCode.BadRequest, evil.status)
+        }
+    }
+
+    @Test
+    fun `manual execute drives once and unwired kinds refuse`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val root = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"Root","type":"AI"}""")
+            }
+            assertEquals(HttpStatusCode.Created, root.status)
+            val rootId = root.json().getValue("id").jsonPrimitive.content
+
+            val manual = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"Man","type":"AI","parentId":"$rootId","operationKind":"manual"}""")
+            }
+            assertEquals(HttpStatusCode.Created, manual.status)
+            val manualId = manual.json().getValue("id").jsonPrimitive.content
+
+            val polling = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"Pol","type":"AI","parentId":"$rootId","operationKind":"polling"}""")
+            }
+            assertEquals(HttpStatusCode.Created, polling.status)
+            val pollingId = polling.json().getValue("id").jsonPrimitive.content
+
+            val driven = client.post("/api/hierarchy/activities/$manualId/execute") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, driven.status)
+            assertEquals("manual", driven.json().getValue("kind").jsonPrimitive.content)
+
+            // 既定 controller に polling ハンドラは無い
+            val unwired = client.post("/api/hierarchy/activities/$pollingId/execute") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.BadRequest, unwired.status)
+            assertEquals("unknown_operation", unwired.json().getValue("error").jsonPrimitive.content)
+
+            val missing = client.post("/api/hierarchy/activities/no-such/execute") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.NotFound, missing.status)
+
+            // SUSPENDED は駆動しない (ACTIVE のみ)
+            val suspended = client.patch("/api/hierarchy/activities/$manualId") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"status":"SUSPENDED","expectedRevision":0}""")
+            }
+            assertEquals(HttpStatusCode.OK, suspended.status)
+            val stale = client.post("/api/hierarchy/activities/$manualId/execute") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.BadRequest, stale.status)
         }
     }
 }

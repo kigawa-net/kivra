@@ -4,8 +4,8 @@ import net.kigawa.kivra.ui.api.ApiBudget
 
 /*
  * 状態・理由コードの日本語の説明(表示だけ)。旧 UI(kivra-app/src/main/resources/ui/app.js)の STATES / REASONS /
- * ACTIONS / KINDS / ORDER_STATES / ORDER_REASONS / STOP_REASONS / TASK_STATES / GOAL_REASONS / ASG_STATES と、
- * stateInfo / reasonText / kindInfo / ordCodeText / ordStateInfo / taskStateInfo / goalReasonText の規則に合わせる。
+ * ACTIONS / KINDS / TASK_STATES / GOAL_REASONS / ASG_STATES と、
+ * stateInfo / reasonText / kindInfo / taskStateInfo / goalReasonText の規則に合わせる。
  *
  * 表のどれにも無い値は、そのまま表示する(説明は付けない)。コードの形(大文字と `_`)だけを確かめる箇所は旧 UI と同じ。
  * 本文はサーバーの応答をそのまま出さず、ここの固定文言だけを使う(旧 UI と同じ)。
@@ -103,41 +103,6 @@ private val RUN_KINDS = mapOf(
     "SELF_DEV" to KindText("自己開発（PR を作成）", "GitHub に PR を作成します"),
 )
 
-private val ORDER_STATES = mapOf(
-    "ACTIVE" to StateText("稼働中", "周を始められる状態です（周は運用者が開始します）"),
-    "PAUSED" to StateText("一時停止中", "周を始めません。理由を確認してください"),
-    "STOP_REQUESTED" to StateText("停止の承認待ち", "停止が要求されています。承認されるまで、新しい周は始まりません"),
-    "STOPPED" to StateText("停止済み", "終端の状態です。元に戻せません"),
-)
-
-/** order の理由(state_reason)。 */
-val ORDER_REASONS: Map<String, String> = mapOf(
-    "OPERATOR_PAUSED" to "運用者が一時停止しました",
-    "OPERATOR_RESUMED" to "運用者が再開しました",
-    "STARTUP_HOLD" to "機能の有効化後の起動時に保留されました（運用者が確認して再開します）",
-    "BUDGET_HOLD" to "月次の予算の割当てが尽きたため保留されました（運用者が再開します）",
-    "CYCLE_FAILURES" to "周が続けて失敗したため保留されました（運用者が再開します）",
-    "UNKNOWN_RUN" to "周の Run の結果が不明なため保留されました（運用者が確認して再開します）",
-    "FX_EXPIRED" to "為替レートが古く、費用を換算できないため保留されました（運用者が再開します）",
-    "LIMIT_REACHED" to "周の上限に達しました（再開できません。新しい order が必要です）",
-    "EXPIRED" to "期限が過ぎました（再開できません。新しい order が必要です）",
-    "STOP_REQUESTED" to "停止が要求されました",
-    "STOP_NOT_APPROVED" to "停止は承認されませんでした（却下、取り消し、または期限切れ）。再開できます",
-    "OPERATOR_STOPPED" to "承認により停止しました",
-)
-
-/** 停止の要求の理由(reason_code)。承認の一覧と詳細で使う。 */
-val STOP_REASONS: Map<String, String> = mapOf(
-    "OPERATOR_REQUEST" to "運用者の要求",
-    "RUNAWAY_SUSPECTED" to "暴走の疑い",
-    "BUDGET_CONCERN" to "予算への懸念",
-    "SCOPE_CONCERN" to "範囲への懸念",
-    "CHILD_CYCLE_FAILURES" to "親が自動で停止しました（子の周が続けて失敗したため）",
-    "CHILD_BUDGET_EXHAUSTED" to "親が自動で停止しました（子の予算を使い切ったため）",
-)
-
-private val REQUESTER_KINDS = mapOf("AI" to "AI の主体", "HUMAN" to "人（運用者）")
-
 private val TASK_STATES = mapOf(
     "TASK_SUBMITTED" to StateText("受付済み", "Task を受け付けました。Planner が作業を始めるのを待っています"),
     "PLANNING" to StateText("計画中", "Planner が計画を作っています"),
@@ -229,24 +194,7 @@ fun clipText(text: String, maxCodePoints: Int): String {
     return text
 }
 
-/**
- * order の状態。表に無い値は「不明（コード）」(コードの形のときだけ)か「不明」。説明は付けない(旧 UI の ordStateInfo)。
- */
-fun orderStateText(code: String): StateText {
-    ORDER_STATES[code]?.let { return it }
-    val label = if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
-    return StateText(label, "不明な状態です（この画面に説明はありません）")
-}
-
-/** order の理由・停止の理由などのコード表示(旧 UI の ordCodeText)。説明は「説明（コード）」、無ければ「不明（コード）」。 */
-fun orderCodeText(table: Map<String, String>, code: String?): String {
-    if (code.isNullOrEmpty()) return ""
-    table[code]?.let { return "$it（$code）" }
-    return if (CODE_SHAPE.matches(code)) "不明（$code）" else "不明"
-}
-
-/** 停止の要求者の種別(旧 UI の ordRequesterText)。 */
-fun requesterKindText(kind: String): String = REQUESTER_KINDS[kind] ?: "不明"
+/** 円(整数)の表示。JSON の数値を表示するとき。 */
 
 /** 開発目標(Task)の状態(旧 UI の taskStateInfo)。表に無ければ、そのままの名前と「不明な状態です」。 */
 fun goalStateText(code: String): StateText {
@@ -294,7 +242,6 @@ fun groupDigits(digits: String): String {
     return sb.toString()
 }
 
-/** 円(整数)の表示。order の金額など、JSON の数値を表示するとき。 */
 fun yenText(value: Long): String = (if (value < 0) "-" else "") + groupDigits(kotlin.math.abs(value).toString()) + " 円"
 
 /**

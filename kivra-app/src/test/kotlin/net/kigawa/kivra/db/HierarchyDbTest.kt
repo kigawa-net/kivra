@@ -187,6 +187,71 @@ class HierarchyDbTest {
     }
 
     @Test
+    fun `durable message reads follow creation order`() = TestDb().use { db ->
+        val store = DbMessageStore(db.database, db.clock)
+        val t0 = Instant.parse("2026-12-10T00:00:00Z")
+        fun message(id: String, at: Instant) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a1")),
+            recipient = EntityRef.Order(OrderId("o1")),
+            type = MessageType.REPORT,
+            content = id,
+            conversationId = ConversationId("c1"),
+            replyToId = null,
+            createdAt = at,
+        )
+        // 投入順を崩しても (createdAt, id) 順で返る (InMemory と同じ契約)
+        store.put(message("m2", t0.plusSeconds(1)))
+        store.put(message("m0b", t0))
+        store.put(message("m1", t0))
+        store.put(message("m0a", t0))
+
+        val toOrder = EntityRef.Order(OrderId("o1"))
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2"),
+            store.forRecipient(toOrder).map { it.id.value },
+        )
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2"),
+            store.conversation(ConversationId("c1")).map { it.id.value },
+        )
+        assertEquals(message("m1", t0), store.get(MessageId("m1")))
+    }
+
+    @Test
+    fun `durable duplicate send is refused and pending redelivers`() = TestDb().use { db ->
+        val messages = MessageService(
+            DbMessageStore(db.database, db.clock),
+            DbMessageDeliveryStore(db.database, db.clock),
+        )
+        val toOrder = EntityRef.Order(OrderId("o1"))
+        fun message(id: String) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a1")),
+            recipient = toOrder,
+            type = MessageType.REPORT,
+            content = id,
+            conversationId = ConversationId("c1"),
+            replyToId = null,
+            createdAt = Instant.parse("2026-12-10T00:00:00Z"),
+        )
+        assertEquals(allowed(), messages.send(message("m1"), MessageRelation(senderIsOwnerActivity = true)))
+        assertEquals(
+            refused(net.kigawa.kivra.core.hierarchy.Refusal.ALREADY_EXISTS),
+            messages.send(message("m1"), MessageRelation(senderIsOwnerActivity = true)),
+        )
+        assertEquals(listOf("m1"), messages.forRecipient(toOrder).map { it.id.value })
+        assertEquals(listOf("m1"), messages.pendingFor(toOrder).map { it.id.value })
+        assertEquals(allowed(), messages.redeliver(MessageId("m1")))
+        assertEquals(allowed(), messages.acknowledge(MessageId("m1")))
+        assertEquals(emptyList(), messages.pendingFor(toOrder).map { it.id.value })
+        assertEquals(
+            refused(net.kigawa.kivra.core.hierarchy.Refusal.WRONG_STATUS),
+            messages.redeliver(MessageId("m1")),
+        )
+    }
+
+    @Test
     fun `binding record and revoke cascade on durable store`() = TestDb().use { db ->
         val bindings = DbBindingStore(db.database, db.clock)
         val mgr = net.kigawa.kivra.core.hierarchy.PermissionManager(bindings)

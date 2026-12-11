@@ -93,11 +93,15 @@ internal val MIGRATION_FILES = mapOf(
     69 to "V69__hierarchy_deps_deliveries_revisions.sql",
     70 to "V70__hierarchy_project.sql",
     71 to "V71__hierarchy_task_revision.sql",
+    72 to "V72__hierarchy_cycle_task_links.sql",
+    73 to "V73__hierarchy_budgets.sql",
+    74 to "V74__hierarchy_p4c_mirror.sql",
+    75 to "V75__hierarchy_p4c_drop_orders.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used on this branch (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..71)).map { it.toString() }
+    ((1..21) + (23..29) + (31..75)).map { it.toString() }
 
 /**
  * Versions left unused on purpose: a migration with one of these numbers is not written on this branch (V22 is reserved; V30 is left
@@ -145,14 +149,18 @@ class MigrationChainTest {
         val flyway = classpathFlyway(db.dataSource)
         flyway.validate()
         assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
-        assertEquals(1, db.columnCount("selfdev_order_stop_requests", "target_is_root"))
-        assertEquals(1, db.columnCount("selfdev_orders", "spent_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "cycle_budget_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "order_budget_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "allocated_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "child_count"))
-        assertEquals(1, db.columnCount("selfdev_orders", "idempotency_key"))
-        assertEquals(1, db.columnCount("selfdev_order_events", "parent_order_id"))
+        assertEquals(1, db.columnCount("selfdev_memory_quota_lock", "guard_id"))
+        // P4c V75 drops the current order tables: the final schema keeps none of them.
+        assertEquals(0, db.columnCount("selfdev_order_stop_requests", "target_is_root"))
+        assertEquals(0, db.columnCount("selfdev_orders", "spent_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "cycle_budget_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "order_budget_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "allocated_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "child_count"))
+        assertEquals(0, db.columnCount("selfdev_orders", "idempotency_key"))
+        assertEquals(0, db.columnCount("selfdev_order_events", "parent_order_id"))
+        assertEquals(0, db.columnCount("selfdev_tasks", "order_id"))
+        assertEquals(0, db.columnCount("selfdev_tasks", "cycle_no"))
         assertEquals(1, db.tableCount("selfdev_memory_records"))
         assertEquals(1, db.tableCount("selfdev_memory_events"))
         assertEquals(1, db.tableCount("selfdev_tasks"))
@@ -161,10 +169,12 @@ class MigrationChainTest {
         assertEquals(1, db.tableCount("selfdev_assignee_members"))
         assertEquals(1, db.tableCount("selfdev_assignee_events"))
         assertEquals(1, db.count("selfdev_memory_quota_lock"))
-        assertEquals(1, db.tableCount("selfdev_orders"))
-        assertEquals(1, db.tableCount("selfdev_order_split_proposals"))
-        assertEquals(1, db.tableCount("selfdev_order_stop_requests"))
-        assertEquals(1, db.tableCount("selfdev_order_events"))
+        assertEquals(0, db.tableCount("selfdev_orders"))
+        assertEquals(0, db.tableCount("selfdev_order_split_proposals"))
+        assertEquals(0, db.tableCount("selfdev_order_stop_requests"))
+        assertEquals(0, db.tableCount("selfdev_order_events"))
+        assertEquals(0, db.tableCount("selfdev_order_assignments"))
+        assertEquals(0, db.tableCount("selfdev_order_cycle_spend"))
         // selfdev_goals dropped in V40
         // assertEquals(1, db.columnCount("selfdev_goals", "order_id"))
         // assertEquals(1, db.columnCount("selfdev_goals", "cycle_no"))
@@ -190,6 +200,7 @@ class MigrationChainTest {
     /**
      * A stop request and its order written under V26 (before the child stop) stay root requests under V27, and the root's separation CHECK
      * still refuses a self-approval on the upgraded schema (ADR 0015 section 4.2 (b)).
+     * The upgrade stops at V74: V75 (P4c) drops these tables, so the V27 behavior is verified before the drop.
      */
     @Test
     fun `a stop request written before V27 is a root request, and V27 keeps the root's separation CHECK`() {
@@ -215,9 +226,7 @@ class MigrationChainTest {
                     requestId, orderId, "0".repeat(64),
                 )
             }
-            runMigrations(db.dataSource)
-            classpathFlyway(db.dataSource).validate()
-            assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
+            migrateOnly(db.dataSource, *((1..21) + (23..29) + (31..74)).toList().toIntArray())
             val targetIsRoot = transaction(db.database) {
                 execQuery("SELECT target_is_root FROM selfdev_order_stop_requests WHERE request_id = ?", requestId) { it.getInt(1) }.single()
             }

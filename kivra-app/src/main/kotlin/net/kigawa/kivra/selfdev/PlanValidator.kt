@@ -10,11 +10,10 @@ import net.kigawa.kivra.core.autopilot.TaskState
 import net.kigawa.kivra.core.patch.PatchPolicy
 import net.kigawa.kivra.core.patch.PatchPolicyConfig
 import net.kigawa.kivra.core.patch.PatchPolicyDefaults
-import net.kigawa.kivra.db.PlanningOrder
-import net.kigawa.kivra.routes.MAX_POLICY_CODE_POINTS
-import net.kigawa.kivra.routes.MAX_TITLE_CODE_POINTS
-import net.kigawa.kivra.routes.validatedPolicy
 import net.kigawa.kivra.routes.validatedText
+import net.kigawa.kivra.selfdev.MAX_POLICY_CODE_POINTS
+import net.kigawa.kivra.selfdev.MAX_TITLE_CODE_POINTS
+import net.kigawa.kivra.selfdev.validatedPolicy
 
 /*
  * Output schema and checks of the autopilot Planner (ADR 0011 section 3). Pure functions, no I/O, so every rule is testable without a
@@ -94,15 +93,10 @@ data class ChildOrderRules(val maxCyclesCap: Int) {
 }
 
 /**
- * The child-order rules of a plan's order. Only a root order proposes: a child's plan never proposes grandchildren, so the recursion stops
- * at the first level (ADR 0015 addendum 2026-11-22). A root may propose only while a child fits under [maxDepth] (the root's depth is 0).
- * With no order (a task the operator submitted), or [maxDepth] 0 (children disabled), there are no rules.
+ * The child-order rules of a plan (P4c: the order loop is gone, so no plan proposes children).
+ * Always null: a plan that carries child orders is refused with [PlanRejectReason.CHILD_ORDERS_NOT_ALLOWED].
  */
-internal fun childOrderRulesFor(order: PlanningOrder?, maxDepth: Int, maxCyclesCap: Int): ChildOrderRules? {
-    if (order == null || order.parentOrderId != null) return null
-    if (order.depth + 1 > maxDepth) return null
-    return ChildOrderRules(maxCyclesCap)
-}
+internal fun childOrderRulesFor(maxDepth: Int, maxCyclesCap: Int): ChildOrderRules? = null
 
 sealed interface PlanCheck {
     /** [childOrders] is empty unless the plan's order may propose children (see [ChildOrderRules]). */

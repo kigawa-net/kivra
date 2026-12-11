@@ -153,9 +153,8 @@ class AutopilotPlanner(
         val repoList = repoFiles?.list()
         // Read once per claim too. A failed read gives null, and the check of the target paths is not made (see PlanValidator.isTooLargeToChange).
         val fileSizes = repoSizes?.fileSizes()
-        // The order of the plan root decides whether child orders may be proposed (ADR 0015 addendum 2026-11-22). Read only when children are on.
-        val planningOrder = if (config.childOrderMaxDepth >= 1) operations.planningOrderOf(taskId) else null
-        val childRules = childOrderRulesFor(planningOrder, config.childOrderMaxDepth, config.childOrderMaxCyclesCap)
+        // P4c: no order proposes children, so there are no child-order rules. A plan that carries child orders is refused.
+        val childRules = childOrderRulesFor(config.childOrderMaxDepth, config.childOrderMaxCyclesCap)
         var retryDetail: String? = null
         var attempt = 1
         while (true) {
@@ -179,7 +178,7 @@ class AutopilotPlanner(
             val text = response.message.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
             val digest = sha256Hex(text)
             when (val check = PlanValidator.validate(text, config.autopilot, fileSizes, childRules)) {
-                is PlanCheck.Valid -> return commit(taskId, fence, response, digest, check, planningOrder?.orderId)
+                is PlanCheck.Valid -> return commit(taskId, fence, response, digest, check)
                 is PlanCheck.Invalid -> {
                     logger.warn(
                         "planner output invalid: taskId={} attempt={} reason={} outputSha256={} finishReason={}",
@@ -201,9 +200,8 @@ class AutopilotPlanner(
         response: ModelResponse,
         digest: String,
         check: PlanCheck.Valid,
-        proposingOrderId: String?,
     ): PlanAttempt {
-        return when (val result = operations.commitPlan(fence, check.tasks, check.childOrders, proposingOrderId)) {
+        return when (val result = operations.commitPlan(fence, check.tasks)) {
             is PlanCommit.Stale -> {
                 logger.warn("planner result discarded: taskId={} reason=PLAN_DISCARDED_STALE", taskId)
                 PlanAttempt.Discarded

@@ -16,11 +16,15 @@ import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityManager
 import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.BindAssignment
 import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.DependencyService
 import net.kigawa.kivra.core.hierarchy.DomainBindPerm
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.ExecPerm
+import net.kigawa.kivra.core.hierarchy.GrantDecision
+import net.kigawa.kivra.core.hierarchy.GrantService
+import net.kigawa.kivra.core.hierarchy.OperationController
 import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.OperationKind
 import net.kigawa.kivra.core.hierarchy.Order
@@ -44,10 +48,12 @@ import net.kigawa.kivra.hierarchy.canDeleteOrderChild
 import net.kigawa.kivra.hierarchy.canDeleteTaskChild
 
 /**
- * Hierarchy REST API (basic design spec §9): Activity / Order / Task reads and creations.
+ * Hierarchy REST API (basic design spec §9): Activity / Order / Task reads, creations,
+ * parent-to-child updates and deletions.
  *
  * Registered only when `KIVRA_AUTH_MODE` is set (the same condition as the Task API): every call needs an
- * authenticated principal (401 otherwise). Reads need [Permission.READ], creations need [Permission.ORDER_MANAGE]
+ * authenticated principal (401 otherwise). Reads need [Permission.READ], creations, updates and deletions
+ * need [Permission.ORDER_MANAGE]
  * (an operator-only management operation, as on `/mcp`). IDs of created entities are server-generated UUIDs.
  * Message sending and modification approval live in [configureHierarchyCommsRoutes];
  * run recording lives in [configureHierarchyRunRoutes].
@@ -70,6 +76,8 @@ data class HierarchyActivityJson(
     val scopedBinds: List<HierarchyPermJson> = emptyList(),
     /** 所属プロジェクト (ULID)。null は無所属。V70。 */
     val projectId: String? = null,
+    /** P3: 活動予算への参照 (V73)。 */
+    val budgetIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -134,6 +142,9 @@ data class HierarchyCreateTaskRequest(
 data class HierarchyCreateResponse(val id: String)
 
 @Serializable
+data class HierarchyExecuteResponse(val id: String, val kind: String)
+
+@Serializable
 data class HierarchyUpdateOperationRequest(
     val operationKind: String? = null,
     val operationConfig: Map<String, String>? = null,
@@ -171,6 +182,15 @@ data class HierarchyDependencyRequest(val dependsOnId: String)
 data class HierarchyDependencyList(val dependsOn: List<String>, val dependents: List<String>)
 
 @Serializable
+data class HierarchyGrantRequest(
+    val granter: EntityRefJson,
+    val target: EntityRefJson,
+    val assignment: String? = null,
+    val execPerms: List<HierarchyPermJson>? = null,
+    val expectedRevision: Long? = null,
+)
+
+@Serializable
 data class HierarchyRevokeRequest(val granter: EntityRefJson, val target: EntityRefJson)
 
 @Serializable
@@ -196,8 +216,11 @@ internal fun Route.configureHierarchyRoutes(
     projectExists: (String) -> Boolean = { true },
     permissions: PermissionManager,
     revocations: RevocationService,
+    grants: GrantService,
     /** Task 削除ガード用。Application が hierarchyRunManager と同じ物を渡す。 */
     taskRuns: TaskRunManager,
+    /** Activity 駆動の共有ハンドラ表。未配線 (既定) では手動実行口は未配線 kind を拒否する。 */
+    controller: OperationController = OperationController(),
 ) {
     get("/api/hierarchy/activities") {
         val principal = identity.principal(call.request.headers)
@@ -451,6 +474,43 @@ internal fun Route.configureHierarchyRoutes(
         }
         when (val decision = activities.updateOperation(ActivityId(id), operationKind, operationConfig, body.expectedRevision)) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, activities.get(ActivityId(id))!!.toJson())
+            is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyApiError(decision.reason.name.lowercase()))
+        }
+    }
+
+    /**
+     * 手動駆動の実行口 (Activity 実行方式の確定 2026-12-11、§19 の一部)。
+     * 運営者が対象 Activity をその場で1回駆動する。poller (polling)・到着 push (reactive)
+     * と同じ controller で解決するため、未配線の kind は同じく拒否する。
+     * 対象は ACTIVE のみ (SUSPENDED/ARCHIVED は WRONG_STATUS)。実行結果ではなく
+     * 駆動の成否を返す (副作用はハンドラ側に閉じる)。
+     */
+    post("/api/hierarchy/activities/{id}/execute") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_activity_execute")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@post
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!HIERARCHY_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
+            return@post
+        }
+        val activity = activities.get(ActivityId(id))
+        if (activity == null) {
+            call.respond(HttpStatusCode.NotFound, HierarchyApiError("not_found"))
+            return@post
+        }
+        if (activity.status != ActivityStatus.ACTIVE) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("wrong_status"))
+            return@post
+        }
+        when (val decision = controller.execute(activity)) {
+            is Decision.Allowed -> call.respond(HttpStatusCode.OK, HierarchyExecuteResponse(id, activity.operation.kind))
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyApiError(decision.reason.name.lowercase()))
         }
     }
@@ -1280,6 +1340,49 @@ internal fun Route.configureHierarchyRoutes(
         }
     }
 
+    post("/api/hierarchy/bindings") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_binding_grant")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@post
+        }
+        val body = runCatching { call.receive<HierarchyGrantRequest>() }.getOrNull()
+        val granter = body?.let { parseEntityRef(it.granter.kind, it.granter.id) }
+        val target = body?.let { parseEntityRef(it.target.kind, it.target.id) }
+        if (granter == null || target == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
+            return@post
+        }
+        val assignment = body.assignment?.let {
+            try {
+                BindAssignment.valueOf(it)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+        if (assignment == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid assignment"))
+            return@post
+        }
+        val perms = body.execPerms?.toExecPerms()
+        if (perms == null || perms.isEmpty()) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid exec_perms"))
+            return@post
+        }
+        if (body.expectedRevision == null || body.expectedRevision < 0) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid expected_revision"))
+            return@post
+        }
+        when (val decision = grants.grant(granter, target, assignment, perms, body.expectedRevision)) {
+            is GrantDecision.Granted -> call.respond(HttpStatusCode.Created, HierarchyCreateResponse(decision.binding.id!!.value.toString()))
+            is GrantDecision.Refused -> call.respond(decision.httpStatus(), HierarchyApiError(decision.reason.name.lowercase()))
+        }
+    }
+
     delete("/api/hierarchy/bindings") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -1333,6 +1436,12 @@ private fun Decision.Refused.httpStatus(): HttpStatusCode = when (reason) {
     else -> HttpStatusCode.BadRequest
 }
 
+private fun GrantDecision.Refused.httpStatus(): HttpStatusCode = when (reason) {
+    Refusal.NOT_FOUND -> HttpStatusCode.NotFound
+    Refusal.REVISION_MISMATCH -> HttpStatusCode.Conflict
+    else -> HttpStatusCode.BadRequest
+}
+
 private fun List<HierarchyPermJson>.toExecPerms(): Set<ExecPerm>? {
     if (size > 50) return null
     return map { perm ->
@@ -1364,6 +1473,7 @@ private fun Activity.toJson() = HierarchyActivityJson(
     domainBinds = domainBindPerms.flatMap { it.permissions }.map { it.toJson() },
     scopedBinds = scopedBindPerms.flatMap { it.permissions }.map { it.toJson() },
     projectId = projectId,
+    budgetIds = budgetIds.map { it.value },
 )
 
 private fun Order.toJson() = HierarchyOrderJson(

@@ -130,7 +130,6 @@ class ProjectBackfillRepository(
 
     private fun targets(): List<ProjectBackfillTarget> = listOf(
         SqlProjectBackfillTarget(database, "selfdev_tasks", "task_id", TASK_PROJECT),
-        SqlProjectBackfillTarget(database, "selfdev_orders", "order_id", ORDER_PROJECT),
         SqlProjectBackfillTarget(database, "development_runs", "run_id", RUN_PROJECT),
         SelfDevMemoryRepository.projectBackfillTarget(database),
     )
@@ -140,7 +139,6 @@ class ProjectBackfillRepository(
 
         private val TASK_PROJECT = "COALESCE(selfdev_tasks.project_id, (${repoProjectSql("selfdev_tasks")}))"
 
-        private val ORDER_PROJECT = "COALESCE(selfdev_orders.project_id, (${repoProjectSql("selfdev_orders")}))"
 
         /** A Run's project: its own, else the project of its Task (selfdev_tasks.run_id). */
         private val RUN_PROJECT =

@@ -8,16 +8,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import net.kigawa.kivra.core.autopilot.TaskState
-import net.kigawa.kivra.db.ChildCreateResult
-import net.kigawa.kivra.db.ChildLimits
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.db.DevelopmentRunRepository
-import net.kigawa.kivra.db.OrderResult
 import net.kigawa.kivra.db.PlanCommit
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TaskTransition
@@ -37,53 +32,6 @@ class ProjectScopeWriteTest {
     /** A raw write for a fixture the repositories do not offer (a dependency set by hand, a state set for the test). */
     private fun TestDb.exec(sql: String, vararg params: Any?) {
         transaction(database) { execUpdate(sql, *params) }
-    }
-
-    private fun root(orders: SelfDevOrderRepository, projectId: String?): net.kigawa.kivra.db.SelfDevOrder =
-        (orders.createRoot("operator", "Order title", "Improve the docs", "kigawa-net/kivra", 3, projectId) as CreateRootResult.Created).order
-
-    @Test
-    fun `a cycle of a root order and the tasks planned under it carry the root's project`() {
-        TestDb().use { db ->
-            val project = db.project("P1")
-            val orders = SelfDevOrderRepository(db.database)
-            val ops = SelfDevOperatorRepository(db.database)
-            val order = root(orders, project)
-            assertEquals(project, order.projectId)
-
-            val started = assertIs<OrderResult.Moved<net.kigawa.kivra.db.CycleStarted>>(
-                orders.startCycle(order.orderId, order.version, "operator"),
-            ).value
-            val cycleTask = assertNotNull(ops.task(started.goalId))
-            assertEquals(project, cycleTask.projectId)
-
-            val fence = assertNotNull(ops.claimForPlanning(cycleTask.taskId, "token", Duration.ofMinutes(10))).fence
-            val planned = NewTask(
-                title = "Docs", body = "body", targetPaths = listOf("docs/a.md"), sizeEstimate = "S", dependsOn = emptyList(),
-                requiresApproval = false, initialState = TaskState.QUEUED,
-            )
-            assertIs<PlanCommit.Committed>(ops.commitPlan(fence, listOf(planned)))
-            val children = ops.listTasks(100).filter { it.parentTaskId == cycleTask.taskId }
-            assertEquals(1, children.size)
-            assertEquals(project, children.single().projectId)
-        }
-    }
-
-    @Test
-    fun `a child order takes its parent's project, and a root without one stays unassigned`() {
-        TestDb().use { db ->
-            val project = db.project("P1")
-            val orders = SelfDevOrderRepository(db.database)
-            val parent = root(orders, project)
-            val limits = ChildLimits(maxDepth = 2, maxChildren = 5, maxTree = 20)
-            val child = assertIs<ChildCreateResult.Created>(
-                orders.createChild(parent.orderId, "Child", "Improve the docs", 0, "child-1", "operator", limits),
-            ).order
-            assertEquals(project, child.projectId)
-
-            val unassigned = root(orders, null)
-            assertNull(unassigned.projectId)
-        }
     }
 
     @Test

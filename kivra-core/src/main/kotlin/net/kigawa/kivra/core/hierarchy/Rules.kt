@@ -31,6 +31,8 @@ enum class Refusal {
     CYCLIC_DEPENDENCY,
     /** 子の projectId が親と異なる (Activity の木はプロジェクトを跨がない)。 */
     PROJECT_MISMATCH,
+    /** 予算不足 (P3)。上限・割当・予約・消費の検査で拒否する。 */
+    INSUFFICIENT_BUDGET,
 }
 
 /** プロジェクト ID の形 (ULID、サーバーの PROJECT_ID_SHAPE と同じ)。null は無所属。 */

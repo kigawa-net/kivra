@@ -8,12 +8,8 @@ import kotlin.test.assertTrue
 class ChatActionRulesTest {
     @Test
     fun theConfirmTextNamesTheServerLabelAndWhatRuns() {
-        val start = chatActionConfirmMessage("周を開始する", "ORDER_START_CYCLE")
-        assertTrue(start.contains("「周を開始する」"))
-        assertTrue(start.contains("新しい周を 1 つ開始"))
-        val abandon = chatActionConfirmMessage("進行中の周を放棄する", "ORDER_ABANDON_CYCLE")
-        assertTrue(abandon.contains("動いている Task を止めます"))
-        assertTrue(abandon.contains("order の状態は変わりません"))
+        val text = chatActionConfirmMessage("計画に失敗した周を再計画する", "TASK_REPLAN")
+        assertTrue(text.contains("「計画に失敗した周を再計画する」"))
     }
 
     @Test
@@ -28,7 +24,7 @@ class ChatActionRulesTest {
     fun theReplanResultCodesHaveTheirOwnText() {
         assertTrue(chatActionResultText("FAILED", "TASK_NOT_FOUND").contains("Task が見つからない"))
         assertTrue(chatActionResultText("FAILED", "TASK_NOT_REPLANNABLE").contains("再計画できる状態ではない"))
-        assertTrue(chatActionResultText("EXPIRED", "STALE_VERSION").contains("対象（order または Task）が変わっていた"))
+        assertTrue(chatActionResultText("EXPIRED", "STALE_VERSION").contains("対象（Task）が変わっていた"))
     }
 
     @Test
@@ -40,9 +36,7 @@ class ChatActionRulesTest {
     fun theResultTextMapsTheFixedCodes() {
         assertEquals("実行しました。", chatActionResultText("EXECUTED", "OK"))
         assertEquals(CHAT_ACTION_DISMISSED_TEXT, chatActionResultText("DISMISSED", "OPERATOR_DISMISSED"))
-        assertTrue(chatActionResultText("EXPIRED", "STALE_VERSION").contains("対象（order または Task）が変わっていた"))
-        assertTrue(chatActionResultText("FAILED", "CYCLE_IN_PROGRESS").contains("進行中の周"))
-        assertTrue(chatActionResultText("FAILED", "ORDER_NOT_FOUND").contains("見つからない"))
+        assertTrue(chatActionResultText("EXPIRED", "STALE_VERSION").contains("対象（Task）が変わっていた"))
     }
 
     @Test
@@ -97,7 +91,6 @@ class ChatActionRulesTest {
 
     @Test
     fun theChatAiCodesHaveConfirmTextsAndResultTexts() {
-        assertTrue(chatActionConfirmMessage("order の停止を要求する", "ORDER_STOP_REQUEST").contains("承認者が承認したとき"))
         assertTrue(chatActionConfirmMessage("メンバーを追加する", "MEMBER_ADD").contains("メンバーに加えます"))
         val remove = chatActionConfirmMessage("メンバーを削除する", "MEMBER_REMOVE")
         assertTrue(remove.contains("削除します"))

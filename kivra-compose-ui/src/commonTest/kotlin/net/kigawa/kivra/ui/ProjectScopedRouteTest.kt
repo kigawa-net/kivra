@@ -13,8 +13,6 @@ class ProjectScopedRouteTest {
         assertEquals(Route.ProjectPage("p1", NavDestination.Activities), parseRoute("#/projects/p1/activities"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Tasks), parseRoute("#/projects/p1/tasks"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Goals), parseRoute("#/projects/p1/goals"))
-        assertEquals(Route.ProjectPage("p1", NavDestination.Orders), parseRoute("#/projects/p1/orders"))
-        assertEquals(Route.ProjectPage("p1", NavDestination.Approvals), parseRoute("#/projects/p1/approvals"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Memory), parseRoute("#/projects/p1/memory"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Assignees), parseRoute("#/projects/p1/assignees"))
         assertEquals(Route.ProjectPage("p1", NavDestination.ProjectBudget), parseRoute("#/projects/p1/budget"))
@@ -45,13 +43,10 @@ class ProjectScopedRouteTest {
     @Test
     fun projectDetailRoutesCarryTheProject() {
         assertEquals(Route.GoalDetail("g", "p1"), parseRoute("#/projects/p1/goals/g"))
-        assertEquals(Route.OrderDetail("o", "p1"), parseRoute("#/projects/p1/orders/o"))
-        assertEquals(Route.OrderCycles("o", "p1"), parseRoute("#/projects/p1/orders/o/cycles"))
         assertEquals(Route.RunDetail("r", "p1"), parseRoute("#/projects/p1/runs/r"))
-        for (route in listOf(Route.GoalDetail("g", "p1"), Route.OrderCycles("o", "p1"), Route.RunDetail("r", "p1"))) {
+        for (route in listOf(Route.GoalDetail("g", "p1"), Route.RunDetail("r", "p1"))) {
             assertEquals(route, parseRoute(route.toHash()), "round trip of $route")
         }
-        assertEquals("#/projects/p1/orders/o/cycles", Route.OrderCycles("o", "p1").toHash())
     }
 
     @Test
@@ -64,7 +59,7 @@ class ProjectScopedRouteTest {
     fun unknownOrOverlongProjectLinksAreInvalid() {
         assertTrue(parseRoute("#/projects/p1/other") is Route.Invalid)
         assertTrue(parseRoute("#/projects/p1/tasks/x") is Route.Invalid)
-        assertTrue(parseRoute("#/projects/p1/orders/o/x") is Route.Invalid)
+        assertTrue(parseRoute("#/projects/p1/goals/g/x") is Route.Invalid)
         assertTrue(parseRoute("#/projects/p1/goals") is Route.ProjectPage)
     }
 
@@ -89,7 +84,6 @@ class ProjectScopedRouteTest {
         assertEquals(Route.Legacy(NavDestination.Goals), parseRoute("#/goals"))
         assertEquals(Route.Legacy(NavDestination.Tasks), parseRoute("#/tasks"))
         assertEquals(Route.Legacy(NavDestination.Tasks), parseRoute("#/runs"))
-        assertEquals(Route.Legacy(NavDestination.Approvals), parseRoute("#/approvals"))
     }
 
     @Test
@@ -99,7 +93,7 @@ class ProjectScopedRouteTest {
 
     @Test
     fun legacyListResolvesToTheOnlyProject() {
-        assertEquals(Route.ProjectPage("a", NavDestination.Orders), resolveLegacy(NavDestination.Orders, listOf("a"), null))
+        assertEquals(Route.ProjectPage("a", NavDestination.Goals), resolveLegacy(NavDestination.Goals, listOf("a"), null))
     }
 
     @Test
@@ -125,7 +119,6 @@ class ProjectScopedRouteTest {
         val current = Route.ProjectPage("p1", NavDestination.Tasks)
         assertEquals(Route.GoalDetail("g", "p1"), Route.GoalDetail("g").withProjectOf(current))
         assertEquals(Route.RunDetail("r", "p1"), Route.RunDetail("r").withProjectOf(current))
-        assertEquals(Route.OrderCycles("o", "p1"), Route.OrderCycles("o").withProjectOf(current))
     }
 
     @Test
@@ -137,7 +130,6 @@ class ProjectScopedRouteTest {
 
     @Test
     fun switchingTheProjectKeepsThePageKind() {
-        assertEquals(Route.ProjectPage("p2", NavDestination.Orders), Route.ProjectPage("p1", NavDestination.Orders).inProjectContext("p2"))
         assertEquals(Route.ProjectPage("p2", NavDestination.ProjectBudget), Route.ProjectPage("p1", NavDestination.ProjectBudget).inProjectContext("p2"))
     }
 
@@ -152,7 +144,6 @@ class ProjectScopedRouteTest {
     @Test
     fun switchingFromADetailGoesToTheListOfThatKind() {
         assertEquals(Route.ProjectPage("p2", NavDestination.Goals), Route.GoalDetail("g", "p1").inProjectContext("p2"))
-        assertEquals(Route.ProjectPage("p2", NavDestination.Orders), Route.OrderCycles("o", "p1").inProjectContext("p2"))
     }
 
     @Test
@@ -178,9 +169,6 @@ class ProjectScopedRouteTest {
         assertEquals(listOf("プロジェクト", "基幹", "開発目標", "g"), crumbs.map { it.label })
         assertEquals(Route.ProjectPage("p1", NavDestination.Goals), crumbs[2].route)
 
-        val cycles = Route.OrderCycles("o", "p1").breadcrumbs { names[it] }
-        assertEquals(listOf("プロジェクト", "基幹", "order", "o", "cycles"), cycles.map { it.label })
-        assertEquals(Route.OrderDetail("o", "p1"), cycles[3].route)
     }
 
     @Test

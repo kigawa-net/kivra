@@ -15,7 +15,6 @@ data class DrainCounts(
     val members: Long,
     val budget: Long,
     val tasks: Long,
-    val orders: Long,
     val memory: Long,
     val runs: Long,
     val assignees: Long,
@@ -27,7 +26,6 @@ data class DrainCounts(
         "members" to members,
         "budget" to budget,
         "tasks" to tasks,
-        "orders" to orders,
         "memory" to memory,
         "runs" to runs,
         "assignees" to assignees,
@@ -51,7 +49,7 @@ sealed interface ProjectDrainResult {
 }
 
 /**
- * Empties a project into another one (ADR 0022, the drain). Every row of the source gets the target's id: tasks, orders, memory records,
+ * Empties a project into another one (ADR 0022, the drain). Every row of the source gets the target's id: tasks, memory records,
  * Runs and assignees. The repositories are re-pointed (a repo_key is UNIQUE, so none of them can collide with the target). The source's
  * members, budget and Claude account setting are removed. After a drain the source has no rows and `DELETE /api/projects/{id}` succeeds.
  *
@@ -99,7 +97,6 @@ class ProjectDrainRepository(
         val members = execUpdate("DELETE FROM project_members WHERE project_id = ?", from).toLong()
         val claudeAccount = execUpdate("DELETE FROM project_claude_accounts WHERE project_id = ?", from).toLong()
         val tasks = moveProjectRows("selfdev_tasks", "task_id", from, to, batchSize)
-        val orders = moveProjectRows("selfdev_orders", "order_id", from, to, batchSize)
         val memory = moveMemoryRecordsOfProject(from, to, batchSize)
         val runs = moveProjectRows("development_runs", "run_id", from, to, batchSize)
         val assignees = moveProjectRows("selfdev_assignees", "assignee_id", from, to, batchSize)
@@ -114,7 +111,6 @@ class ProjectDrainRepository(
             members = members,
             budget = budget,
             tasks = tasks,
-            orders = orders,
             memory = memory,
             runs = runs,
             assignees = assignees,
@@ -169,7 +165,6 @@ class ProjectDrainRepository(
         members = countOf("SELECT COUNT(*) FROM project_members WHERE project_id = ?", projectId),
         budget = countOf("SELECT COUNT(*) FROM project_budgets WHERE project_id = ?", projectId),
         tasks = countOf("SELECT COUNT(*) FROM selfdev_tasks WHERE project_id = ?", projectId),
-        orders = countOf("SELECT COUNT(*) FROM selfdev_orders WHERE project_id = ?", projectId),
         memory = countMemoryRecordsOfProject(projectId),
         runs = countOf("SELECT COUNT(*) FROM development_runs WHERE project_id = ?", projectId),
         assignees = countOf("SELECT COUNT(*) FROM selfdev_assignees WHERE project_id = ?", projectId),

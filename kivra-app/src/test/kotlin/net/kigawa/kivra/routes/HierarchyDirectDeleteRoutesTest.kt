@@ -75,6 +75,7 @@ class HierarchyDirectDeleteRoutesTest {
                         PermissionManager(bindings),
                         activities, orders, tasks,
                     ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
                     taskRuns = net.kigawa.kivra.core.hierarchy.TaskRunManager(
                         tasks,
                         DbTaskRunStore(db.database, clock),

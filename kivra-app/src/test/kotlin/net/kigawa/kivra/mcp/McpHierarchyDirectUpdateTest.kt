@@ -105,6 +105,7 @@ class McpHierarchyDirectUpdateTest {
                 net.kigawa.kivra.core.hierarchy.PermissionManager(bindings),
                 activities, orders, tasks,
             ),
+            net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
             textEnabled = true,
         )
     }

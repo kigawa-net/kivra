@@ -89,14 +89,6 @@ enum class OperatorAction {
     PAUSE_AUTOPILOT,
     RESUME_AUTOPILOT,
     RESET_BREAKER,
-    PAUSE_ORDER,
-    RESUME_ORDER,
-    REQUEST_STOP,
-    CANCEL_STOP,
-    EXTEND_ORDER,
-    ABANDON_CYCLE,
-    APPROVE_SPLIT,
-    REJECT_SPLIT,
 }
 
 /**
@@ -105,27 +97,15 @@ enum class OperatorAction {
  * 通信・セッション・権限・未検出・不明は [writeFailureText] の共通文言を使う。
  */
 fun operatorWriteFailureText(action: OperatorAction, failure: WriteFailure, code: String? = null): String {
-    // 延長は 400 / 409 の機械的なコード(MAX_CYCLES_INVALID など)を表示に対応づける。規則は OrderExtendRules.kt。
-    if (action == OperatorAction.EXTEND_ORDER) return extendFailureText(failure, code)
-    if (action == OperatorAction.ABANDON_CYCLE) return abandonFailureText(failure, code)
-    if (action == OperatorAction.APPROVE_SPLIT || action == OperatorAction.REJECT_SPLIT) return splitProposalFailureText(failure, code)
     if (action == OperatorAction.RELEASE_RUN && failure == WriteFailure.STALE) releaseConflictText(code)?.let { return it }
     return when (failure) {
         WriteFailure.STALE -> when (action) {
             OperatorAction.RELEASE_RUN -> "この Run は解放できる状態ではありません（状態が既に変わっています）。詳細を読み直してください。"
             OperatorAction.ACKNOWLEDGE_BUDGET -> "この予約は未確定ではありません（既に解除されたか、状態が変わりました）。一覧を更新してください。"
-            OperatorAction.RESUME_ORDER -> "この order は再開できる状態ではありません（状態が既に変わっています）。詳細を読み直してください。"
             OperatorAction.STOP_GOAL,
             OperatorAction.PAUSE_AUTOPILOT,
             OperatorAction.RESUME_AUTOPILOT,
             OperatorAction.RESET_BREAKER,
-            OperatorAction.PAUSE_ORDER,
-            OperatorAction.REQUEST_STOP,
-            OperatorAction.CANCEL_STOP,
-            OperatorAction.EXTEND_ORDER,
-            OperatorAction.ABANDON_CYCLE,
-            OperatorAction.APPROVE_SPLIT,
-            OperatorAction.REJECT_SPLIT,
             -> writeFailureText(failure)
         }
         WriteFailure.BAD_REQUEST -> when (action) {
@@ -139,14 +119,6 @@ fun operatorWriteFailureText(action: OperatorAction, failure: WriteFailure, code
             OperatorAction.PAUSE_AUTOPILOT,
             OperatorAction.RESUME_AUTOPILOT,
             OperatorAction.RESET_BREAKER,
-            OperatorAction.PAUSE_ORDER,
-            OperatorAction.RESUME_ORDER,
-            OperatorAction.REQUEST_STOP,
-            OperatorAction.CANCEL_STOP,
-            OperatorAction.EXTEND_ORDER,
-            OperatorAction.ABANDON_CYCLE,
-            OperatorAction.APPROVE_SPLIT,
-            OperatorAction.REJECT_SPLIT,
             -> writeFailureText(failure)
         }
         WriteFailure.DISABLED -> when (action) {
@@ -157,15 +129,7 @@ fun operatorWriteFailureText(action: OperatorAction, failure: WriteFailure, code
             -> "自律運転が今は無効です。時間をおいて、もう一度お試しください。"
             OperatorAction.ACKNOWLEDGE_BUDGET -> "予算の台帳に書けませんでした。予約は変わっていません。時間をおいて、もう一度お試しください。"
             OperatorAction.RELEASE_RUN -> writeFailureText(WriteFailure.UNKNOWN)
-            OperatorAction.PAUSE_ORDER,
-            OperatorAction.RESUME_ORDER,
-            OperatorAction.REQUEST_STOP,
-            OperatorAction.CANCEL_STOP,
-            OperatorAction.EXTEND_ORDER,
-            OperatorAction.ABANDON_CYCLE,
-            OperatorAction.APPROVE_SPLIT,
-            OperatorAction.REJECT_SPLIT,
-            -> writeFailureText(failure)
+            else -> writeFailureText(failure)
         }
         else -> writeFailureText(failure)
     }

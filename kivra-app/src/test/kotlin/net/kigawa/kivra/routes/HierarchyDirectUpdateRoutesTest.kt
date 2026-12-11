@@ -71,6 +71,7 @@ class HierarchyDirectUpdateRoutesTest {
                         PermissionManager(bindings),
                         activities, orders, tasks,
                     ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
                     taskRuns = net.kigawa.kivra.core.hierarchy.TaskRunManager(
                         tasks,
                         net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),

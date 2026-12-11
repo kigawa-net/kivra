@@ -73,6 +73,10 @@ class HierarchyRunRoutesTest {
                         ),
                         activities, orders, tasks,
                     ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(
+                        activities, orders, tasks,
+                        net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                    ),
                     taskRuns = TaskRunManager(tasks, DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
                 )
                 configureHierarchyRunRoutes(

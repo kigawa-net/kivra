@@ -3,23 +3,14 @@ package net.kigawa.kivra.db
 import java.time.Clock
 import java.time.LocalDateTime
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
-import net.kigawa.kivra.core.chat.ENDED_TASK_STATES
 import net.kigawa.kivra.core.chat.ChatActionCode
 import net.kigawa.kivra.core.chat.ChatActionOrigin
 import net.kigawa.kivra.core.chat.ChatActionProposal
 import net.kigawa.kivra.core.chat.ChatActionState
-import net.kigawa.kivra.core.chat.ChatApprovalFact
-import net.kigawa.kivra.core.chat.ChatCycleTaskFact
-import net.kigawa.kivra.core.chat.ChatOrderFacts
 import net.kigawa.kivra.core.chat.ChatResultCode
 import net.kigawa.kivra.core.chat.ChatTargetKind
-import net.kigawa.kivra.core.chat.ChatTaskFact
 import net.kigawa.kivra.core.chat.MEMBER_ABSENT
 import net.kigawa.kivra.core.chat.MEMBER_PRESENT
-import net.kigawa.kivra.core.chat.isCycleStuck
-import net.kigawa.kivra.core.chat.proposeChatActions
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -59,75 +50,30 @@ sealed interface AiProposalResult {
 data class ChatApprovalTaskRow(val title: String, val stateReason: String?)
 
 /**
- * The proposals of the project chat (ADR 0023, stages 1 and 2). [refresh] is the rule-based proposer: it reads the root orders of a project and
- * their cycles in progress, expires the open proposals the rules no longer make, and writes the new ones. It runs when an operator reads the
- * chat, so a proposal always reflects the state at that read. Nothing here calls a model.
+ * The proposals of the project chat (ADR 0023, stages 1 and 2). [refresh] expires the open ORDER proposals left over from
+ * the deleted order loop and keeps the TASK/ASSIGNEE version checks. It runs when an operator reads the chat. Nothing here calls a model.
  *
- * The rules are [proposeChatActions] and [isCycleStuck] (kivra-core). The writes are conditional: an open proposal is expired with
- * `state = 'PROPOSED'` in the WHERE, and a new one is refused by the UNIQUE on `active_key` when another is open. A proposal for an order and a
- * version that already has a row in any state is not written again, so a failed or dismissed action is not proposed again at the same version.
+ * The writes are conditional: an open proposal is expired with `state = 'PROPOSED'` in the WHERE, and a new one is refused by the UNIQUE
+ * on `active_key` when another is open. A proposal for a target and a version that already has a row in any state is not written again,
+ * so a failed or dismissed action is not proposed again at the same version.
  */
 class ProjectChatActionRepository(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val json = Json
-
-    /** A root order as the proposer reads it. */
-    private data class RootRow(
-        val orderId: String,
-        val state: String,
-        val version: Long,
-        val currentGoalId: String?,
-        val cyclesStarted: Int,
-        val maxCycles: Int,
-        val expiresAt: LocalDateTime,
-    )
-
     /**
      * Brings the open proposals of [projectId] in line with the rules, and returns the number of new ones. Expired rows are kept (a history).
-     * The root orders are read under no lock: a stale read only expires or proposes a row that the confirmation then checks again.
+     *
+     * P4c: the order tables are gone, so no order-root proposal is generated anymore. Still-open ORDER proposals expire here
+     * (their confirm paths are deleted); TASK and ASSIGNEE proposals keep the existing version checks.
      */
     fun refresh(projectId: String): Int = transaction(database) {
         val now = utcNow(clock)
-        val roots = execQuery(
-            """
-            SELECT order_id, state, version, current_goal_id, cycles_started, max_cycles, expires_at
-              FROM selfdev_orders WHERE project_id = ? AND parent_order_id IS NULL
-             ORDER BY created_at, order_id LIMIT ?
-            """.trimIndent(),
-            projectId, MAX_ROOTS,
-        ) { rs ->
-            RootRow(
-                orderId = rs.getString(1),
-                state = rs.getString(2),
-                version = rs.getLong(3),
-                currentGoalId = rs.getString(4),
-                cyclesStarted = rs.getInt(5),
-                maxCycles = rs.getInt(6),
-                expiresAt = rs.getObject(7, LocalDateTime::class.java),
-            )
-        }
-        val facts = roots.map { root ->
-            ChatOrderFacts(
-                orderId = root.orderId,
-                state = root.state,
-                version = root.version,
-                currentGoalId = root.currentGoalId,
-                cyclesStarted = root.cyclesStarted,
-                maxCycles = root.maxCycles,
-                expired = !root.expiresAt.isAfter(now),
-                cycleStuck = root.currentGoalId?.let { cycleStuck(it) } ?: false,
-                cycleTask = root.currentGoalId?.let { cycleTaskOf(it) },
-                approvals = root.currentGoalId?.let { approvalsOf(it) } ?: emptyList(),
-            )
-        }
-        val proposals = proposeChatActions(facts)
-        val wanted = proposals.map { Triple(it.code.name, it.targetId, it.expectedVersion) }.toSet()
-        val orderVersionOf = facts.associate { it.orderId to it.version }
-        val taskVersionOf = facts.flatMap { f ->
-            listOfNotNull(f.cycleTask?.let { it.taskId to it.version }) + f.approvals.map { it.taskId to it.version }
-        }.toMap()
+        val proposals = emptyList<ChatActionProposal>()
+        val wanted = emptySet<Triple<String, String?, Long?>>()
+        val orderVersionOf = emptyMap<String, Long>()
+        val taskVersionOf = emptyMap<String, Long>()
 
         // Expire the open proposals the rules no longer make (the version moved, or the order or Task is no longer eligible).
         val open = openRows(projectId)
@@ -140,7 +86,7 @@ class ProjectChatActionRepository(
             }
             val current = row.targetId?.let { id ->
                 when (kindOf(row.code)) {
-                    ChatTargetKind.ORDER -> orderVersionOf[id] ?: if (row.origin == ChatActionOrigin.AI.name) orderVersionRow(id) else null
+                    ChatTargetKind.ORDER -> orderVersionOf[id]
                     ChatTargetKind.TASK -> taskVersionOf[id] ?: taskVersionRow(id)
                     ChatTargetKind.ASSIGNEE -> membershipIn(projectId, id)
                 }
@@ -226,10 +172,6 @@ class ProjectChatActionRepository(
             projectId, code.name, targetId, ChatActionState.PROPOSED.name,
         ) { it.getString(1) }.firstOrNull()
 
-    /** The current version of an order (one an AI proposal names, which may be a child), or null when it is gone. */
-    private fun Transaction.orderVersionRow(orderId: String): Long? =
-        execQuery("SELECT version FROM selfdev_orders WHERE order_id = ?", orderId) { it.getLong(1) }.firstOrNull()
-
     /** The open (PROPOSED) proposals of [projectId], oldest first. */
     fun proposed(projectId: String): List<ProjectChatActionRow> = transaction(database) {
         execQuery(
@@ -304,38 +246,6 @@ class ProjectChatActionRepository(
         )
     }
 
-    /**
-     * True when the cycle's root Task of a cycle in progress is stuck (see [isCycleStuck]). The root's state, its child Tasks (the rows whose
-     * `parent_task_id` is the root) and the states of the IDs they depend on are read. A missing row is not stuck.
-     */
-    private fun Transaction.cycleStuck(rootTaskId: String): Boolean {
-        val rootState = execQuery("SELECT state FROM selfdev_tasks WHERE task_id = ?", rootTaskId) { it.getString(1) }.firstOrNull()
-            ?: return false
-        val children = execQuery(
-            "SELECT task_id, state, dependencies FROM selfdev_tasks WHERE parent_task_id = ? ORDER BY task_id",
-            rootTaskId,
-        ) { rs -> ChatTaskFact(rs.getString(1), rs.getString(2), dependenciesOf(rs.getString(3))) }
-        if (children.none { it.state !in ENDED_TASK_STATES }) return false
-        val depIds = children.flatMap { it.dependencies }.toSet()
-        val states = depIds.associateWith { dep ->
-            execQuery("SELECT state FROM selfdev_tasks WHERE task_id = ?", dep) { it.getString(1) }.firstOrNull()
-        }
-        return isCycleStuck(rootEnded = rootState in ENDED_TASK_STATES, children = children) { states[it] }
-    }
-
-    /** The child Tasks of the cycle's root that wait for approval (PENDING_APPROVAL), oldest ID first. The rule decides which are approvable. */
-    private fun Transaction.approvalsOf(rootTaskId: String): List<ChatApprovalFact> =
-        execQuery(
-            "SELECT task_id, version, state, revision FROM selfdev_tasks WHERE parent_task_id = ? AND state = ? ORDER BY task_id",
-            rootTaskId, "PENDING_APPROVAL",
-        ) { rs -> ChatApprovalFact(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getInt(4) > 0) }
-
-    /** The cycle's root Task (the order's current goal) as the replan rule reads it, or null when the row is missing. */
-    private fun Transaction.cycleTaskOf(rootTaskId: String): ChatCycleTaskFact? =
-        execQuery("SELECT task_id, version, state, state_reason FROM selfdev_tasks WHERE task_id = ?", rootTaskId) { rs ->
-            ChatCycleTaskFact(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4))
-        }.firstOrNull()
-
     /** The current version of a Task that is not a cycle root of this read (an open TASK_REPLAN whose Task moved on), or null when gone. */
     private fun Transaction.taskVersionRow(taskId: String): Long? =
         execQuery("SELECT version FROM selfdev_tasks WHERE task_id = ?", taskId) { it.getLong(1) }.firstOrNull()
@@ -343,15 +253,6 @@ class ProjectChatActionRepository(
     /** The target kind of a stored code. A code this build does not know is an order (it is never proposed here). */
     private fun kindOf(code: String): ChatTargetKind =
         ChatActionCode.entries.firstOrNull { it.name == code }?.targetKind ?: ChatTargetKind.ORDER
-
-    private fun dependenciesOf(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return try {
-            json.parseToJsonElement(raw).jsonArray.map { it.jsonPrimitive.content }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
 
     private fun java.sql.ResultSet.toRow() = ProjectChatActionRow(
         actionId = getString(1),
@@ -370,7 +271,6 @@ class ProjectChatActionRepository(
     )
 
     private companion object {
-        const val MAX_ROOTS = 200
         val APPROVAL_CODES = setOf(ChatActionCode.TASK_APPROVE.name, ChatActionCode.TASK_REJECT.name)
         const val SELECT_COLUMNS = "SELECT action_id, project_id, action_code, target_id, expected_version, state, result_code, " +
             "proposed_at, resolved_at, resolved_by, target_kind, origin, param_code FROM project_chat_actions"

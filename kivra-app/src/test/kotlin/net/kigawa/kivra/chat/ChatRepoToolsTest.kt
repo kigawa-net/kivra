@@ -20,6 +20,7 @@ import net.kigawa.kivra.auth.PermissionService
 import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
 import net.kigawa.kivra.db.ProjectMemberRepository
+import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.github.GitHubFailureKind
@@ -82,7 +83,7 @@ class ChatRepoToolsTest {
         val source = reader?.let {
             ChatRepoSource(it, { _, _ -> head }, target, "main", listOf("README.md", "docs/"), maxFileBytes)
         }
-        val deps = ChatToolDeps(projects, db.runs, ProjectMemberRepository(db.database, Clock.systemUTC()), guard, repo = source)
+        val deps = ChatToolDeps(projects, db.runs, ProjectMemberRepository(db.database, Clock.systemUTC()), guard, SelfDevOperatorRepository(db.database), repo = source)
 
         fun turn() = deps.forTurn(project, OPERATOR)
     }

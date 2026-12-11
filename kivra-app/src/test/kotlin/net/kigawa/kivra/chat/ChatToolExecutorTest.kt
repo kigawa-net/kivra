@@ -1,22 +1,11 @@
 package net.kigawa.kivra.chat
 
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
-import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.routing.routing
-import io.ktor.server.testing.testApplication
 import java.time.Clock
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonArray
@@ -34,28 +23,18 @@ import net.kigawa.kivra.auth.PermissionMode
 import net.kigawa.kivra.auth.PermissionService
 import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
-import net.kigawa.kivra.core.autopilot.OrderState
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.MemorySaveResult
 import net.kigawa.kivra.db.ProjectChatActionRepository
 import net.kigawa.kivra.db.ProjectMemberRepository
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrder
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.Ulid
 import net.kigawa.kivra.db.execUpdate
-import net.kigawa.kivra.db.execQuery
 import net.kigawa.kivra.db.utcNow
 import net.kigawa.kivra.routes.PermissionGuard
-import net.kigawa.kivra.routes.SelfDevOrderRouteDeps
-import net.kigawa.kivra.routes.configureSelfDevOrderRoutes
-import net.kigawa.kivra.selfdev.AutopilotSettings
-import net.kigawa.kivra.selfdev.OrderSettings
-import net.kigawa.kivra.selfdev.SelfDevSettings
 import net.kigawa.kivra.selfdev.memory.MemoryCandidate
 import net.kigawa.kivra.selfdev.memory.MemoryChannel
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -63,14 +42,13 @@ import org.jetbrains.exposed.sql.transactions.transaction
 private const val OPERATOR = "1:i:oper"
 private const val AI_PRINCIPAL = "1:i:ai-agent"
 private const val ROOT_APPROVER = "1:i:root"
-private const val TARGET = "owner/repo"
 private const val HEADER = "X-Test-Principal"
 
 /**
- * The chat AI's tools on H2 with the real repositories (ADR 0023 追補 5): the set offered per permission, the refusals (a tool not offered, an
- * unknown tool, invalid arguments, another project's ID), the immediate operations (the same repository calls as REST), the proposals (a
- * PROPOSED row of origin AI that runs only when the operator confirms), and the memory reads (the project's records only, the untrusted text
- * withheld, secrets redacted, the length limits, and no tool while the memory is off).
+ * The chat AI's tools on H2 with the real repositories (ADR 0023 追補 5, P4c: the order loop is gone): the set offered per permission,
+ * the refusals (a tool not offered, an unknown tool, invalid arguments, another project's ID), the immediate operations (the same repository
+ * calls as REST), the member proposals (a PROPOSED row of origin AI that runs only when the operator confirms), and the memory reads (the
+ * project's records only, the untrusted text withheld, secrets redacted, the length limits, and no tool while the memory is off).
  */
 class ChatToolExecutorTest {
     private val openDbs = mutableListOf<TestDb>()
@@ -85,32 +63,6 @@ class ChatToolExecutorTest {
         override suspend fun authenticate(headers: io.ktor.http.Headers): OperatorAuth =
             headers[HEADER]?.takeIf { it.isNotBlank() }?.let { OperatorAuth.Authenticated(it) } ?: OperatorAuth.Unauthenticated
     }
-
-    private fun enabledAutopilot(): AutopilotSettings = AutopilotSettings.fromEnv(
-        mapOf(
-            AutopilotSettings.ENV_ENABLED to "true",
-            "KIVRA_SELFDEV_AUTOTEST_ENABLED" to "false",
-            "KIVRA_AGENT_API_ENABLED" to "true",
-            "KIVRA_FX_USD_JPY" to "150",
-            "KIVRA_FX_AS_OF" to "2026-10-18",
-            "KIVRA_SELFDEV_MODEL_REGISTRY_PATH" to "/nonexistent/registry.json",
-        ),
-        SelfDevSettings.fromEnv(
-            mapOf(
-                "KIVRA_SELFDEV_ENABLED" to "true",
-                "KIVRA_AUTH_MODE" to "oidc-jwt",
-                "KIVRA_SELFDEV_GITHUB_TOKEN" to "test-token-not-used",
-                "KIVRA_SELFDEV_ANTHROPIC_API_KEY" to "test-key-not-used",
-                "KIVRA_SELFDEV_GITHUB_APP_BOT_USER_ID" to "1",
-                "KIVRA_SELFDEV_MODEL_REGISTRY_PATH" to "/nonexistent/registry.json",
-                "KIVRA_FX_USD_JPY" to "150",
-                "KIVRA_FX_AS_OF" to "2026-10-18",
-                "KIVRA_SELFDEV_RUNTIME" to "cli",
-                "KIVRA_SELFDEV_AUTOTEST_ENABLED" to "false",
-                "KIVRA_AGENT_API_ENABLED" to "true",
-            ),
-        ),
-    )
 
     private fun offGuard() = PermissionGuard(PermissionService(PermissionMode.OFF, RolesDefault.OPERATOR, AI_PRINCIPAL, ROOT_APPROVER, null))
 
@@ -127,42 +79,16 @@ class ChatToolExecutorTest {
     private inner class World(
         guard: PermissionGuard = offGuard(),
         memoryOn: Boolean = true,
-        ordersOn: Boolean = true,
-        childDepth: String = "1",
     ) {
         val db = TestDb().also { openDbs += it }
         val projects = ProjectRepository(db.database, Clock.systemUTC())
-        val orders = SelfDevOrderRepository(db.database)
         val operations = SelfDevOperatorRepository(db.database)
         val actions = ProjectChatActionRepository(db.database)
         val members = ProjectMemberRepository(db.database, Clock.systemUTC())
         val memory = if (memoryOn) SelfDevMemoryRepository(db.database, enabled = true) else null
-        val orderDeps = SelfDevOrderRouteDeps(
-            operators = StubAuth,
-            autopilot = enabledAutopilot(),
-            orderSettings = OrderSettings.fromEnv(
-                mapOf(
-                    OrderSettings.ENV_ENABLED to "true", OrderSettings.ENV_ROOT_APPROVER to ROOT_APPROVER, "KIVRA_SELFDEV_ORDER_MAX_CYCLES_CAP" to "3",
-                    "KIVRA_SELFDEV_ORDER_MAX_DEPTH" to childDepth, "KIVRA_SELFDEV_ORDER_MAX_CHILDREN" to "20",
-                ),
-                enabledAutopilot(),
-                aiPrincipal = AI_PRINCIPAL,
-            ),
-            aiPrincipal = AI_PRINCIPAL,
-            targetRepo = TARGET,
-            orders = orders,
-            operations = operations,
-            projects = projects,
-            guard = guard,
-            chatActions = actions,
-            members = members,
-        )
-        val tools = ChatToolDeps(projects, db.runs, members, guard, if (ordersOn) orderDeps else null, actions, memory)
+        val tools = ChatToolDeps(projects, db.runs, members, guard, operations, actions, memory)
         val project = projects.create("Chat tools", "desc").projectId
         val other = projects.create("Other", null).projectId
-
-        fun root(project: String = this.project): SelfDevOrder =
-            (orders.createRoot(OPERATOR, "Order title", "Improve the docs", TARGET, 2, project) as CreateRootResult.Created).order
 
         fun turn(principal: String = OPERATOR) = tools.forTurn(project, principal)
 
@@ -178,7 +104,7 @@ class ChatToolExecutorTest {
         }
 
         fun goal(project: String = this.project): String = assertIs<SelfDevSubmitResult.Created>(
-            operations.submitTask(OPERATOR, "goal-${Ulid.generate()}", "Goal", null, TARGET, project),
+            operations.submitTask(OPERATOR, "goal-${Ulid.generate()}", "Goal", null, "owner/repo", project),
         ).task.taskId
     }
 
@@ -187,7 +113,7 @@ class ChatToolExecutorTest {
     private fun ChatToolExecutor.call(tool: ChatTool, vararg pairs: Pair<String, String>): ChatToolOutcome = run(tool.wireName, args(*pairs)).outcome
 
     @Test
-    fun `an operator who manages orders gets every tool, a viewer the reads only, and the AI none`() {
+    fun `an operator gets every tool but the repository reads, a viewer the reads only, and the AI none`() {
         val w = World()
         // Every tool but the repository reads (no self-development reader in this world).
         assertEquals(ChatTool.entries.filterNot { it.needsRepo }.toSet(), w.turn().offered.toSet())
@@ -201,66 +127,46 @@ class ChatToolExecutorTest {
     }
 
     @Test
-    fun `without the memory or the order routes, their tools are not offered`() {
-        val w = World(memoryOn = false, ordersOn = false)
+    fun `without the memory, its tools are not offered`() {
+        val w = World(memoryOn = false)
         val offered = w.turn().offered.toSet()
         assertEquals(
-            setOf(ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.PROJECT_GET, ChatTool.PROJECT_UPDATE),
+            setOf(
+                ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
+                ChatTool.PROJECT_UPDATE, ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE,
+            ),
             offered,
-            "no memory tool, and no order tool or proposal while the order routes are not registered",
+            "no memory tool while the memory is off",
         )
     }
 
     @Test
     fun `a tool not offered, an unknown tool and invalid arguments are refused and run nothing`() {
         val viewer = World(guard = roleGuard(Role.VIEWER))
-        val order = viewer.root()
-        val refused = viewer.turn().call(ChatTool.ORDER_PAUSE, "orderId" to order.orderId)
+        val refused = viewer.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to Ulid.generate(), "role" to "VIEWER")
         assertEquals(ChatToolOutcome(ChatToolStatus.DENIED, ChatToolExecutor.CODE_NOT_OFFERED), refused)
-        assertEquals(OrderState.ACTIVE, viewer.orders.get(order.orderId)!!.state)
+        assertTrue(viewer.members.list(viewer.project).isEmpty())
 
         val w = World()
         assertEquals(ChatToolExecutor.CODE_UNKNOWN_TOOL, w.turn().run("task_create", args()).outcome.code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, w.turn().call(ChatTool.ORDER_GET, "orderId" to "not-an-id").code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, w.turn().call(ChatTool.ORDER_GET).code)
+        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, w.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to "not-an-id", "role" to "VIEWER").code)
+        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, w.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to Ulid.generate()).code)
         assertEquals(
             ChatToolExecutor.CODE_INVALID_ARGUMENTS,
-            w.turn().run("order_get", JsonObject(mapOf("orderId" to JsonPrimitive(1)))).outcome.code,
+            w.turn().run("member_add", JsonObject(mapOf("assigneeId" to JsonPrimitive(1), "role" to JsonPrimitive("VIEWER")))).outcome.code,
         )
     }
 
     @Test
-    fun `another project's order is not found, for a read and for an operation, and is left as it is`() {
+    fun `another project's task is not listed, and the list is the project's own`() {
         val w = World()
-        val foreign = w.root(w.other)
-        for (tool in listOf(ChatTool.ORDER_GET, ChatTool.ORDER_PAUSE, ChatTool.ORDER_START_CYCLE, ChatTool.ORDER_STOP_REQUEST, ChatTool.ORDER_ABANDON_CYCLE)) {
-            val outcome = w.turn().call(tool, "orderId" to foreign.orderId)
-            assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_NOT_FOUND), outcome, tool.name)
-        }
-        assertEquals(foreign.version, w.orders.get(foreign.orderId)!!.version)
-        assertTrue(w.actions.proposed(w.project).isEmpty())
-        assertTrue(w.actions.proposed(w.other).isEmpty())
-        // The list is the project's own.
-        w.root()
-        val listed = w.turn().call(ChatTool.ORDER_LIST).data["orders"]!!.jsonArray
-        assertEquals(1, listed.size)
-        assertEquals(w.project, listed[0].jsonObject["project_id"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun `the pause, the resume and the cycle start run at once as the operator`() {
-        val w = World()
-        val order = w.root()
-        assertEquals(ChatToolStatus.OK, w.turn().call(ChatTool.ORDER_PAUSE, "orderId" to order.orderId).status)
-        assertEquals(OrderState.PAUSED, w.orders.get(order.orderId)!!.state)
-        assertEquals(ChatToolStatus.OK, w.turn().call(ChatTool.ORDER_RESUME, "orderId" to order.orderId).status)
-        assertEquals(OrderState.ACTIVE, w.orders.get(order.orderId)!!.state)
-        val started = w.turn().call(ChatTool.ORDER_START_CYCLE, "orderId" to order.orderId)
-        assertEquals(ChatToolStatus.OK, started.status, started.code)
-        assertNotNull(w.orders.get(order.orderId)!!.currentGoalId)
-        // A refusal of the repository is a fixed code: a second start while the cycle runs.
-        val again = w.turn().call(ChatTool.ORDER_START_CYCLE, "orderId" to order.orderId)
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, "CYCLE_IN_PROGRESS"), again)
+        w.goal()
+        w.goal(w.other)
+        val tasks = w.turn().call(ChatTool.TASK_LIST).data["tasks"]!!.jsonArray
+        assertEquals(1, tasks.size)
+        val other = w.tools.forTurn(w.other, OPERATOR).call(ChatTool.TASK_LIST).data["tasks"]!!.jsonArray
+        assertEquals(1, other.size)
+        assertEquals(ChatToolExecutor.CODE_NOT_FOUND, w.turn().call(ChatTool.RUN_GET, "runId" to Ulid.generate()).code)
     }
 
     @Test
@@ -273,43 +179,7 @@ class ChatToolExecutorTest {
     }
 
     @Test
-    fun `a stop request and an abandonment are only proposed, stay open on the chat read, and run on the operator's confirmation`() = testApplication {
-        val w = World()
-        val order = w.root()
-        val proposed = w.turn().call(ChatTool.ORDER_STOP_REQUEST, "orderId" to order.orderId)
-        assertEquals(ChatToolStatus.PROPOSED, proposed.status)
-        assertEquals(ChatToolExecutor.CODE_PROPOSED, proposed.code)
-        assertEquals(false, proposed.data["executed"]!!.jsonPrimitive.content.toBoolean())
-        // Nothing ran.
-        assertEquals(OrderState.ACTIVE, w.orders.get(order.orderId)!!.state)
-        assertNull(w.orders.pendingStopRequestOf(order.orderId))
-        // The same proposal again is the open one.
-        assertEquals(ChatToolExecutor.CODE_ALREADY_PROPOSED, w.turn().call(ChatTool.ORDER_STOP_REQUEST, "orderId" to order.orderId).code)
-        // The rules do not withdraw an AI proposal while the order is as it was.
-        w.actions.refresh(w.project)
-        val row = w.actions.proposed(w.project).single { it.code == "ORDER_STOP_REQUEST" }
-        assertEquals("AI", row.origin)
-        assertEquals("ORDER", row.targetKind)
-        assertEquals(order.version, row.expectedVersion)
-        // An abandonment needs a cycle in progress.
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, "NO_CYCLE_IN_PROGRESS"), w.turn().call(ChatTool.ORDER_ABANDON_CYCLE, "orderId" to order.orderId))
-
-        application {
-            install(ContentNegotiation) { json() }
-            routing { configureSelfDevOrderRoutes(w.orderDeps) }
-        }
-        val response = client.post("/api/projects/${w.project}/chat/actions/${row.actionId}/confirm") {
-            header(HEADER, OPERATOR)
-            contentType(ContentType.Application.Json)
-            setBody("{}")
-        }
-        assertEquals(200, response.status.value)
-        assertEquals("EXECUTED", w.actions.find(w.project, row.actionId)!!.state)
-        assertEquals(OrderState.STOP_REQUESTED, w.orders.get(order.orderId)!!.state)
-    }
-
-    @Test
-    fun `a member add and removal are proposed with the membership as the expected value, and run on confirmation`() = testApplication {
+    fun `a member add and removal are proposed with the membership as the expected value`() {
         val w = World()
         val tanaka = w.assignee("Tanaka")
         val add = w.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to tanaka, "role" to "VIEWER")
@@ -324,34 +194,17 @@ class ChatToolExecutorTest {
         assertEquals(ChatToolExecutor.CODE_NOT_FOUND, w.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to Ulid.generate(), "role" to "VIEWER").code)
         assertEquals(ChatToolExecutor.CODE_NOT_FOUND, w.turn().call(ChatTool.MEMBER_REMOVE, "assigneeId" to tanaka).code)
 
-        application {
-            install(ContentNegotiation) { json() }
-            routing { configureSelfDevOrderRoutes(w.orderDeps) }
-        }
-        suspend fun confirm(actionId: String) = client.post("/api/projects/${w.project}/chat/actions/$actionId/confirm") {
-            header(HEADER, OPERATOR)
-            contentType(ContentType.Application.Json)
-            setBody("{}")
-        }
-        assertEquals(200, confirm(row.actionId).status.value)
-        assertEquals(listOf(tanaka to "VIEWER"), w.members.list(w.project).map { it.assigneeId to it.role })
-
         // The removal: proposed while a member; a change of the membership before the confirmation expires it unrun.
+        w.members.put(w.project, tanaka, "ADMIN")
         val remove = w.turn().call(ChatTool.MEMBER_REMOVE, "assigneeId" to tanaka)
         assertEquals(ChatToolStatus.PROPOSED, remove.status)
-        val removal = w.actions.proposed(w.project).single()
+        val removal = w.actions.proposed(w.project).single { it.code == "MEMBER_REMOVE" }
         assertEquals(1L, removal.expectedVersion)
-        assertEquals(200, confirm(removal.actionId).status.value)
-        assertTrue(w.members.list(w.project).isEmpty())
 
-        val again = w.turn().call(ChatTool.MEMBER_ADD, "assigneeId" to tanaka, "role" to "OPERATOR")
-        assertEquals(ChatToolStatus.PROPOSED, again.status)
-        val stale = w.actions.proposed(w.project).single()
-        w.members.put(w.project, tanaka, "VIEWER")
-        // The chat read expires it (the membership moved), and a confirmation would not run it.
+        // The chat read expires the add (the membership moved), and the removal stays open.
         w.actions.refresh(w.project)
-        assertEquals("EXPIRED", w.actions.find(w.project, stale.actionId)!!.state)
-        assertEquals(listOf("VIEWER"), w.members.list(w.project).map { it.role })
+        assertEquals("EXPIRED", w.actions.find(w.project, row.actionId)!!.state)
+        assertEquals("PROPOSED", w.actions.find(w.project, removal.actionId)!!.state)
     }
 
     @Test
@@ -439,154 +292,4 @@ class ChatToolExecutorTest {
         assertTrue(records.any { it.jsonObject["body_omitted"] != null }, "the records past the total limit carry no text")
         assertEquals("true", result["truncated"]!!.jsonPrimitive.content)
     }
-
-    // ---- order_create_child (ADR 0023 追補 6) ----
-
-    private fun World.create(
-        title: String = "チャットを中央表示にする",
-        instruction: String = "運用者の依頼: 「チャットを中央表示にして右サイドバーにしたい」\n期待する結果: チャットが画面の中央に出る。",
-        turn: ChatToolExecutor = turn(),
-    ): ChatToolOutcome = turn.call(ChatTool.ORDER_CREATE_CHILD, "title" to title, "instruction" to instruction)
-
-    private fun World.keyOf(orderId: String): String = transaction(db.database) {
-        execQuery("SELECT idempotency_key FROM selfdev_orders WHERE order_id = ?", orderId) { it.getString(1) }.single()
-    }
-
-    @Test
-    fun `a child order is created under the project's root as the operator, as the REST route creates it`() {
-        val w = World()
-        val root = w.root()
-        val created = w.create()
-        assertEquals(ChatToolStatus.OK, created.status, created.code)
-        val id = created.data["order_id"]!!.jsonPrimitive.content
-        assertEquals("ACTIVE", created.data["state"]!!.jsonPrimitive.content)
-        val child = assertNotNull(w.orders.get(id))
-        assertEquals(root.orderId, child.parentOrderId)
-        assertEquals(w.project, child.projectId)
-        assertEquals("チャットを中央表示にする", child.title)
-        assertTrue(child.policy.startsWith("運用者の依頼:"))
-        assertEquals(OPERATOR, child.createdBy, "the operator's principal, never the AI's")
-        assertEquals(1, child.maxCycles)
-        assertEquals(1, child.depth)
-        assertEquals(net.kigawa.kivra.db.DEFAULT_CYCLE_BUDGET_JPY, child.orderBudgetJpy)
-        assertTrue(w.keyOf(id).startsWith(ChatToolExecutor.AI_CHILD_KEY_PREFIX))
-        // The parent's allocation moved, as the REST route's creation moves it; the cycle is not started.
-        assertEquals(1, w.orders.get(root.orderId)!!.childCount)
-        assertNull(child.currentGoalId)
-        // The cycle may then be started with the existing tool, in the same turn.
-        assertEquals(ChatToolStatus.OK, w.turn().call(ChatTool.ORDER_START_CYCLE, "orderId" to id).status)
-    }
-
-    @Test
-    fun `an operator without ORDER_MANAGE, or with the children off, is not offered the creation`() {
-        assertFalse(ChatTool.ORDER_CREATE_CHILD in World(guard = roleGuard(Role.VIEWER)).turn().offered)
-        assertFalse(ChatTool.ORDER_CREATE_CHILD in World(childDepth = "0").turn().offered)
-        assertTrue(ChatTool.ORDER_CREATE_CHILD in World().turn().offered)
-    }
-
-    @Test
-    fun `without a root order it is not found, with a paused root it is refused, and another project's root is never used`() {
-        val w = World()
-        val foreign = w.root(w.other)
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_NOT_FOUND), w.create())
-        assertEquals(0, w.orders.get(foreign.orderId)!!.childCount)
-        val root = w.root()
-        w.orders.pauseByOperator(root.orderId, root.version, OPERATOR)
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_ROOT_NOT_ACTIVE), w.create())
-        assertEquals(0, w.orders.get(root.orderId)!!.childCount)
-    }
-
-    @Test
-    fun `two active roots are ambiguous and nothing is created`() {
-        val w = World()
-        w.root()
-        w.root()
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_AMBIGUOUS_ROOT), w.create())
-    }
-
-    @Test
-    fun `one child per turn, and the next turn may create again`() {
-        val w = World()
-        w.root()
-        val turn = w.turn()
-        assertEquals(ChatToolStatus.OK, w.create(title = "一つ目", turn = turn).status)
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_CREATE_LIMIT), w.create(title = "二つ目", turn = turn))
-        assertEquals(ChatToolStatus.OK, w.create(title = "二つ目").status)
-    }
-
-    @Test
-    fun `the AI creates at most five children per project and hour, counted by their creation time`() {
-        val w = World()
-        val root = w.root()
-        val limits = net.kigawa.kivra.db.ChildLimits(1, 20, 100)
-        val made = (1..5).map { n ->
-            val r = w.orders.createChild(root.orderId, "既存 $n", "p", 1, "${ChatToolExecutor.AI_CHILD_KEY_PREFIX}old-$n", OPERATOR, limits)
-            assertIs<net.kigawa.kivra.db.ChildCreateResult.Created>(r).order.orderId
-        }
-        // A child of an operator's own key does not count.
-        w.orders.createChild(root.orderId, "運用者の子", "p", 1, "operator-key", OPERATOR, limits)
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, ChatToolExecutor.CODE_HOURLY_CREATE_LIMIT), w.create())
-        // An hour later the old ones no longer count.
-        transaction(w.db.database) {
-            made.forEach { execUpdate("UPDATE selfdev_orders SET created_at = ? WHERE order_id = ?", utcNow(Clock.systemUTC()).minusHours(2), it) }
-        }
-        assertEquals(ChatToolStatus.OK, w.create().status)
-    }
-
-    @Test
-    fun `an active child of the same title is not created again, and its ID is returned`() {
-        val w = World()
-        w.root()
-        val first = w.create().data["order_id"]!!.jsonPrimitive.content
-        val again = w.create()
-        assertEquals(ChatToolStatus.FAILED, again.status)
-        assertEquals(ChatToolExecutor.CODE_ALREADY_EXISTS, again.code)
-        assertEquals(first, again.data["order_id"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun `invalid creation arguments are refused before anything is read`() {
-        val w = World()
-        val root = w.root()
-        val t = w.turn()
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x").code, "the instruction is required")
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "a\nb", "instruction" to "x").code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x".repeat(201), "instruction" to "x").code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x", "instruction" to "y".repeat(8001)).code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x", "instruction" to "a\u0007b").code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x", "instruction" to "y", "maxCycles" to "0").code)
-        assertEquals(ChatToolExecutor.CODE_INVALID_ARGUMENTS, t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x", "instruction" to "y", "budget" to "9").code)
-        // Above the configured cap (3) but within the schema: a fixed code, nothing created.
-        assertEquals(ChatToolOutcome(ChatToolStatus.FAILED, "MAX_CYCLES_INVALID"), t.call(ChatTool.ORDER_CREATE_CHILD, "title" to "x", "instruction" to "y", "maxCycles" to "4"))
-        assertEquals(0, w.orders.get(root.orderId)!!.childCount)
-        // maxCycles as a JSON number is taken.
-        val withCycles = t.run(
-            "order_create_child",
-            JsonObject(mapOf("title" to JsonPrimitive("周 2"), "instruction" to JsonPrimitive("y"), "maxCycles" to JsonPrimitive(2))),
-        ).outcome
-        assertEquals(ChatToolStatus.OK, withCycles.status, withCycles.code)
-        assertEquals(2, w.orders.get(withCycles.data["order_id"]!!.jsonPrimitive.content)!!.maxCycles)
-    }
-    @Test
-    fun `child creation accepts optional assignment and rejects invalid members without creating a child`() {
-        val w = World()
-        val root = w.root()
-        val member = net.kigawa.kivra.db.assignmentMember(w.db, w.project)
-        w.orders.assignments.assign(root.orderId, member, "012345abcdef")
-        val invalid = net.kigawa.kivra.db.assignmentMember(w.db, w.project, role = "AI")
-        val turn = w.turn()
-        val refused = turn.call(ChatTool.ORDER_CREATE_CHILD, "title" to "Assigned child", "instruction" to "Do work", "assignee_id" to invalid)
-        assertEquals(ChatToolStatus.DENIED, refused.status)
-        assertEquals("ASSIGNEE_AI", refused.code)
-        assertEquals(0, w.orders.get(root.orderId)!!.childCount)
-        val created = turn.call(ChatTool.ORDER_CREATE_CHILD, "title" to "Assigned child", "instruction" to "Do work", "assignee_id" to member)
-        assertEquals(ChatToolStatus.OK, created.status, created.code)
-        val id = created.data["order_id"]!!.jsonPrimitive.content
-        assertEquals(member, w.orders.get(id)!!.assigneeId)
-        assertEquals(net.kigawa.kivra.routes.operatorTag(OPERATOR), w.orders.assignments.getActive(id)!!.assignedBy)
-        val plain = w.turn().call(ChatTool.ORDER_CREATE_CHILD, "title" to "Unassigned child", "instruction" to "Do other work")
-        assertEquals(ChatToolStatus.OK, plain.status, plain.code)
-        assertNull(w.orders.get(plain.data["order_id"]!!.jsonPrimitive.content)!!.assigneeId)
-    }
-
 }

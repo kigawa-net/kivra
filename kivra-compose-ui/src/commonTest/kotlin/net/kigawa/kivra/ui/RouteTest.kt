@@ -31,8 +31,7 @@ class RouteTest {
     fun detailRoutesWithoutAProjectParseTheirIds() {
         assertEquals(Route.RunDetail("r1"), parseRoute("#/runs/r1"))
         assertEquals(Route.GoalDetail("g1"), parseRoute("#/goals/g1"))
-        assertEquals(Route.OrderDetail("o1"), parseRoute("#/orders/o1"))
-        assertEquals(Route.OrderCycles("o1"), parseRoute("#/orders/o1/cycles"))
+        assertTrue(parseRoute("#/orders/o1") is Route.Invalid)
     }
 
     @Test
@@ -62,8 +61,6 @@ class RouteTest {
             Route.Page(NavDestination.Budget),
             Route.RunDetail("r 1"),
             Route.GoalDetail("g/1"),
-            Route.OrderDetail("o1"),
-            Route.OrderCycles("o1"),
         )
         for (route in routes) {
             assertEquals(route, parseRoute(route.toHash()), "round trip of $route")
@@ -76,7 +73,6 @@ class RouteTest {
         assertEquals("#/budget", Route.Page(NavDestination.Budget).toHash())
         assertEquals("#/projects", Route.Page(NavDestination.Projects).toHash())
         assertEquals("#/goals/g%2F1", Route.GoalDetail("g/1").toHash())
-        assertEquals("#/orders/o1/cycles", Route.OrderCycles("o1").toHash())
     }
 
     @Test
@@ -84,15 +80,6 @@ class RouteTest {
         assertEquals(listOf(Crumb("全体", null), Crumb("予算・FX", null)), Route.Page(NavDestination.Budget).breadcrumbs())
         assertEquals(listOf(Crumb("プロジェクト", null)), Route.Page(NavDestination.Projects).breadcrumbs())
         assertTrue(Route.Page(NavDestination.Home).breadcrumbs().isEmpty())
-    }
-
-    @Test
-    fun breadcrumbOfAProjectlessOrderCyclesIsProjectListDetailCycles() {
-        val crumbs = Route.OrderCycles("o1").breadcrumbs()
-        assertEquals("プロジェクト", crumbs[0].label)
-        assertEquals("order", crumbs[1].label)
-        assertEquals("o1", crumbs[2].label)
-        assertEquals("cycles", crumbs.last().label)
     }
 
     @Test

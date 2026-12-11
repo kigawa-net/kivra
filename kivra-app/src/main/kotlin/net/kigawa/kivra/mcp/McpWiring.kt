@@ -16,9 +16,8 @@ import net.kigawa.kivra.routes.legacyPermissionGuard
  *
  * The write tool is registered only when [McpSettings.writeEnabled] (ADR 0013 section 5). [selfDevEnabled] is the self-development kill
  * switch: while it is off, the write tool is not listed, and a call is refused with a fixed reason. [maxActiveSelfDev] is the cap of
- * concurrent self-development runs, the same value the REST submission uses. [orders] is set only while the self-development orders are on
- * (ADR 0015); the order tools are then registered ([McpOrderTools]). [guard] is the REST routes' permission guard (ADR 0020 PR 3d). Without
- * it the roles are off: the guard of today's rules, with the AI principal of [orders] or [goals]. [tokenAuth] is the entrance for
+ * concurrent self-development runs, the same value the REST submission uses. [guard] is the REST routes' permission guard (ADR 0020 PR 3d). Without
+ * it the roles are off: the guard of today's rules, with [aiPrincipal]. [tokenAuth] is the entrance for
  * an assignee's API token (ADR 0020 addendum, T2); null (the default) leaves it off.
  */
 fun buildMcpRouteDeps(
@@ -29,7 +28,8 @@ fun buildMcpRouteDeps(
     jwkProvider: JwkProvider? = null,
     selfDevEnabled: Boolean = false,
     maxActiveSelfDev: Int = 1,
-    orders: McpOrderDeps? = null,
+    /** The AI principal for the legacy guard (used only without [guard]). */
+    aiPrincipal: String? = null,
     /** The tasks of the cycle tree ([McpTaskTools], ADR 0019). Set only while the autopilot is on; registered with the Goal read flag. */
     tasks: SelfDevOperatorRepository? = null,
     guard: PermissionGuard? = null,
@@ -41,9 +41,8 @@ fun buildMcpRouteDeps(
 ): McpRouteDeps? {
     if (!settings.enabled) return null
     val oidc = OidcJwtConfig.fromEnv(env).copy(audience = checkNotNull(settings.audience))
-    // The one guard of the routes and of the order tools (the project check of a creation). Without [guard], the roles are off.
-    val permissionGuard = guard ?: legacyPermissionGuard(orders?.aiPrincipal)
-    // The order tools are registered only while the orders are on ([orders] is null otherwise).
+    // The one guard of the routes (the project check of a creation). Without [guard], the roles are off.
+    val permissionGuard = guard ?: legacyPermissionGuard(aiPrincipal)
     // Goal tools temporarily removed pending Task model migration (V40).
     val tools = McpRunTools(runs, targetRepo).tools() +
         (if (settings.writeEnabled) {
@@ -51,7 +50,6 @@ fun buildMcpRouteDeps(
         } else {
             emptyList()
         }) +
-        (orders?.let { McpOrderTools(it, permissionGuard).tools(settings.writeEnabled) } ?: emptyList()) +
         // The requeue (ADR 0015 amendment 2026-11-18), and the approve, skip and replan (amendment 2026-11-19) need the write switch and the
         // autopilot, as the REST routes need the autopilot.
         (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it).tools() } ?: emptyList() else emptyList()) +

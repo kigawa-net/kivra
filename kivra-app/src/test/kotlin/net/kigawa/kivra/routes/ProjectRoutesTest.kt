@@ -42,7 +42,6 @@ import net.kigawa.kivra.core.RunId
 import net.kigawa.kivra.db.Assignee
 import net.kigawa.kivra.db.AssigneeResult
 import net.kigawa.kivra.db.AssigneeRole
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.MemberPutResult
 import net.kigawa.kivra.db.MemorySaveResult
 import net.kigawa.kivra.db.ProjectBackfillRepository
@@ -53,7 +52,6 @@ import net.kigawa.kivra.db.RepoAddResult
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
@@ -471,9 +469,6 @@ class ProjectRoutesTest {
             "tasks" -> assertIs<SelfDevSubmitResult.Created>(
                 SelfDevOperatorRepository(database).submitTask("1:i:oper", "del-task-$projectId", "Task", null, "kigawa-net/kivra", projectId),
             )
-            "orders" -> assertIs<CreateRootResult.Created>(
-                SelfDevOrderRepository(database).createRoot("1:i:oper", "Order $projectId", "policy", "kigawa-net/kivra", 1, projectId),
-            )
             "memory" -> {
                 val goal = assertIs<SelfDevSubmitResult.Created>(
                     SelfDevOperatorRepository(database).submitTask("1:i:oper", "del-goal-$projectId", "Goal", null, "kigawa-net/kivra", projectId),
@@ -498,7 +493,7 @@ class ProjectRoutesTest {
     /** The table and the rows that refer to a project, per kind of [seedChild]. */
     private val childTables = mapOf(
         "repos" to "project_repos", "members" to "project_members", "budget" to "project_budgets", "tasks" to "selfdev_tasks",
-        "orders" to "selfdev_orders", "memory" to "selfdev_memory_records", "runs" to "development_runs", "assignees" to "selfdev_assignees",
+"memory" to "selfdev_memory_records", "runs" to "development_runs", "assignees" to "selfdev_assignees",
         "claudeAccount" to "project_claude_accounts",
     )
 

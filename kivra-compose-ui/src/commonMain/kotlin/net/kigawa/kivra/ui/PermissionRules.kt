@@ -30,9 +30,6 @@ enum class SelfDevPermission {
  * 画面の操作と、その操作に必要な権限の対応。app.js の can(...) の引数と、サーバーのルートが要求する権限に合わせる。
  */
 enum class GatedOperation(val permission: SelfDevPermission) {
-    /** 停止要求の承認・却下(app.js: can('STOP_DECIDE') / サーバー: order.stop.approve・reject)。 */
-    DECIDE_STOP_REQUEST(SelfDevPermission.STOP_DECIDE),
-
     /** 開発目標(Task)の承認・見送り(app.js: can('GOAL_WRITE') / サーバー: task_approve・task_reject)。 */
     APPROVE_GOAL(SelfDevPermission.GOAL_WRITE),
 
@@ -54,33 +51,17 @@ enum class GatedOperation(val permission: SelfDevPermission) {
     /** プロジェクトの作成(サーバー: project_create は ORDER_MANAGE。プロジェクトの画面の作成フォームを出す)。 */
     CREATE_PROJECT(SelfDevPermission.ORDER_MANAGE),
 
-    /** order の作成(app.js: can('ORDER_MANAGE') で order-create を出す / サーバー: order.create は ORDER_MANAGE)。 */
-    CREATE_ORDER(SelfDevPermission.ORDER_MANAGE),
-    ASSIGN_ORDER(SelfDevPermission.ORDER_ASSIGN),
-
     /** Goal の再計画(app.js: can('GOAL_WRITE') で「再計画する」を出す / サーバー: goal.goal_replan は GOAL_WRITE)。 */
     REPLAN_GOAL(SelfDevPermission.GOAL_WRITE),
 
     /** 記憶の一覧とナビ(app.js: memory-section の can('READ_TEXT')。サーバー: memory.list)。 */
     READ_MEMORY(SelfDevPermission.READ_TEXT),
 
-    /** 自律運転の一時停止・再開、サーキットブレーカーの手動再開(app.js: can('ORDER_MANAGE') / サーバー: autopilot pause・resume・reset-breaker)。 */
-    MANAGE_AUTOPILOT(SelfDevPermission.ORDER_MANAGE),
-
-    /** order の一時停止・再開(app.js: can('ORDER_MANAGE') / サーバー: order.pause・order.resume)。 */
+    /** hierarchy の作成・送信・申請(サーバー: hierarchy reads は READ、writes は ORDER_MANAGE)。 */
     MANAGE_ORDER(SelfDevPermission.ORDER_MANAGE),
 
-    /** order の延長(app.js には無い新しい操作 / サーバー: order.extend は ORDER_MANAGE。運用者のみ。ADR 0015 追補 2026-11-10 §2.6)。 */
-    EXTEND_ORDER(SelfDevPermission.ORDER_MANAGE),
-
-    /** 進行中の周の放棄(サーバー: order.cycle.abandon は ORDER_MANAGE。運用者のみ。ADR 0015 追補 2026-11-11)。 */
-    ABANDON_CYCLE(SelfDevPermission.ORDER_MANAGE),
-
-    /** 子 order の提案の承認・却下(サーバー: order.split_proposal.approve・reject は ORDER_MANAGE。承認は子を作るので運用者のみ。ADR 0015 追補 2026-11-22)。 */
-    DECIDE_SPLIT_PROPOSAL(SelfDevPermission.ORDER_MANAGE),
-
-    /** order の停止要求と、要求の取り消し(app.js: can('STOP_REQUEST') / サーバー: order.stop.request・order.stop.cancel)。 */
-    REQUEST_ORDER_STOP(SelfDevPermission.STOP_REQUEST),
+    /** 自律運転の一時停止・再開、サーキットブレーカーの手動再開(app.js: can('ORDER_MANAGE') / サーバー: autopilot pause・resume・reset-breaker)。 */
+    MANAGE_AUTOPILOT(SelfDevPermission.ORDER_MANAGE),
 
     /** 記憶の個別の削除と条件での削除(app.js: can('GOAL_WRITE') / サーバー: memory.delete・memory.delete_by_condition)。 */
     DELETE_MEMORY(SelfDevPermission.GOAL_WRITE),
@@ -110,24 +91,17 @@ class CallerPermissions private constructor(
      * サイドナビの項目を出すか。旧 UI の規則に合わせる。
      * - 記憶: [can] の READ_MEMORY と同じ。
      * - 担当: [assigneesVisible]。取得前・失敗時は出さない(app.js の assigneesVisible)。
-     * - 承認: [showsApprovals]。
-     * - 予算・order・開発目標・タスク: 隠さない。旧 UI は API の可否(自律運転の状態など)で隠すが、この画面は問い合わせていない。
+     * - 予算・開発目標・タスク: 隠さない。旧 UI は API の可否(自律運転の状態など)で隠すが、この画面は問い合わせていない。
      */
     fun navVisible(destination: NavDestination): Boolean = when (destination) {
         NavDestination.Memory -> can(GatedOperation.READ_MEMORY)
         NavDestination.Assignees -> assigneesVisible()
-        NavDestination.Approvals -> showsApprovals()
         else -> true
     }
 
     /** 担当の画面を見せてよいか(app.js の assigneesVisible): 取得済み、mode が off でなく、ASSIGNEE_MANAGE を持つ。 */
     fun assigneesVisible(): Boolean = loaded && mode != "off" && SelfDevPermission.ASSIGNEE_MANAGE in granted
 
-    /**
-     * 承認の画面を見せてよいか。旧 UI は停止要求の一覧の問い合わせが通ったときだけ出すので、その近似として STOP_DECIDE を見る。
-     * 取得前・失敗時は隠さない(問い合わせの結果はこの画面で決まる)。
-     */
-    fun showsApprovals(): Boolean = !loaded || SelfDevPermission.STOP_DECIDE in granted
 
     companion object {
         /** 未取得・失敗・形が合わない応答。何も隠さない。 */

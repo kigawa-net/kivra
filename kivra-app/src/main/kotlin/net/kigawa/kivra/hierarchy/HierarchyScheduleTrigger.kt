@@ -11,8 +11,8 @@ import org.slf4j.LoggerFactory
  * 各 Activity の execute 成否を記録するだけで、副作用は controller のハンドラ側に閉じる)。
  * 有効間隔は activity ごとの `operation.config["intervalSeconds"]` に従う (未設定・不正時は poller の固定間隔)。
  *
- * 配送は `POST /api/scheduler/callback` が受ける (callback retry が再配送を担う)。
- * `SchedulePoller` の poll ループは未配線である。
+ * 配送は二経路 (at-least-once): `POST /api/scheduler/callback` と、同じハンドラを
+ * 共有する `SchedulePollLoop` の再観測 (callback retry と poll が再配送を担う)。
  */
 class HierarchyScheduleTrigger(
     private val poller: HierarchyPoller,

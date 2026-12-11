@@ -9,7 +9,6 @@ import kotlin.test.assertTrue
 import net.kigawa.kivra.core.autopilot.TaskState
 import net.kigawa.kivra.core.patch.PatchPolicyConfig
 import net.kigawa.kivra.core.patch.PatchPolicyDefaults
-import net.kigawa.kivra.db.PlanningOrder
 
 /** The Planner's output rules (ADR 0011 section 3) and the approval rules (sections 4 and 6.1). Pure: no model, no database. */
 class PlanValidatorTest {
@@ -386,18 +385,11 @@ class PlanValidatorTest {
     }
 
     @Test
-    fun `the child order rules are on for a root order with room under the depth limit only`() {
-        val root = PlanningOrder("R", null, 0)
-        val childOrder = PlanningOrder("C", "R", 1)
-        // Children disabled (depth limit 0): no rules, for any order.
-        assertNull(childOrderRulesFor(root, maxDepth = 0, maxCyclesCap = 1))
-        // A root with room for a child.
-        assertEquals(ChildOrderRules(2), childOrderRulesFor(root, maxDepth = 1, maxCyclesCap = 2))
-        assertEquals(ChildOrderRules(2), childOrderRulesFor(root, maxDepth = 2, maxCyclesCap = 2))
-        // A child never proposes grandchildren, even under depth 2 (the recursion stops at the first level).
-        assertNull(childOrderRulesFor(childOrder, maxDepth = 2, maxCyclesCap = 2))
-        // A task the operator submitted has no order.
-        assertNull(childOrderRulesFor(null, maxDepth = 2, maxCyclesCap = 2))
+    fun `the child order rules are always off now that the order loop is gone`() {
+        // No plan proposes children, whatever the old depth and cap say.
+        assertNull(childOrderRulesFor(maxDepth = 0, maxCyclesCap = 1))
+        assertNull(childOrderRulesFor(maxDepth = 1, maxCyclesCap = 2))
+        assertNull(childOrderRulesFor(maxDepth = 2, maxCyclesCap = 2))
     }
 
     @Test

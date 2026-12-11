@@ -118,13 +118,19 @@ URL 追加案 (hash、16 §3 の流儀):
 
 ## 6. 後続 (本書では決めない)
 
-1. ~~現行 order/task (project 紐付き) と hierarchy order/task (project 紐なし) の統合可否~~
-   → hierarchy Activity に project_id を追加し (V70)、`#/projects/<id>/activities` で結線済み。
-   Order/Task は Activity 鎖で project を解決する (自テーブルに列は持たない)。残件: 現行 order/task との統合可否の判断自体。
+1. ~~現行 order/task と hierarchy order/task の統合方針~~ → **C: hierarchy 一本化に決定 (2026-12-10)**。
+   対応表・段階 (P0〜P4)・受入条件は 18 の「現行 order の hierarchy 一本化」節に記録。P0 (決定記録) 済み。
+   P1 (PAUSED・期限延長の語彙確定) から着手する。P2 は polling ハンドラ仕様 (項目2) が前提。
+   V70 の `project_id` で `#/projects/<id>/activities` は結線済み。Order/Task は Activity 鎖で project を解決する (自テーブルに列は持たない)。
+   一時停止/再開・期限延長は廃止 (P1 決定)。中断は CANCELLED、再開は新規 Order。
 2. Activity Tree の永続 Polling / reactive 駆動 (`OperationController` ハンドラ未配線)。
 3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
    → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
 4. SSE/WS への切替 (現行ポーリングの負荷を見て)。
+   測定手順 (2026-12-11。実施は運用時): UI は 1 秒 tick で `shouldAutoRefresh` が通るときだけ読み直す
+   (`App.kt` の定期更新。非表示・送信中・ダイアログ表示中は止まる)。開いたタブごとの `/api/*` 要求数/分を
+   reverse proxy の access log で数え、タブ数で割って 1 画面あたりの負荷を出す。SSE 化の判断はその実測で行う。
+   現状の間引き (`shouldAutoRefresh`) を変える必要があれば、そのときに仕様化する。
 
 ## 7. 実装状況 (Phase 1〜7、2026-12-09〜10)
 

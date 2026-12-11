@@ -77,19 +77,6 @@ class DisplayLabelsTest {
     }
 
     @Test
-    fun orderStateAndCodesFollowTheLegacyTable() {
-        assertEquals(StateText("一時停止中", "周を始めません。理由を確認してください"), orderStateText("PAUSED"))
-        assertEquals(StateText("不明（WEIRD）", "不明な状態です（この画面に説明はありません）"), orderStateText("WEIRD"))
-        assertEquals("不明", orderStateText("weird").label)
-        assertEquals("周の上限に達しました（再開できません。新しい order が必要です）（LIMIT_REACHED）", orderCodeText(ORDER_REASONS, "LIMIT_REACHED"))
-        assertEquals("不明（NEW_CODE）", orderCodeText(ORDER_REASONS, "NEW_CODE"))
-        assertEquals("運用者の要求（OPERATOR_REQUEST）", orderCodeText(STOP_REASONS, "OPERATOR_REQUEST"))
-        assertEquals("", orderCodeText(STOP_REASONS, null))
-        assertEquals("AI の主体", requesterKindText("AI"))
-        assertEquals("不明", requesterKindText("ROBOT"))
-    }
-
-    @Test
     fun goalStateAndReasonFollowTheLegacyTable() {
         assertEquals("承認待ち", goalStateText("PENDING_APPROVAL").label)
         assertEquals("NEW", goalStateText("NEW").label)

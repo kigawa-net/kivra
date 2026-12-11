@@ -8,7 +8,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.core.RunId
-import net.kigawa.kivra.core.autopilot.OrderState
 import net.kigawa.kivra.core.chat.ChatActionCode
 import net.kigawa.kivra.core.chat.MEMBER_ABSENT
 import net.kigawa.kivra.core.chat.MEMBER_PRESENT
@@ -17,30 +16,18 @@ import net.kigawa.kivra.db.DevelopmentRun
 import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.MemoryFilter
 import net.kigawa.kivra.db.MemoryRecordView
-import net.kigawa.kivra.db.OrderResult
 import net.kigawa.kivra.db.ProjectChatActionRepository
+import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.ProjectFilter
 import net.kigawa.kivra.db.ProjectMemberRepository
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
-import net.kigawa.kivra.db.SelfDevOrder
 import net.kigawa.kivra.mcp.safeTaskTitle
-import net.kigawa.kivra.mcp.summaryJson
 import net.kigawa.kivra.memory.SecretFilter
 import net.kigawa.kivra.routes.GuardResult
 import net.kigawa.kivra.routes.PermissionGuard
-import net.kigawa.kivra.routes.SelfDevOrderRouteDeps
 import net.kigawa.kivra.routes.operatorTag
-import net.kigawa.kivra.routes.ordersEnabled
-import net.kigawa.kivra.routes.pauseAsOperator
-import net.kigawa.kivra.routes.resumeAsOperator
-import net.kigawa.kivra.routes.startCycleAsOperator
 import net.kigawa.kivra.routes.updateAsOperator
-import net.kigawa.kivra.routes.createChildAsOperator
-import net.kigawa.kivra.routes.validatedPolicy
-import net.kigawa.kivra.routes.validatedText
-import net.kigawa.kivra.db.ChildCreateResult
-import net.kigawa.kivra.db.DEFAULT_CYCLE_BUDGET_JPY
 import net.kigawa.kivra.selfdev.memory.MemoryKind
 import net.kigawa.kivra.selfdev.memory.MemoryTier
 import org.slf4j.LoggerFactory
@@ -71,8 +58,7 @@ interface ChatToolRunner {
 }
 
 /**
- * The dependencies of the chat's tools (ADR 0023 追補 5). [orders] is null while the order routes are not registered: then no order or task tool
- * and no proposal is offered (a proposal is confirmed through the order routes). [chatActions] null: no proposal. [memory] null (the memory is off):
+ * The dependencies of the chat's tools (ADR 0023 追補 5). [chatActions] null: no proposal. [memory] null (the memory is off):
  * no memory tool.
  */
 class ChatToolDeps(
@@ -80,7 +66,7 @@ class ChatToolDeps(
     val runs: DevelopmentRunRepository,
     val members: ProjectMemberRepository,
     val guard: PermissionGuard,
-    val orders: SelfDevOrderRouteDeps? = null,
+    val operations: SelfDevOperatorRepository,
     val chatActions: ProjectChatActionRepository? = null,
     val memory: SelfDevMemoryRepository? = null,
     /** The repository reads (ADR 0023 追補 7). Null (self-development off): no repository tool. */
@@ -95,10 +81,10 @@ class ChatToolDeps(
  *
  * - **The operator's principal**: every call runs as [principal], the operator who sent the message. The AI's own principal is never used. An
  *   operator the guard sees as the AI gets no tool at all.
- * - **The offered set**: [ChatTool.offeredTo] by the operator's ORDER_MANAGE (in the project), narrowed to what this server serves and to each
+ * - **The offered set**: [ChatTool.offeredTo] by the operator's ORDER_MANAGE (in the project, kept as the manage permission), narrowed to what this server serves and to each
  *   tool's REST permission (a stop proposal needs STOP_REQUEST, the memory READ_TEXT). A call to a tool not offered is DENIED.
- * - **The same functions as REST**: the cycle start, the pause and resume, and the project update call the functions the REST routes call
- *   (with their audit lines). A proposal is a PROPOSED row of `project_chat_actions` with origin AI; nothing runs until the operator confirms.
+ * - **The same functions as REST**: the project update calls the function the REST route calls
+ *   (with its audit line). A proposal is a PROPOSED row of `project_chat_actions` with origin AI; nothing runs until the operator confirms.
  * - **The project**: every ID the model gives must be of the chat's project; any other (another project's, or a missing one) is NOT_FOUND, so
  *   the answer does not tell them apart.
  * - **The audit**: one line per call, `project chat tool: tool=… actor=<operatorTag> target=… result=…`, of ids and fixed codes. The arguments'
@@ -115,10 +101,6 @@ class ChatToolExecutor internal constructor(
         !access.isAi && deps.guard.checkInProject(access, projectId, permission, ROUTE) is GuardResult.Allow
 
     private val canManageOrders = allowed(Permission.ORDER_MANAGE)
-    private val orders = deps.orders?.takeIf { it.ordersEnabled() }
-
-    /** One child order per turn (ADR 0023 追補 6). */
-    private var childCreated = false
 
     override val offered: List<ChatTool> = if (access.isAi || !allowed(Permission.READ)) {
         emptyList()
@@ -130,14 +112,10 @@ class ChatToolExecutor internal constructor(
 
     /** Whether this server serves [tool] for this operator: the parts it needs exist, and the operator holds the REST route's permission. */
     private fun serves(tool: ChatTool): Boolean = when (tool) {
-        ChatTool.ORDER_GET, ChatTool.ORDER_LIST, ChatTool.TASK_LIST -> orders != null
-        ChatTool.ORDER_START_CYCLE, ChatTool.ORDER_PAUSE, ChatTool.ORDER_RESUME -> orders != null && canManageOrders
-        ChatTool.ORDER_ABANDON_CYCLE, ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE ->
-            orders != null && deps.chatActions != null && canManageOrders
-        ChatTool.ORDER_STOP_REQUEST -> orders != null && deps.chatActions != null && allowed(Permission.STOP_REQUEST)
+        ChatTool.TASK_LIST -> true
+        ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE ->
+            deps.chatActions != null && canManageOrders
         ChatTool.PROJECT_UPDATE -> canManageOrders
-        // A child needs the children to be on (KIVRA_SELFDEV_ORDER_MAX_DEPTH >= 1); the REST route answers CHILDREN_DISABLED otherwise.
-        ChatTool.ORDER_CREATE_CHILD -> orders != null && canManageOrders && orders.orderSettings.maxDepth >= 1
         ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.PROJECT_GET, ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET,
         ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE -> true
     }
@@ -171,10 +149,6 @@ class ChatToolExecutor internal constructor(
     }
 
     private fun execute(tool: ChatTool, args: Map<String, String>): ChatToolOutcome = when (tool) {
-        ChatTool.ORDER_LIST -> ok(buildJsonObject {
-            put("orders", JsonArray(orders().orders.list(ORDER_LIST_LIMIT, ProjectFilter.Only(projectId)).map { it.summaryJson() }))
-        })
-        ChatTool.ORDER_GET -> withOrder(args) { order -> ok(orderJson(order)) }
         ChatTool.RUN_LIST -> ok(buildJsonObject {
             // The dashboard's scope: every Run of the project for an operator who manages orders, otherwise the caller's own.
             val rows = deps.runs.listProjectRuns(projectId, if (canManageOrders) null else principal, RUN_LIST_LIMIT)
@@ -186,7 +160,7 @@ class ChatToolExecutor internal constructor(
             if (run == null) notFound() else ok(runJson(run))
         }
         ChatTool.TASK_LIST -> ok(buildJsonObject {
-            val tasks = orders().operations.listTasks(TASK_LIST_LIMIT, ProjectFilter.Only(projectId))
+            val tasks = deps.operations.listTasks(TASK_LIST_LIMIT, ProjectFilter.Only(projectId))
             put("tasks", JsonArray(tasks.map { t ->
                 buildJsonObject {
                     put("task_id", t.taskId)
@@ -224,29 +198,6 @@ class ChatToolExecutor internal constructor(
             val record = deps.memory?.findInProject(args.getValue("recordId"), projectId)
             if (record == null) notFound() else ok(buildJsonObject { put("record", memoryJson(record, MEMORY_BODY_MAX)) })
         }
-        ChatTool.ORDER_START_CYCLE -> withOrder(args) { order ->
-            when (val r = orders().startCycleAsOperator(order.orderId, order.version, principal)) {
-                is OrderResult.Moved -> ok(buildJsonObject {
-                    put("order_id", order.orderId)
-                    put("cycle_no", r.value.cycleNo)
-                    put("goal_id", r.value.goalId)
-                    put("version", r.value.order.version)
-                })
-                else -> refusalOf(r)
-            }
-        }
-        ChatTool.ORDER_PAUSE -> withOrder(args) { order ->
-            when (val r = orders().pauseAsOperator(order.orderId, order.version, principal)) {
-                is OrderResult.Moved -> ok(buildJsonObject { put("order", r.value.summaryJson()) })
-                else -> refusalOf(r)
-            }
-        }
-        ChatTool.ORDER_RESUME -> withOrder(args) { order ->
-            when (val r = orders().resumeAsOperator(order.orderId, order.version, principal)) {
-                is OrderResult.Moved -> ok(buildJsonObject { put("order", r.value.summaryJson()) })
-                else -> refusalOf(r)
-            }
-        }
         ChatTool.PROJECT_UPDATE -> {
             val current = deps.projects.get(projectId)
             if (current == null) {
@@ -259,23 +210,8 @@ class ChatToolExecutor internal constructor(
                 if (updated == null) notFound() else ok(buildJsonObject { put("project_id", updated.projectId) })
             }
         }
-        ChatTool.ORDER_CREATE_CHILD -> createChild(args)
         ChatTool.REPO_TREE -> repoCall { repoTree(args) }
         ChatTool.REPO_READ_FILE -> repoCall { repoReadFile(args) }
-        ChatTool.ORDER_ABANDON_CYCLE -> withOrder(args) { order ->
-            when {
-                order.currentGoalId == null -> failed("NO_CYCLE_IN_PROGRESS")
-                order.state == OrderState.STOPPED -> failed("TERMINAL")
-                else -> propose(ChatActionCode.ORDER_ABANDON_CYCLE, order.orderId, order.version)
-            }
-        }
-        ChatTool.ORDER_STOP_REQUEST -> withOrder(args) { order ->
-            when (order.state) {
-                OrderState.STOPPED -> failed("TERMINAL")
-                OrderState.STOP_REQUESTED -> failed("STOP_ALREADY_PENDING")
-                else -> propose(ChatActionCode.ORDER_STOP_REQUEST, order.orderId, order.version)
-            }
-        }
         ChatTool.MEMBER_ADD -> {
             val assignee = args.getValue("assigneeId")
             val actions = chatActions()
@@ -417,64 +353,6 @@ class ChatToolExecutor internal constructor(
     private fun sha256(value: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-    /**
-     * A child order under the project's root order, as `POST /api/selfdev/orders/{id}/children` creates it ([createChildAsOperator]), as the
-     * operator (ADR 0023 追補 6). The guards against a flood: one per turn ([CODE_CREATE_LIMIT]), [CHILD_CREATE_PER_HOUR] per project and hour
-     * (counted by the creations' key prefix [AI_CHILD_KEY_PREFIX] and their creation time), and no second ACTIVE child of the same title
-     * ([CODE_ALREADY_EXISTS], with its ID). The budget is fixed by the server: the default cycle budget per cycle; never chosen by the model.
-     */
-    private fun createChild(args: Map<String, String>): ChatToolOutcome {
-        if (childCreated) return failed(CODE_CREATE_LIMIT)
-        val deps = orders()
-        // The REST route's field checks, in code points.
-        val title = validatedText(args.getValue("title"), ChatToolArguments.ORDER_TITLE_MAX) ?: return ChatToolOutcome(ChatToolStatus.DENIED, CODE_INVALID_ARGUMENTS)
-        val policy = validatedPolicy(args.getValue("instruction")) ?: return ChatToolOutcome(ChatToolStatus.DENIED, CODE_INVALID_ARGUMENTS)
-        val assigneeId = args["assignee_id"]
-        if (assigneeId != null) {
-            if (!allowed(Permission.ORDER_ASSIGN)) return ChatToolOutcome(ChatToolStatus.DENIED, "PERMISSION_DENIED")
-            try { deps.orders.assignments.validate(projectId, assigneeId) }
-            catch (e: net.kigawa.kivra.db.InvalidOrderAssignment) { return ChatToolOutcome(ChatToolStatus.DENIED, e.code) }
-        }
-        val maxCycles = args["maxCycles"]?.toInt() ?: 1
-        if (maxCycles !in 1..deps.orderSettings.maxCyclesCap) return failed("MAX_CYCLES_INVALID")
-        val roots = deps.orders.list(ROOT_SCAN_LIMIT, ProjectFilter.Only(projectId)).filter { it.parentOrderId == null }
-        if (roots.isEmpty()) return notFound()
-        val active = roots.filter { it.state == OrderState.ACTIVE }
-        val parent = when (active.size) {
-            0 -> return failed(CODE_ROOT_NOT_ACTIVE)
-            1 -> active.single()
-            else -> return failed(CODE_AMBIGUOUS_ROOT)
-        }
-        deps.orders.activeChildWithTitle(projectId, title)?.let { existing ->
-            return ChatToolOutcome(ChatToolStatus.FAILED, CODE_ALREADY_EXISTS, buildJsonObject {
-                put("order_id", existing.orderId)
-                put("state", existing.state.name)
-            })
-        }
-        if (deps.orders.countChildrenWithKeyPrefixWithin(projectId, AI_CHILD_KEY_PREFIX, java.time.Duration.ofHours(1)) >= CHILD_CREATE_PER_HOUR) {
-            return failed(CODE_HOURLY_CREATE_LIMIT)
-        }
-        val key = "$AI_CHILD_KEY_PREFIX${net.kigawa.kivra.db.Ulid.generate()}"
-        val budget = DEFAULT_CYCLE_BUDGET_JPY * maxCycles
-        return when (val r = deps.createChildAsOperator(parent.orderId, title, policy, budget, key, principal, maxCycles, assigneeId)) {
-            is ChildCreateResult.Created -> ok(buildJsonObject {
-                childCreated = true
-                put("order_id", r.order.orderId)
-                put("parent_order_id", parent.orderId)
-                put("state", r.order.state.name)
-                put("max_cycles", r.order.maxCycles)
-                put("version", r.order.version)
-                put("cycle_started", false)
-            })
-            is ChildCreateResult.Replayed -> ok(buildJsonObject {
-                put("order_id", r.order.orderId)
-                put("state", r.order.state.name)
-            })
-            is ChildCreateResult.Refused -> failed(r.reason.name)
-            ChildCreateResult.KeyConflict -> failed("KEY_CONFLICT")
-        }
-    }
-
     /** The search: the newest records of the project (narrowed in SQL), then the word, matched against the text the model may see only. */
     private fun memorySearch(args: Map<String, String>): ChatToolOutcome {
         val repo = deps.memory ?: return notFound()
@@ -535,29 +413,7 @@ class ChatToolExecutor internal constructor(
         put("next_step", "The operator confirms or dismisses this proposal on the screen. Nothing has been done yet.")
     }
 
-    private fun orders(): SelfDevOrderRouteDeps = checkNotNull(orders) { "the order tools are not offered" }
-
     private fun chatActions(): ProjectChatActionRepository = checkNotNull(deps.chatActions) { "the proposals are not offered" }
-
-    /** The order the arguments name, when it is of this project; NOT_FOUND otherwise (another project's order is never acted on). */
-    private inline fun withOrder(args: Map<String, String>, block: (SelfDevOrder) -> ChatToolOutcome): ChatToolOutcome {
-        val order = orders().orders.get(args.getValue("orderId"))?.takeIf { it.projectId == projectId } ?: return notFound()
-        return block(order)
-    }
-
-    private fun orderJson(order: SelfDevOrder): JsonObject = buildJsonObject {
-        order.summaryJson().forEach { (k, v) -> put(k, v) }
-        put("title", safeTaskTitle(order.title))
-        put("cycles", JsonArray(orders().orders.cyclesOf(order.orderId).map { c ->
-            buildJsonObject {
-                put("cycle_no", c.cycleNo)
-                put("goal_id", c.goalId)
-                put("goal_state", c.goalState)
-                put("state_reason", c.stateReason)
-            }
-        }))
-        put("stop_request_pending", orders().orders.pendingStopRequestOf(order.orderId) != null)
-    }
 
     private fun runJson(run: DevelopmentRun): JsonObject = buildJsonObject {
         put("run_id", run.runId.value)
@@ -566,13 +422,6 @@ class ChatToolExecutor internal constructor(
         put("reason_code", run.stateReason)
         put("created_at", run.createdAt.toInstant(ZoneOffset.UTC).toString())
         put("updated_at", run.updatedAt.toInstant(ZoneOffset.UTC).toString())
-    }
-
-    private fun refusalOf(r: OrderResult<*>): ChatToolOutcome = when (r) {
-        OrderResult.NotFound -> notFound()
-        OrderResult.StaleVersion -> failed("STALE_VERSION")
-        is OrderResult.Refused -> failed(r.reason.name)
-        is OrderResult.Moved<*> -> ok(JsonObject(emptyMap()))
     }
 
     private fun ok(data: JsonObject) = ChatToolOutcome(ChatToolStatus.OK, CODE_OK, data)
@@ -587,7 +436,6 @@ class ChatToolExecutor internal constructor(
     companion object {
         private val log = LoggerFactory.getLogger("net.kigawa.kivra.project.chat")
         private const val ROUTE = "project_chat_tool"
-        const val ORDER_LIST_LIMIT = 50
         const val RUN_LIST_LIMIT = 20
         const val TASK_LIST_LIMIT = 30
 
@@ -607,21 +455,6 @@ class ChatToolExecutor internal constructor(
         const val CODE_INTERNAL_ERROR = "INTERNAL_ERROR"
         const val CODE_PROPOSED = "PROPOSED"
         const val CODE_ALREADY_PROPOSED = "ALREADY_PROPOSED"
-
-        // The child order's codes (ADR 0023 追補 6).
-        const val CODE_CREATE_LIMIT = "CREATE_LIMIT"
-        const val CODE_HOURLY_CREATE_LIMIT = "HOURLY_CREATE_LIMIT"
-        const val CODE_ALREADY_EXISTS = "ALREADY_EXISTS"
-        const val CODE_ROOT_NOT_ACTIVE = "ROOT_NOT_ACTIVE"
-        const val CODE_AMBIGUOUS_ROOT = "AMBIGUOUS_ROOT"
-
-        /** The idempotency key prefix of the children the chat's AI creates: their origin, counted by the hourly limit. */
-        const val AI_CHILD_KEY_PREFIX = "chat-ai:"
-
-        /** The most children the chat's AI may create in one project within an hour. */
-        const val CHILD_CREATE_PER_HOUR = 5
-
-        private const val ROOT_SCAN_LIMIT = 200
 
         // The repository reads (ADR 0023 追補 7).
         /** The repository calls of one turn (the loop allows 4 rounds of 4 calls; this keeps GitHub's rate limit in mind). */

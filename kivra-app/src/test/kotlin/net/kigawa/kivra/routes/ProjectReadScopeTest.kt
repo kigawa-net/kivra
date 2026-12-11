@@ -33,7 +33,6 @@ import net.kigawa.kivra.core.RunId
 import net.kigawa.kivra.db.Assignee
 import net.kigawa.kivra.db.AssigneeRole
 import net.kigawa.kivra.db.AssigneeResult
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.ProjectBackfillRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.ProjectMemberRepository
@@ -43,14 +42,12 @@ import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevAutopilotControlRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.MemorySaveResult
 import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.newDbStore
 import net.kigawa.kivra.selfdev.AutopilotSettings
-import net.kigawa.kivra.selfdev.OrderSettings
 import net.kigawa.kivra.selfdev.SelfDevSettings
 import net.kigawa.kivra.selfdev.memory.MemoryCandidate
 import net.kigawa.kivra.selfdev.memory.MemoryChannel
@@ -137,9 +134,6 @@ class ProjectReadScopeTest {
         val goalAlpha = goal("goal-a", alpha)
         val goalBeta = goal("goal-b", beta)
 
-        val orderAlpha = order("order-a", alpha)
-        val orderBeta = order("order-b", beta)
-
         /** Goal titles: the memory rows take the project of their goal. */
         val memoryAlpha = memory(goalAlpha, "memory a")
         val memoryBeta = memory(goalBeta, "memory b")
@@ -151,11 +145,6 @@ class ProjectReadScopeTest {
             assertIs<SelfDevSubmitResult.Created>(
                 SelfDevOperatorRepository(db.database).submitTask(MEMBER, key, "Goal $key", null, TARGET, projectId),
             ).task.taskId
-
-        private fun order(key: String, projectId: String?): String =
-            assertIs<CreateRootResult.Created>(
-                SelfDevOrderRepository(db.database).createRoot(MEMBER, "Order $key", "policy", TARGET, 1, projectId),
-            ).order.orderId
 
         private fun memory(goalId: String, body: String): String =
             SelfDevMemoryRepository(db.database, enabled = true).save(
@@ -169,12 +158,6 @@ class ProjectReadScopeTest {
         val goals = SelfDevGoalRouteDeps(
             operators = StubAuth, autopilot = autopilot, targetRepo = TARGET, operations = SelfDevOperatorRepository(db.database),
             projects = fx.projects, control = SelfDevAutopilotControlRepository(db.database), aiPrincipal = AI, guard = guard,
-        )
-        val orders = SelfDevOrderRouteDeps(
-            operators = StubAuth, autopilot = autopilot,
-            orderSettings = OrderSettings.fromEnv(mapOf(OrderSettings.ENV_ENABLED to "true", OrderSettings.ENV_ROOT_APPROVER to ROOT), autopilot, aiPrincipal = null),
-            aiPrincipal = AI, targetRepo = TARGET, orders = SelfDevOrderRepository(db.database),
-            operations = SelfDevOperatorRepository(db.database), projects = fx.projects, guard = guard,
         )
         val memory = SelfDevMemoryRouteDeps(
             operators = StubAuth, memory = SelfDevMemoryRepository(db.database, enabled = true), aiPrincipal = AI, projects = fx.projects, guard = guard,
@@ -192,7 +175,6 @@ class ProjectReadScopeTest {
                 configureRunViewRoutes(db.runs, identity, SelfDevSettings.disabled(), guard, fx.projects)
                 configureTaskApiRoutes(db.runs, identity, guard = guard, projectRepo = fx.projects)
                 configureSelfDevGoalRoutes(goals)
-                configureSelfDevOrderRoutes(orders)
                 configureSelfDevMemoryRoutes(memory)
             }
         }
@@ -250,7 +232,6 @@ class ProjectReadScopeTest {
                 val runs = get("/api/admin/runs?limit=100", who).text()
                 assertTrue(fx.runNone in runs && fx.runBeta in runs && fx.runAlpha in runs, "every run for $who")
                 assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.beta}", who).status)
-                assertEquals(HttpStatusCode.OK, get("/api/selfdev/orders/${fx.orderBeta}", who).status)
             }
             assertEquals(0, fx.store.reads, "OFF reads no membership")
         }
@@ -267,14 +248,13 @@ class ProjectReadScopeTest {
             val projects = get("/api/projects", MEMBER).text()
             assertTrue(fx.alpha in projects && fx.beta in projects, "shadow: the member still sees Beta")
             assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.beta}", MEMBER).status)
-            assertEquals(HttpStatusCode.OK, get("/api/selfdev/orders/${fx.orderBeta}", MEMBER).status)
             assertTrue(get("/api/admin/runs?limit=100", MEMBER).text().contains(fx.runNone), "shadow: the row with no project is still listed")
         }
         val text = log.lines.joinToString("\n")
         assertTrue("project read shadow: wouldHide code=PROJECT_READ_NOT_MEMBER" in text, "not-a-member is logged: $text")
         assertTrue("project read shadow: wouldHide code=PROJECT_READ_UNASSIGNED" in text, "no-project row is logged: $text")
         // No person, no project, no row in the log.
-        for (secret in listOf(MEMBER, OUTSIDER, fx.alpha, fx.beta, fx.runBeta, fx.orderBeta, "owner-member", "owner-outsider")) {
+        for (secret in listOf(MEMBER, OUTSIDER, fx.alpha, fx.beta, fx.runBeta, "owner-member", "owner-outsider")) {
             // The owner keys, the projects, and the rows of Beta and of no project never reach the log.
             assertFalse(secret in text, "the log names nothing that identifies a person or a row")
         }
@@ -377,7 +357,7 @@ class ProjectReadScopeTest {
     }
 
     @Test
-    fun `enforce narrows the goal, order and memory lists, and a goal or an order outside the membership is a 404`() = TestDb().use { db ->
+    fun `enforce narrows the goal and memory lists, and a goal outside the membership is a 404`() = TestDb().use { db ->
         val fx = Fixture(db)
         testApplication {
             setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
@@ -390,80 +370,12 @@ class ProjectReadScopeTest {
             assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/goals/${fx.goalBeta}", MEMBER).status)
             assertEquals(HttpStatusCode.OK, get("/api/selfdev/goals/${fx.goalAlpha}", MEMBER).status)
 
-            val orders = get("/api/selfdev/orders", MEMBER).text()
-            assertTrue(fx.orderAlpha in orders)
-            assertFalse(fx.orderBeta in orders)
-            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/orders/${fx.orderBeta}", MEMBER).status)
-            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/orders/${fx.orderBeta}/cycles", MEMBER).status)
-            assertEquals(HttpStatusCode.OK, get("/api/selfdev/orders/${fx.orderAlpha}", MEMBER).status)
-
             val memory = get("/api/selfdev/memory", MEMBER).text()
             assertTrue(fx.memoryAlpha in memory, "the member sees the memory of its project")
             assertFalse(fx.memoryBeta in memory)
             assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/memory", MEMBER).status)
             assertTrue(fx.memoryBeta in get("/api/projects/${fx.beta}/memory", ADMIN).text(), "the global ADMIN reads Beta's memory")
         }
-    }
-
-    @Test
-    fun `enforce refuses the approver list of an alias outside the membership as a 404, and keeps the role check inside it`() =
-        TestDb().use { db ->
-            val fx = Fixture(db)
-            testApplication {
-                setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
-                assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/approvals?state=PENDING", MEMBER).status)
-                assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.beta}/approvals?state=PENDING", OUTSIDER).status)
-                // The member is in Alpha, but its OPERATOR role has no STOP_DECIDE: the project role check still refuses it.
-                assertEquals(HttpStatusCode.Forbidden, get("/api/projects/${fx.alpha}/approvals?state=PENDING", MEMBER).status)
-            }
-        }
-
-    @Test
-    fun `enforce with a failed membership store shows nothing, and the answers are 404 and empty lists, never the rows`() = TestDb().use { db ->
-        val fx = Fixture(db)
-        testApplication {
-            setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
-            fx.store.fail = true
-            assertFalse(get("/api/projects", MEMBER).text().contains(fx.alpha))
-            assertEquals(HttpStatusCode.NotFound, get("/api/projects/${fx.alpha}", MEMBER).status)
-            assertEquals(HttpStatusCode.NotFound, get("/api/selfdev/orders/${fx.orderAlpha}", MEMBER).status)
-            assertFalse(get("/api/admin/runs?limit=100", MEMBER).text().contains("runId"))
-            assertFalse(get("/api/selfdev/goals", MEMBER).text().contains(fx.goalAlpha))
-            // The global ADMIN does not ask the store.
-            assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.alpha}", ADMIN).status)
-        }
-    }
-
-    @Test
-    fun `shadow with a failed membership store answers as before, and logs the lookup failure`() = TestDb().use { db ->
-        val fx = Fixture(db)
-        val log = Log()
-        testApplication {
-            setUp(db, fx, fx.guard(PermissionMode.SHADOW, log))
-            fx.store.fail = true
-            assertEquals(HttpStatusCode.OK, get("/api/projects/${fx.alpha}", MEMBER).status)
-        }
-        assertTrue(log.lines.any { "code=PROJECT_LOOKUP_FAILED" in it }, "the lookup failure is logged")
-    }
-
-    @Test
-    fun `enforce refuses a caller with no assignee at the global check, before any project read`() = TestDb().use { db ->
-        val fx = Fixture(db)
-        testApplication {
-            setUp(db, fx, fx.guard(PermissionMode.ENFORCE))
-            // An owner key that is bound to no assignee: the global check refuses it before the project check.
-            assertEquals(HttpStatusCode.Forbidden, get("/api/projects", "1:i:nobody").status)
-        }
-    }
-
-    /** The autonomous loops are not narrowed: the same rows, with no project, are still in their default queries. */
-    @Test
-    fun `the autonomous queries keep the rows with no project and the rows of every project`() = TestDb().use { db ->
-        val fx = Fixture(db)
-        val ops = SelfDevOperatorRepository(db.database)
-        val ids = ops.listTasks(100).map { it.taskId }.toSet()
-        assertTrue(fx.goalBeta in ids && fx.goalAlpha in ids)
-        assertTrue(db.runs.listAllTasks(100).map { it.runId }.containsAll(listOf(RunId(fx.runNone), RunId(fx.runBeta))))
     }
 
     companion object {

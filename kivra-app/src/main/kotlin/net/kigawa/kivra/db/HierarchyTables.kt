@@ -19,6 +19,8 @@ object HierarchyActivitiesTable : Table("hierarchy_activities") {
     val status = varchar("status", 32)
     /** 所属プロジェクト (ULID)。null は無所属。V70 で追加。 */
     val projectId = varchar("project_id", 26).nullable()
+    /** P3: 活動予算への参照 (V73)。JSON 配列。null は空と同じ。 */
+    val budgetIds = text("budget_ids").nullable()
     val createdAt = datetime("created_at")
     val updatedAt = datetime("updated_at")
     override val primaryKey = PrimaryKey(id)
@@ -155,4 +157,96 @@ object HierarchyModificationRevisionsTable : Table("hierarchy_modification_revis
     val toStatus = varchar("to_status", 32)
     val createdAt = datetime("created_at")
     override val primaryKey = PrimaryKey(requestId, seq)
+}
+
+/** P2: 現行 order と集約 cycle Task の対応 (V72)。追記のみで、行の付け替えはしない。 */
+object HierarchyCycleTaskLinkTable : Table("hierarchy_cycle_task_links") {
+    val currentOrderId = varchar("current_order_id", 64)
+    val taskId = varchar("task_id", 64)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(currentOrderId)
+}
+
+/** P3: Activity ごとの予算設定 (V73)。 */
+object HierarchyBudgetsTable : Table("hierarchy_budgets") {
+    val id = varchar("id", 64)
+    val activityId = varchar("activity_id", 64)
+    val limitMinor = long("limit_minor")
+    val currency = varchar("currency", 16)
+    val period = varchar("period", 16)
+    val policy = text("policy")
+    val revision = long("revision").default(0)
+    val createdAt = datetime("created_at")
+    val updatedAt = datetime("updated_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** P3: 予算期間・更新管理 (V73)。1予算に1行。 */
+object HierarchyBudgetPeriodsTable : Table("hierarchy_budget_periods") {
+    val budgetId = varchar("budget_id", 64)
+    val periodStart = datetime("period_start").nullable()
+    val periodEnd = datetime("period_end").nullable()
+    val updatedAt = datetime("updated_at")
+    override val primaryKey = PrimaryKey(budgetId)
+}
+
+/** P3: 子 Activity への予算割り当て (V73)。 */
+object HierarchyBudgetAllocationsTable : Table("hierarchy_budget_allocations") {
+    val id = varchar("id", 64)
+    val parentActivityId = varchar("parent_activity_id", 64)
+    val childActivityId = varchar("child_activity_id", 64)
+    val amountMinor = long("amount_minor")
+    val currency = varchar("currency", 16)
+    val period = varchar("period", 16)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** P3: 実行前の予算予約 (V73)。 */
+object HierarchyBudgetReservationsTable : Table("hierarchy_budget_reservations") {
+    val id = varchar("id", 64)
+    val activityId = varchar("activity_id", 64)
+    val executorKind = varchar("executor_kind", 16)
+    val executorId = varchar("executor_id", 64)
+    val estimatedMinor = long("estimated_minor")
+    val currency = varchar("currency", 16)
+    val expiresAt = datetime("expires_at")
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** P3: 実際のコスト記録 (V73)。追記のみ。 */
+object HierarchyCostEntriesTable : Table("hierarchy_cost_entries") {
+    val id = varchar("id", 64)
+    val activityId = varchar("activity_id", 64)
+    val executorKind = varchar("executor_kind", 16)
+    val executorId = varchar("executor_id", 64)
+    val costType = varchar("cost_type", 16)
+    val amountMinor = long("amount_minor")
+    val currency = varchar("currency", 16)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** P3: 追加予算の申請 (V73)。 */
+object HierarchyBudgetRequestsTable : Table("hierarchy_budget_requests") {
+    val id = varchar("id", 64)
+    val activityId = varchar("activity_id", 64)
+    val budgetId = varchar("budget_id", 64)
+    val amountMinor = long("amount_minor")
+    val currency = varchar("currency", 16)
+    val reason = text("reason")
+    val status = varchar("status", 16)
+    val createdAt = datetime("created_at")
+    val updatedAt = datetime("updated_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** P3: 予算変更履歴 (V73)。追記のみ。 */
+object HierarchyBudgetRevisionsTable : Table("hierarchy_budget_revisions") {
+    val budgetId = varchar("budget_id", 64)
+    val seq = long("seq")
+    val summary = text("summary")
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(budgetId, seq)
 }

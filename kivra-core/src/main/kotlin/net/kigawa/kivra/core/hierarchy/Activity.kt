@@ -50,6 +50,8 @@ data class Activity(
      * のため、プロジェクトの木は Root の子孫としてぶら下がる。
      */
     val projectId: String? = null,
+    /** 活動予算への参照 (P3)。空は予算なし。 */
+    val budgetIds: Set<BudgetId> = emptySet(),
 ) : BindPermHolder {
     init {
         require(name.isNotBlank()) { "activity name must not be blank" }

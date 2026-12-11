@@ -841,6 +841,19 @@ private fun chatSessionResponse(repo: ProjectChatRepository, session: ProjectCha
 }
 
 /**
+ * The permission an operator needs for an action of [this] code (ADR 0023 section 4). Each code names one REST operation, and that route's
+ * permission is the one it needs. Exhaustive on purpose: a new code does not compile until it names its permission.
+ */
+internal fun ChatActionCode.permission(): Permission = when (this) {
+    ChatActionCode.ORDER_START_CYCLE, ChatActionCode.ORDER_ABANDON_CYCLE -> Permission.ORDER_MANAGE
+    // The stop request is the REST route's permission (STOP_REQUEST), not ORDER_MANAGE.
+    ChatActionCode.ORDER_STOP_REQUEST -> Permission.STOP_REQUEST
+    ChatActionCode.TASK_REPLAN, ChatActionCode.TASK_APPROVE, ChatActionCode.TASK_REJECT -> Permission.GOAL_WRITE
+    // The members routes' permission (ADR 0022 PR-D2): ORDER_MANAGE.
+    ChatActionCode.MEMBER_ADD, ChatActionCode.MEMBER_REMOVE -> Permission.ORDER_MANAGE
+}
+
+/**
  * True when [principal] may act on the chat action [code] in [projectId] (ADR 0023): the code's permission ([ChatActionCode.permission]) in the
  * project's scope, and never the AI principal. Only such an operator is shown the proposal of that code, and only it may confirm or dismiss it.
  */

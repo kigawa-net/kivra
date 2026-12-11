@@ -15,27 +15,13 @@ import net.kigawa.kivra.ui.ActionNotice
 import net.kigawa.kivra.ui.GOAL_STOP_REASON_MAX
 import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.LocalCallerPermissions
-import net.kigawa.kivra.ui.ORDER_EXTENDED_DONE
-import net.kigawa.kivra.ui.ORDER_PAUSED_DONE
-import net.kigawa.kivra.ui.ORDER_RESUMED_DONE
-import net.kigawa.kivra.ui.ORDER_STOP_CANCELLED_DONE
-import net.kigawa.kivra.ui.ORDER_STOP_REQUESTED_DONE
 import net.kigawa.kivra.ui.OperatorAction
 import net.kigawa.kivra.ui.RUN_RELEASE_REASON_MAX
 import net.kigawa.kivra.ui.ReleaseKind
 import net.kigawa.kivra.ui.Route
-import net.kigawa.kivra.ui.canCancelOrderStop
-import net.kigawa.kivra.ui.canExtendOrder
-import net.kigawa.kivra.ui.canPauseOrder
-import net.kigawa.kivra.ui.canRequestOrderStop
-import net.kigawa.kivra.ui.canResumeOrder
 import net.kigawa.kivra.ui.canRequeueTask
 import net.kigawa.kivra.ui.canSkipStuckTask
 import net.kigawa.kivra.ui.canStopGoal
-import net.kigawa.kivra.ui.SPLIT_APPROVED_DONE
-import net.kigawa.kivra.ui.SPLIT_REJECTED_DONE
-import net.kigawa.kivra.ui.canDecideSplitProposal
-import net.kigawa.kivra.ui.splitProposalStateText
 import net.kigawa.kivra.ui.releaseButtonLabel
 import net.kigawa.kivra.ui.releaseKindOf
 import net.kigawa.kivra.ui.releaseTextsOf
@@ -45,21 +31,13 @@ import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiGoal
 import net.kigawa.kivra.ui.api.ApiGoalDetail
-import net.kigawa.kivra.ui.api.ApiOrder
-import net.kigawa.kivra.ui.api.ApiOrderCycle
-import net.kigawa.kivra.ui.api.ApiOrderDetail
 import net.kigawa.kivra.ui.api.ApiRun
 import net.kigawa.kivra.ui.api.ApiRunEvent
-import net.kigawa.kivra.ui.ORDER_REASONS
-import net.kigawa.kivra.ui.STOP_REASONS
 import net.kigawa.kivra.ui.displayTime
 import net.kigawa.kivra.ui.displayUtcTime
 import net.kigawa.kivra.ui.goalReasonText
 import net.kigawa.kivra.ui.goalStateText
-import net.kigawa.kivra.ui.orderCodeText
-import net.kigawa.kivra.ui.orderStateText
 import net.kigawa.kivra.ui.pullRequestText
-import net.kigawa.kivra.ui.requesterKindText
 import net.kigawa.kivra.ui.runActionText
 import net.kigawa.kivra.ui.runKindText
 import net.kigawa.kivra.ui.runReasonText
@@ -71,7 +49,7 @@ import net.kigawa.kivra.ui.writeFailureText
 
 /*
  * 詳細画面。Run 詳細は UNKNOWN などの Run に運用者の解放を出す。Goal 詳細は承認待ちの Task に承認・見送りを、
- * 終端でない Goal に中止を出す。order 詳細は一時停止・再開と、停止要求・取り消しを出す(緊急停止系)。
+ * 終端でない Goal に中止を出す。
  * 表示する項目は旧 UI(kivra-app/src/main/resources/ui/app.js)と同じ範囲に合わせる。
  * 時刻は API の文字列のまま表示する(旧 UI のローカル時刻変換は未移植)。
  */
@@ -380,263 +358,6 @@ fun GoalDetailScreen(taskId: String, onNavigate: (Route) -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 4.dp),
             )
-        }
-    }
-}
-
-/**
- * order 詳細: 状態、周、予算、親子、停止要求。題名と方針は旧 UI と同じくこの画面には出さない。
- * 運用操作: 一時停止・再開(ORDER_MANAGE)、停止要求・取り消し(STOP_REQUEST)。操作の可否は [canPauseOrder] などの純粋ロジック。
- * 成功したら詳細を読み直す。失敗は操作の下に固定の文言で出す(停止要求の失敗はダイアログ内に出し、ダイアログは開いたままにする)。
- */
-@Composable
-fun OrderDetailScreen(orderId: String, onNavigate: (Route) -> Unit) {
-    // 操作の後に増やして、詳細を読み直させる。
-    var reloadKey by remember { mutableStateOf(0) }
-    var notice by remember { mutableStateOf<ActionNotice?>(null) }
-    var stopOpen by remember { mutableStateOf(false) }
-    var stopError by remember { mutableStateOf<String?>(null) }
-    var extendOpen by remember { mutableStateOf(false) }
-    var extendError by remember { mutableStateOf<String?>(null) }
-    val perms = LocalCallerPermissions.current
-    val gate = rememberOperatorWriteGate()
-    val state = rememberLoad(orderId, reloadKey) { ApiClient.getOrder(orderId) }
-    // 子 order の提案(ルートの order だけが持つ)。承認・却下の後は読み直す。
-    val proposals = rememberLoad(orderId, reloadKey) { ApiClient.getSplitProposals(orderId) }
-
-    // 停止要求以外の操作を一つ送る。成否にかかわらず読み直す(旧 UI の ordAfterWrite と同じ)。
-    val send: (OperatorAction, String, suspend () -> Unit) -> Unit = { action, doneText, call ->
-        gate.send(
-            action = action,
-            call = call,
-            onSuccess = {
-                notice = ActionNotice(doneText, ok = true)
-                reloadKey++
-            },
-            onFailure = {
-                notice = ActionNotice(it, ok = false)
-                reloadKey++
-            },
-        )
-    }
-
-    DetailPage {
-        LoadedView(state) { detail ->
-            val order: ApiOrder = detail.order
-            val pending = detail.pendingStopRequest
-            SelectableText("order ${order.orderId}", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(12.dp))
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    val st = orderStateText(order.state)
-                    DetailRow("状態", "${st.label} — ${st.desc}")
-                    order.stateReason?.takeIf { it.isNotEmpty() }?.let { DetailRow("理由", orderCodeText(ORDER_REASONS, it)) }
-                    DetailRow("深さ", order.depth.toString())
-                    DetailRow("周", "開始 ${order.cyclesStarted} / 上限 ${order.maxCycles}")
-                    DetailRow("連続して失敗した周", order.consecutiveFailedCycles.toString())
-                    DetailRow("子 order 数", order.childCount.toString())
-                    DetailRow("現在の開発目標", order.currentGoalId ?: "なし")
-                    DetailRow("プロジェクト", order.projectId ?: "未割り当て")
-                    DetailRow("有効期限", displayTime(order.expiresAt))
-                    DetailRow("作成日時", displayTime(order.createdAt))
-                    DetailRow("更新日時", displayTime(order.updatedAt))
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    SelectableText("予算(円)", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    DetailRow("order 予算", yenText(order.orderBudgetJpy))
-                    DetailRow("割り当て済み", yenText(order.allocatedJpy))
-                    DetailRow("使用", yenText(order.spentJpy))
-                    DetailRow("残り", yenText(order.remainingJpy))
-                    DetailRow("1 周の予算", yenText(order.cycleBudgetJpy))
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    SelectableText("停止の要求", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    val pending = detail.pendingStopRequest
-                    if (pending == null) {
-                        SelectableText("なし")
-                    } else {
-                        DetailRow("理由", orderCodeText(STOP_REASONS, pending.reasonCode))
-                        DetailRow("要求した主体", requesterKindText(pending.requesterKind))
-                        DetailRow("対象", if (pending.targetIsRoot) "order 全体(根)" else "子 order")
-                        DetailRow("要求の時刻", displayTime(pending.createdAt))
-                        DetailRow("有効期限", displayTime(pending.expiresAt))
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            if (order.parentOrderId == null) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        SelectableText("子 order の提案", style = MaterialTheme.typography.titleMedium)
-                        SelectableText("Planner が出した案です。承認すると、その題名・方針・周の上限で子 order を作ります。", style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(4.dp))
-                        LoadedView(proposals) { list ->
-                            if (list.isEmpty()) SelectableText("提案はありません")
-                            list.forEach { p ->
-                                Column(Modifier.padding(vertical = 6.dp)) {
-                                    DetailRow("題名", p.title)
-                                    DetailRow("方針", p.instruction)
-                                    DetailRow("周の上限", p.maxCycles.toString())
-                                    DetailRow("状態", splitProposalStateText(p.state))
-                                    p.createdChildOrderId?.let { DetailRow("作られた子 order", it) }
-                                    if (perms.can(GatedOperation.DECIDE_SPLIT_PROPOSAL) && canDecideSplitProposal(p.state)) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(enabled = !gate.busy, onClick = {
-                                                send(OperatorAction.APPROVE_SPLIT, SPLIT_APPROVED_DONE) { ApiClient.approveSplitProposal(order.orderId, p.proposalId) }
-                                            }) { SelectableText("承認") }
-                                            OutlinedButton(enabled = !gate.busy, onClick = {
-                                                send(OperatorAction.REJECT_SPLIT, SPLIT_REJECTED_DONE) { ApiClient.rejectSplitProposal(order.orderId, p.proposalId) }
-                                            }) { SelectableText("却下") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            // 運用操作。ボタンは権限と状態で出し分ける(サーバーが最終判定し、403 / 409 は固定の文言で出す)。
-            val showPause = perms.can(GatedOperation.MANAGE_ORDER) && canPauseOrder(order.state)
-            val showResume = perms.can(GatedOperation.MANAGE_ORDER) && canResumeOrder(order.state, order.stateReason)
-            val showRequest = perms.can(GatedOperation.REQUEST_ORDER_STOP) && canRequestOrderStop(order.state, pending != null)
-            val showCancel = perms.can(GatedOperation.REQUEST_ORDER_STOP) && canCancelOrderStop(pending)
-            // 延長はルートの order で、ACTIVE か PAUSED のときだけ(子・STOP_REQUESTED・STOPPED では出さない)。
-            val showExtend = perms.can(GatedOperation.EXTEND_ORDER) && canExtendOrder(order.state, order.parentOrderId)
-            notice?.let { n ->
-                SelectableText(n.text, color = if (n.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(8.dp))
-            }
-            if (showPause || showResume || showExtend || showRequest || showCancel) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (showPause) {
-                        Button(enabled = !gate.busy, onClick = {
-                            send(OperatorAction.PAUSE_ORDER, ORDER_PAUSED_DONE) { ApiClient.pauseOrder(order.orderId, order.version) }
-                        }) { SelectableText("一時停止") }
-                    }
-                    if (showResume) {
-                        Button(enabled = !gate.busy, onClick = {
-                            send(OperatorAction.RESUME_ORDER, ORDER_RESUMED_DONE) { ApiClient.resumeOrder(order.orderId, order.version) }
-                        }) { SelectableText("再開") }
-                    }
-                    if (showExtend) {
-                        OutlinedButton(enabled = !gate.busy, onClick = { extendError = null; extendOpen = true }) { SelectableText("延長…") }
-                    }
-                    if (showRequest) {
-                        OutlinedButton(enabled = !gate.busy, onClick = { stopError = null; stopOpen = true }) { SelectableText("停止を要求…") }
-                    }
-                    if (showCancel && pending != null) {
-                        OutlinedButton(enabled = !gate.busy, onClick = {
-                            send(OperatorAction.CANCEL_STOP, ORDER_STOP_CANCELLED_DONE) {
-                                ApiClient.cancelOrderStopRequest(pending.requestId)
-                            }
-                        }) { SelectableText("要求を取り消す") }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            if (extendOpen && showExtend) {
-                OrderExtendDialog(
-                    order = order,
-                    busy = gate.busy,
-                    errorText = extendError,
-                    onSubmit = { addCycles, extendDays ->
-                        extendError = null
-                        gate.send(
-                            action = OperatorAction.EXTEND_ORDER,
-                            call = { ApiClient.extendOrder(order.orderId, order.version, addCycles, extendDays) },
-                            onSuccess = {
-                                extendOpen = false
-                                notice = ActionNotice(ORDER_EXTENDED_DONE, ok = true)
-                                reloadKey++
-                            },
-                            onFailure = { extendError = it },
-                        )
-                    },
-                    onDismiss = {
-                        if (!gate.busy) {
-                            extendOpen = false
-                            extendError = null
-                        }
-                    },
-                )
-            }
-            if (stopOpen && showRequest) {
-                OrderStopRequestDialog(
-                    orderId = order.orderId,
-                    busy = gate.busy,
-                    errorText = stopError,
-                    onSubmit = { code ->
-                        stopError = null
-                        gate.send(
-                            action = OperatorAction.REQUEST_STOP,
-                            call = { ApiClient.requestOrderStop(order.orderId, order.version, code) },
-                            onSuccess = {
-                                stopOpen = false
-                                notice = ActionNotice(ORDER_STOP_REQUESTED_DONE, ok = true)
-                                reloadKey++
-                            },
-                            onFailure = { stopError = it },
-                        )
-                    },
-                    onDismiss = {
-                        if (!gate.busy) {
-                            stopOpen = false
-                            stopError = null
-                        }
-                    },
-                )
-            }
-            Row {
-                order.parentOrderId?.let { parent ->
-                    OutlinedButton(onClick = { onNavigate(Route.OrderDetail(parent)) }) { SelectableText("親の order") }
-                    Spacer(Modifier.width(8.dp))
-                }
-                OutlinedButton(onClick = { onNavigate(Route.OrderCycles(order.orderId)) }) { SelectableText("周の一覧") }
-                order.currentGoalId?.let { goalId ->
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { onNavigate(Route.GoalDetail(goalId)) }) { SelectableText("現在の開発目標") }
-                }
-            }
-        }
-    }
-}
-
-/** order の周の一覧(周番号順)。周ごとの開発目標へ遷移できる。 */
-@Composable
-fun OrderCyclesScreen(orderId: String, onNavigate: (Route) -> Unit) {
-    val state = rememberLoad(orderId) { ApiClient.getOrderCycles(orderId) }
-    DetailPage {
-        SelectableText("order $orderId の周", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        LoadedView(state) { cycles ->
-            if (cycles.isEmpty()) {
-                SelectableText("周はまだ開始されていません")
-            } else {
-                cycles.forEach { cycle ->
-                    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Column(Modifier.padding(16.dp)) {
-                            SelectableText("周 ${cycle.cycleNo}", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(4.dp))
-                            val goalState = goalStateText(cycle.goalState)
-                            DetailRow("開発目標の状態", goalState.label)
-                            cycle.stateReason?.takeIf { it.isNotEmpty() }?.let { DetailRow("理由", goalReasonText(it)) }
-                            DetailRow("開始日時", displayTime(cycle.createdAt))
-                            OutlinedButton(onClick = { onNavigate(Route.GoalDetail(cycle.goalId)) }) {
-                                SelectableText("この周の開発目標を開く")
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -117,6 +117,67 @@ class DependenciesTest {
     }
 
     @Test
+    fun `duplicate send is refused and unacked messages are redeliverable`() {
+        val service = MessageService(InMemoryMessageStore(), InMemoryMessageDeliveryStore())
+        fun message(id: String) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a")),
+            recipient = EntityRef.Activity(ActivityId("b")),
+            type = MessageType.NOTIFY,
+            content = id,
+            conversationId = ConversationId("c"),
+            replyToId = null,
+            createdAt = Instant.parse("2026-12-10T00:00:00Z"),
+        )
+        val toB = EntityRef.Activity(ActivityId("b"))
+        assertEquals(allowed(), service.send(message("m1"), MessageRelation()))
+        // 同一 ID の再送は内容が同じでも拒否し、何も書かない
+        assertEquals(refused(Refusal.ALREADY_EXISTS), service.send(message("m1"), MessageRelation()))
+        assertEquals(listOf("m1"), service.forRecipient(toB).map { it.id.value })
+        // 未受領は再送候補に出る
+        assertEquals(listOf("m1"), service.pendingFor(toB).map { it.id.value })
+        assertEquals(allowed(), service.redeliver(MessageId("m1")))
+        assertEquals(refused(Refusal.NOT_FOUND), service.redeliver(MessageId("unknown")))
+        // 受領後は再送対象から外れる
+        assertEquals(allowed(), service.acknowledge(MessageId("m1")))
+        assertEquals(emptyList(), service.pendingFor(toB).map { it.id.value })
+        assertEquals(refused(Refusal.WRONG_STATUS), service.redeliver(MessageId("m1")))
+    }
+
+    @Test
+    fun `message reads follow creation order`() {
+        val store = InMemoryMessageStore()
+        fun message(id: String, at: Instant) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a")),
+            recipient = EntityRef.Activity(ActivityId("b")),
+            type = MessageType.NOTIFY,
+            content = id,
+            conversationId = ConversationId("c"),
+            replyToId = null,
+            createdAt = at,
+        )
+        val t0 = Instant.parse("2026-12-10T00:00:00Z")
+        // 投入順をわざと崩しても (createdAt, id) 順で返る
+        store.put(message("m3", t0.plusSeconds(2)))
+        store.put(message("m1", t0))
+        store.put(message("m2", t0.plusSeconds(1)))
+        // 同一時刻は id 順で安定する
+        store.put(message("m0b", t0))
+        store.put(message("m0a", t0))
+
+        val toB = EntityRef.Activity(ActivityId("b"))
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2", "m3"),
+            store.forRecipient(toB).map { it.id.value },
+        )
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2", "m3"),
+            store.conversation(ConversationId("c")).map { it.id.value },
+        )
+    }
+
+    @Test
     fun `decide and apply leave a revision history`() {
         val activities = InMemoryActivityStore()
         activities.put(activity("root"))

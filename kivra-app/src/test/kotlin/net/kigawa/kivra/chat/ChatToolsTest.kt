@@ -12,19 +12,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The AI's tools: the classification, the set offered per permission, and the argument checks (ADR 0023 追補 5). */
+/** The AI's tools: the classification, the set offered per permission, and the argument checks (ADR 0023 追補 5, P4c: no order tools). */
 class ChatToolsTest {
     private val order = "01HZX5K3M2Q8WTX7Y0B9C4D6E8"
     private val run = "01HZX5K3M2Q8WTX7Y0B9C4D6E9"
 
     @Test
-    fun `the reads run at once, the safe operations run at once, and the destructive ones are only proposed`() {
-        assertEquals(setOf(ChatTool.ORDER_GET, ChatTool.ORDER_LIST, ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
+    fun `the reads run at once, the project update runs at once, and the member changes are only proposed`() {
+        assertEquals(setOf(ChatTool.RUN_GET, ChatTool.RUN_LIST, ChatTool.TASK_LIST, ChatTool.PROJECT_GET,
             ChatTool.MEMORY_SEARCH, ChatTool.MEMORY_GET, ChatTool.REPO_TREE, ChatTool.REPO_READ_FILE),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.READ }.toSet())
-        assertEquals(setOf(ChatTool.ORDER_START_CYCLE, ChatTool.ORDER_PAUSE, ChatTool.ORDER_RESUME, ChatTool.PROJECT_UPDATE, ChatTool.ORDER_CREATE_CHILD),
+        assertEquals(setOf(ChatTool.PROJECT_UPDATE),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.IMMEDIATE }.toSet())
-        assertEquals(setOf(ChatTool.ORDER_ABANDON_CYCLE, ChatTool.ORDER_STOP_REQUEST, ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE),
+        assertEquals(setOf(ChatTool.MEMBER_ADD, ChatTool.MEMBER_REMOVE),
             ChatTool.entries.filter { it.disposition == ChatToolDisposition.PROPOSE }.toSet())
     }
 
@@ -32,9 +32,8 @@ class ChatToolsTest {
     fun `an operator without the order-management permission is offered the reads only`() {
         val offered = ChatTool.offeredTo(canManageOrders = false)
         assertTrue(offered.all { !it.needsOrderManage })
-        assertTrue(ChatTool.ORDER_GET in offered)
-        assertFalse(ChatTool.ORDER_START_CYCLE in offered)
-        assertFalse(ChatTool.ORDER_STOP_REQUEST in offered)
+        assertTrue(ChatTool.TASK_LIST in offered)
+        assertFalse(ChatTool.PROJECT_UPDATE in offered)
         assertFalse(ChatTool.MEMBER_REMOVE in offered)
         assertTrue(offered.all { it.disposition == ChatToolDisposition.READ })
         assertEquals(ChatTool.entries.toSet(), ChatTool.offeredTo(canManageOrders = true, memoryEnabled = true, repoEnabled = true).toSet())
@@ -51,8 +50,8 @@ class ChatToolsTest {
     @Test
     fun `the model calls a tool by its lower-case wire name, and an unknown name is not guessed`() {
         assertEquals(ChatTool.MEMORY_SEARCH, ChatTool.fromWireName("memory_search"))
-        assertEquals(ChatTool.ORDER_PAUSE, ChatTool.fromWireName("order_pause"))
-        assertNull(ChatTool.fromWireName("ORDER_PAUSE"))
+        assertEquals(ChatTool.MEMBER_ADD, ChatTool.fromWireName("member_add"))
+        assertNull(ChatTool.fromWireName("MEMBER_ADD"))
         assertNull(ChatTool.fromWireName("task_create"))
     }
 
@@ -64,21 +63,21 @@ class ChatToolsTest {
         val search = ChatToolArguments.schemaOf(ChatTool.MEMORY_SEARCH)
         assertTrue(search["required"]!!.jsonArray.isEmpty())
         assertEquals(setOf("query", "kind"), search["properties"]!!.jsonObject.keys)
-        assertEquals("order_get", ChatTool.ORDER_GET.spec().name)
+        assertEquals("task_list", ChatTool.TASK_LIST.spec().name)
     }
 
     @Test
     fun `the model's arguments must be a JSON object of strings`() {
-        assertEquals(mapOf("orderId" to order), ChatToolArguments.parse(buildJsonObject { put("orderId", order) }))
-        assertNull(ChatToolArguments.parse(buildJsonObject { put("orderId", 1) }))
+        assertEquals(mapOf("assigneeId" to order), ChatToolArguments.parse(buildJsonObject { put("assigneeId", order) }))
+        assertNull(ChatToolArguments.parse(buildJsonObject { put("assigneeId", 1) }))
         assertNull(ChatToolArguments.parse(JsonPrimitive("x")))
-        assertNull(ChatToolArguments.parse(buildJsonObject { put("orderId", JsonNull) }))
+        assertNull(ChatToolArguments.parse(buildJsonObject { put("assigneeId", JsonNull) }))
     }
 
     @Test
     fun `an unknown tool name is not guessed`() {
-        assertEquals(ChatTool.ORDER_PAUSE, ChatTool.fromName("ORDER_PAUSE"))
-        assertNull(ChatTool.fromName("order_pause"))
+        assertEquals(ChatTool.MEMBER_ADD, ChatTool.fromName("MEMBER_ADD"))
+        assertNull(ChatTool.fromName("member_add"))
         assertNull(ChatTool.fromName("DELETE_EVERYTHING"))
     }
 
@@ -97,10 +96,10 @@ class ChatToolsTest {
 
     @Test
     fun `the arguments of a call are exactly the ones its tool takes`() {
-        assertTrue(ChatToolArguments.isValid(ChatTool.ORDER_PAUSE, mapOf("orderId" to order)))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_PAUSE, mapOf("orderId" to "bad")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_PAUSE, mapOf("orderId" to order, "extra" to "x")), "an unexpected key is refused")
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_PAUSE, emptyMap()), "a missing ID is refused")
+        assertTrue(ChatToolArguments.isValid(ChatTool.MEMBER_REMOVE, mapOf("assigneeId" to order)))
+        assertFalse(ChatToolArguments.isValid(ChatTool.MEMBER_REMOVE, mapOf("assigneeId" to "bad")))
+        assertFalse(ChatToolArguments.isValid(ChatTool.MEMBER_REMOVE, mapOf("assigneeId" to order, "extra" to "x")), "an unexpected key is refused")
+        assertFalse(ChatToolArguments.isValid(ChatTool.MEMBER_REMOVE, emptyMap()), "a missing ID is refused")
         assertTrue(ChatToolArguments.isValid(ChatTool.RUN_GET, mapOf("runId" to run)))
         assertTrue(ChatToolArguments.isValid(ChatTool.PROJECT_UPDATE, mapOf("name" to "新しい名前")))
         assertFalse(ChatToolArguments.isValid(ChatTool.PROJECT_UPDATE, mapOf("name" to "x".repeat(ChatToolArguments.NAME_MAX + 1))))
@@ -114,28 +113,5 @@ class ChatToolsTest {
         assertTrue(ChatToolArguments.isValid(ChatTool.MEMORY_SEARCH, mapOf("query" to "deploy", "kind" to "OPERATOR_NOTE")))
         assertFalse(ChatToolArguments.isValid(ChatTool.MEMORY_SEARCH, mapOf("kind" to "SECRET")))
         assertFalse(ChatToolArguments.isValid(ChatTool.MEMORY_GET, mapOf("recordId" to "../$order")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_STOP_REQUEST, mapOf("orderId" to order, "reason" to "x")), "no free text")
-    }
-
-    @Test
-    fun `a child order's arguments are a title, a multi-line instruction and an optional whole number of cycles`() {
-        val ok = mapOf("title" to "右サイドバー", "instruction" to "依頼:\n「チャットを中央に」\t制約: なし")
-        assertTrue(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok))
-        assertTrue(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("maxCycles" to "2")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("maxCycles" to "two")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("maxCycles" to "11")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, mapOf("instruction" to "x")), "the title is required")
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("title" to "a\nb")), "a title is one line")
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("instruction" to "a\u001bb")))
-        assertFalse(ChatToolArguments.isValid(ChatTool.ORDER_CREATE_CHILD, ok + ("parentOrderId" to order)), "the parent is the server's choice")
-        // A number is taken for maxCycles only.
-        assertEquals(
-            mapOf("maxCycles" to "2"),
-            ChatToolArguments.parse(buildJsonObject { put("maxCycles", 2) }, setOf("maxCycles")),
-        )
-        assertNull(ChatToolArguments.parse(buildJsonObject { put("title", 2) }, setOf("maxCycles")))
-        val schema = ChatToolArguments.schemaOf(ChatTool.ORDER_CREATE_CHILD)
-        assertEquals(setOf("\"title\"", "\"instruction\""), schema["required"]!!.jsonArray.map { it.toString() }.toSet())
-        assertEquals("\"integer\"", schema["properties"]!!.jsonObject["maxCycles"]!!.jsonObject["type"].toString())
     }
 }

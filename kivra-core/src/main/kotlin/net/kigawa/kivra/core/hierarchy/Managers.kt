@@ -118,6 +118,24 @@ class ActivityManager(private val store: ActivityStore, private val bindings: Bi
     }
 
     /**
+     * 自己削除。承認済みの DELETE 改変要求との紐付けで検証する (親の承認)。
+     * Root は単一 Root 則 (§2) のため削除不可。子の参照 (所属 Order) が残る
+     * 場合は呼び出し側 (Control Plane) が先に拒否する。割り当て記録は掃除する。
+     */
+    fun deleteSelf(id: ActivityId, expectedRevision: Long, approval: ModificationRequest?): Decision {
+        val current = store.get(id) ?: return refused(Refusal.NOT_FOUND)
+        if (current.isRoot) return refused(Refusal.INVALID_MODIFICATION)
+        val a = checkSelfApproval(approval, EntityRef.Activity(id), expectedRevision)
+        if (a is Decision.Refused) return a
+        val r = checkModificationRevision(current.revision, expectedRevision)
+        if (r is Decision.Refused) return r
+        if (store.childrenOf(id).isNotEmpty()) return refused(Refusal.NOT_PARENT_CHILD)
+        store.remove(id)
+        bindings?.purgeEntity(EntityRef.Activity(id))
+        return allowed()
+    }
+
+    /**
      * Control Plane による operation 定義の運転調整 (種別・設定の変更)。
      * 対象の自己改変ではなく親の承認も要さない (RevocationService と同じ整理)。
      * 種別・設定は省略可 (省略側は現状維持)。Revision の CAS 付きで更新後に +1 する。
@@ -253,6 +271,25 @@ class OrderManager(
         bindings?.purgeEntity(EntityRef.Order(childId))
         return allowed()
     }
+
+    /**
+     * 自己削除。承認済みの DELETE 改変要求との紐付けで検証する (親の承認:
+     * トップレベルは所属 Activity、子は親 Order)。トップレベルも改変フロー
+     * では削除できる (直接削除の 400 は親→子の経路のみ)。子の参照 (直下 Task・
+     * 依存辺) が残る場合は呼び出し側 (Control Plane) が先に拒否する。
+     * 割り当て記録は掃除する。
+     */
+    fun deleteSelf(id: OrderId, expectedRevision: Long, approval: ModificationRequest?): Decision {
+        val current = store.get(id) ?: return refused(Refusal.NOT_FOUND)
+        val a = checkSelfApproval(approval, EntityRef.Order(id), expectedRevision)
+        if (a is Decision.Refused) return a
+        val r = checkModificationRevision(current.revision, expectedRevision)
+        if (r is Decision.Refused) return r
+        if (store.childrenOf(id).isNotEmpty()) return refused(Refusal.NOT_PARENT_CHILD)
+        store.remove(id)
+        bindings?.purgeEntity(EntityRef.Order(id))
+        return allowed()
+    }
 }
 
 class TaskManager(
@@ -365,11 +402,20 @@ class TaskManager(
         return allowed()
     }
 
-    /** 後方互換: 存在確認のみの置換。CAS が要らない移行経路以外では updateChild/updateSelf を使う。 */
-    @Deprecated("Use updateChild or updateSelf with revision CAS", ReplaceWith("updateChild(parentId, task, expectedRevision)"))
-    fun update(task: Task): Decision {
-        if (store.get(task.id) == null) return refused(Refusal.NOT_FOUND)
-        store.put(task)
+    /**
+     * 自己削除。承認済みの DELETE 改変要求との紐付けで検証する (親の承認:
+     * 子は親 Task、トップレベルは所属 Order)。子の参照 (実行 Run・依存辺) が
+     * 残る場合は呼び出し側 (Control Plane) が先に拒否する。割り当て記録は掃除する。
+     */
+    fun deleteSelf(id: TaskId, expectedRevision: Long, approval: ModificationRequest?): Decision {
+        val current = store.get(id) ?: return refused(Refusal.NOT_FOUND)
+        val a = checkSelfApproval(approval, EntityRef.Task(id), expectedRevision)
+        if (a is Decision.Refused) return a
+        val r = checkModificationRevision(current.revision, expectedRevision)
+        if (r is Decision.Refused) return r
+        if (store.childrenOf(id).isNotEmpty()) return refused(Refusal.NOT_PARENT_CHILD)
+        store.remove(id)
+        bindings?.purgeEntity(EntityRef.Task(id))
         return allowed()
     }
 }
@@ -382,10 +428,15 @@ class MessageService(
     /**
      * §6.2 の送信権限を検証して配送する。関係情報 ([MessageRelation]) は
      * 呼び出し側 (Control Plane) が親子・所属関係から組み立てる。
+     *
+     * 同一 [MessageId] の二重送信は [Refusal.ALREADY_EXISTS] で拒否し、
+     * 何も書かない (at-least-once 再送時の重複排除。内容の一致は問わない)。
      */
     fun send(message: Message, relation: MessageRelation = MessageRelation()): Decision {
         val d = canSendMessage(message.sender, message.recipient, relation)
         if (d is Decision.Refused) return d
+        if (store.get(message.id) != null) return refused(Refusal.ALREADY_EXISTS)
+        if (deliveries?.get(message.id) != null) return refused(Refusal.ALREADY_EXISTS)
         store.put(message)
         deliveries?.put(
             MessageDelivery(message.id, message.recipient, DeliveryStatus.QUEUED, java.time.Instant.now(clock)),
@@ -411,6 +462,33 @@ class MessageService(
     fun forRecipient(recipient: EntityRef): List<Message> = store.forRecipient(recipient)
 
     fun conversation(id: ConversationId): List<Message> = store.conversation(id)
+
+    /**
+     * 未受領 (QUEUED) の再送候補を受信者ごとに読み出す (at-least-once 再送の読み口)。
+     * 配送記録のない構成では空を返す。配送記録だけあり本文がない行は
+     * 辿れないため除く (fail-closed の読み捨て: 呼び側が照合で検出する)。
+     * 順序はストアの配送順 ([inDeliveryOrder]) に従う。
+     */
+    fun pendingFor(recipient: EntityRef): List<Message> {
+        val deliveries = deliveries ?: return emptyList()
+        val queued = deliveries.byRecipient(recipient)
+            .filter { it.status == DeliveryStatus.QUEUED }
+            .mapNotNull { store.get(it.messageId) }
+        return queued.inDeliveryOrder()
+    }
+
+    /**
+     * 単一 Message の再送可否。再送自体 (外部への再放出) は呼び側が行い、
+     * ここでは QUEUED の確認だけする: 未知は [Refusal.NOT_FOUND]、
+     * 受領済みは [Refusal.WRONG_STATUS] で拒否する。
+     */
+    fun redeliver(messageId: MessageId): Decision {
+        val deliveries = deliveries ?: return refused(Refusal.NOT_FOUND)
+        val current = deliveries.get(messageId) ?: return refused(Refusal.NOT_FOUND)
+        if (current.status != DeliveryStatus.QUEUED) return refused(Refusal.WRONG_STATUS)
+        if (store.get(messageId) == null) return refused(Refusal.NOT_FOUND)
+        return allowed()
+    }
 
     /**
      * 受信側の受領記録。未知の Message は拒否し、受領済みの再送は冪等に成功する

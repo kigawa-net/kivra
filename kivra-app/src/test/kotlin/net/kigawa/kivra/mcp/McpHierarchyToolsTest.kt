@@ -83,6 +83,12 @@ class McpHierarchyToolsTest {
             net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
             net.kigawa.kivra.db.DbArtifactStore(db.database),
         )
+        val dependencies = net.kigawa.kivra.core.hierarchy.DependencyService(
+            orders,
+            tasks,
+            net.kigawa.kivra.db.DbOrderDependencyStore(db.database, clock),
+            net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
+        )
         return McpHierarchyDeps(
             ActivityManager(activities, bindings),
             OrderManager(activities, orders, bindings),
@@ -95,19 +101,20 @@ class McpHierarchyToolsTest {
             activities,
             orders,
             tasks,
-            net.kigawa.kivra.core.hierarchy.DependencyService(
-                orders,
-                tasks,
-                net.kigawa.kivra.db.DbOrderDependencyStore(db.database, clock),
-                net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
+            dependencies,
+            net.kigawa.kivra.core.hierarchy.ModificationApplier(
+                activities, orders, modifications, tasks,
+                bindings = bindings,
+                runManager = runManager,
+                dependencies = dependencies,
             ),
-            net.kigawa.kivra.core.hierarchy.ModificationApplier(activities, orders, modifications, tasks),
             runManager,
             net.kigawa.kivra.core.hierarchy.PermissionManager(bindings),
             net.kigawa.kivra.core.hierarchy.RevocationService(
                 net.kigawa.kivra.core.hierarchy.PermissionManager(bindings),
                 activities, orders, tasks,
             ),
+            net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
             textEnabled = textEnabled,
         )
     }
@@ -285,6 +292,75 @@ class McpHierarchyToolsTest {
 
             val got = callTool("kivra_hierarchy_task_get", """{"id":"$childId"}""", readToken)
             assertEquals("C2", got.structured()["task"]!!.jsonObject["title"]!!.jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `delete modification removes a leaf task and refuses the order with tasks`() = TestDb().use { db ->
+        testApplication {
+            setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true))
+            val activityId = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"A","type":"AI"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val orderId = callTool(
+                "kivra_hierarchy_order_create",
+                """{"title":"O","activity_id":"$activityId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val taskId = callTool(
+                "kivra_hierarchy_task_create",
+                """{"title":"T","order_id":"$orderId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+
+            val requested = callTool(
+                "kivra_hierarchy_modification_request",
+                """{"target":{"kind":"TASK","id":"$taskId"},"expected_revision":0,"modification_kind":"DELETE","reason":"drop"}""",
+                writeToken,
+            )
+            assertFalse(requested.isError(), requested.toString())
+            val requestId = requested.structured()["id"]!!.jsonPrimitive.content
+            assertEquals(orderId, requested.structured()["approver"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+
+            val decided = callTool(
+                "kivra_hierarchy_modification_decide",
+                """{"id":"$requestId","approver":{"kind":"ORDER","id":"$orderId"},"approved":true}""",
+                writeToken,
+            )
+            assertFalse(decided.isError(), decided.toString())
+
+            val applied = callTool("kivra_hierarchy_modification_apply", """{"id":"$requestId"}""", writeToken)
+            assertFalse(applied.isError(), applied.toString())
+
+            val gone = callTool("kivra_hierarchy_task_get", """{"id":"$taskId"}""", readToken)
+            assertTrue(gone.isError(), "the task is gone")
+
+            val orderDelete = callTool(
+                "kivra_hierarchy_modification_request",
+                """{"target":{"kind":"ORDER","id":"$orderId"},"expected_revision":0,"modification_kind":"DELETE","reason":"drop"}""",
+                writeToken,
+            )
+            assertFalse(orderDelete.isError(), orderDelete.toString())
+            val orderRequestId = orderDelete.structured()["id"]!!.jsonPrimitive.content
+            val orderDecided = callTool(
+                "kivra_hierarchy_modification_decide",
+                """{"id":"$orderRequestId","approver":{"kind":"ACTIVITY","id":"$activityId"},"approved":true}""",
+                writeToken,
+            )
+            assertFalse(orderDecided.isError(), orderDecided.toString())
+            // The order is now a leaf (its only task was deleted), so this applies. The activity still has
+            // the order: deleting it is refused instead.
+            val orderApplied = callTool("kivra_hierarchy_modification_apply", """{"id":"$orderRequestId"}""", writeToken)
+            assertFalse(orderApplied.isError(), orderApplied.toString())
+
+            val activityDelete = callTool(
+                "kivra_hierarchy_modification_request",
+                """{"target":{"kind":"ACTIVITY","id":"$activityId"},"expected_revision":0,"modification_kind":"DELETE","reason":"drop"}""",
+                writeToken,
+            )
+            assertTrue(activityDelete.isError(), "the root has no approver, so it cannot even be requested")
         }
     }
 

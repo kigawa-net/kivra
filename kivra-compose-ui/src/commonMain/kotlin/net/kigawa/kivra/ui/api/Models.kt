@@ -159,106 +159,6 @@ data class ApiGoalDetail(
 )
 
 /**
- * `GET /api/selfdev/orders/{id}` = server `OrderDetailResponse`. The server's title and policy are not listed: the old UI does not
- * show them on this screen either.
- */
-@Serializable
-data class ApiOrderDetail(
-    val order: ApiOrder,
-    val pendingStopRequest: ApiStopRequest? = null,
-    /** 進行中の周の状態(2026-11-11 に追加)。周が無い(`currentGoalId` が null)ときと、古いサーバーでは null。 */
-    val currentCycle: ApiCurrentCycle? = null,
-)
-
-/**
- * server `CurrentCycleResponse`。`currentGoalId` が指す Task の状態。[taskMissing] が true なら、その ID の Task が無い
- * (V40 で消えた旧 Goal)ので、[taskState] と [taskReason] は null。
- */
-@Serializable
-data class ApiCurrentCycle(
-    val taskId: String,
-    val taskState: String? = null,
-    val taskReason: String? = null,
-    val taskMissing: Boolean = false,
-)
-
-/**
- * `GET /api/selfdev/orders/{id}/split-proposals` element = server `SplitProposalResponse` (ADR 0015 追補 2026-11-22, PR2). [title] and [instruction]
- * are the Planner's text: shown as plain text only. [createdChildOrderId] is set once the proposal is APPROVED.
- */
-@Serializable
-data class ApiSplitProposal(
-    val proposalId: String,
-    val planId: String,
-    val ordinal: Int,
-    val title: String,
-    val instruction: String,
-    val maxCycles: Int,
-    val state: String,
-    val createdAt: String,
-    val createdChildOrderId: String? = null,
-)
-
-/** `GET /api/selfdev/orders/{id}/cycles` element = server `CycleResponse`. [goalId] is the goal the cycle started. */
-@Serializable
-data class ApiOrderCycle(
-    val cycleNo: Int,
-    val goalId: String,
-    val goalState: String,
-    val stateReason: String? = null,
-    val createdAt: String,
-)
-
-/**
- * `GET /api/selfdev/orders` element = server `OrderSummaryResponse`. The summary has no title (the detail view has it).
- * Amounts are whole yen as JSON numbers.
- */
-@Serializable
-data class ApiOrder(
-    val orderId: String,
-    val parentOrderId: String? = null,
-    val depth: Int,
-    val state: String,
-    val stateReason: String? = null,
-    val cyclesStarted: Int,
-    val maxCycles: Int,
-    val currentGoalId: String? = null,
-    val consecutiveFailedCycles: Int,
-    val expiresAt: String,
-    val version: Long,
-    val createdAt: String,
-    val updatedAt: String,
-    val orderBudgetJpy: Long,
-    val allocatedJpy: Long,
-    val childCount: Int,
-    val spentJpy: Long,
-    val cycleBudgetJpy: Long,
-    val remainingJpy: Long,
-    /** Null means unassigned to a project. */
-    val projectId: String? = null,
-    val assigneeId: String? = null,
-    val assignedAt: String? = null,
-)
-
-/**
- * `GET /api/selfdev/stop-requests?state=PENDING` element = server `StopRequestResponse`. These are the approvals of the
- * old UI's approval page. [digest] is shown to the root approver only (null otherwise).
- */
-@Serializable
-data class ApiStopRequest(
-    val requestId: String,
-    val orderId: String,
-    val requesterKind: String,
-    val reasonCode: String,
-    val state: String,
-    val orderVersion: Long,
-    val digest: String? = null,
-    val expiresAt: String,
-    val createdAt: String,
-    val targetIsRoot: Boolean,
-)
-
-/**
  * `GET /api/selfdev/memory` element = server `MemoryItemResponse`. The list wrapper (`MemoryListResponse`) is unwrapped in ApiClient.
  * [body] is null for an untrusted note and for a fact; [bodyWithheld] is true when an untrusted note has a text that is not returned.
  */
@@ -357,6 +257,8 @@ data class ApiHierarchyActivity(
     val scopedBinds: List<ApiHierarchyPerm> = emptyList(),
     /** 所属プロジェクト (ULID)。null は無所属。 */
     val projectId: String? = null,
+    /** P3: 活動予算への参照 (V73)。 */
+    val budgetIds: List<String> = emptyList(),
 )
 
 /** Hierarchy Order (server `HierarchyOrderJson`)。 */
@@ -460,6 +362,87 @@ data class ApiHierarchyRevokeResult(
 /** Hierarchy 受領応答 (server `HierarchyAckResponse`)。 */
 @Serializable
 data class ApiHierarchyAck(val id: String, val status: String)
+
+/** Hierarchy Budget (server `HierarchyBudgetJson`)。金額は最小通貨単位の整数。 */
+@Serializable
+data class ApiHierarchyBudget(
+    val id: String,
+    val activityId: String,
+    val limitMinor: Long,
+    val currency: String,
+    val period: String,
+    val policy: List<String> = emptyList(),
+    val revision: Long,
+)
+
+/** Hierarchy 予算割当 (server `HierarchyAllocationJson`)。 */
+@Serializable
+data class ApiHierarchyBudgetAllocation(
+    val id: String,
+    val parentActivityId: String,
+    val childActivityId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val period: String,
+)
+
+/** Hierarchy 予算予約 (server `HierarchyReservationJson`)。 */
+@Serializable
+data class ApiHierarchyBudgetReservation(
+    val id: String,
+    val activityId: String,
+    val executorKind: String,
+    val executorId: String,
+    val estimatedMinor: Long,
+    val currency: String,
+    val expiresAt: String,
+)
+
+/** Hierarchy コスト記録 (server `HierarchyCostEntryJson`)。追記のみ。 */
+@Serializable
+data class ApiHierarchyCostEntry(
+    val id: String,
+    val activityId: String,
+    val executorKind: String,
+    val executorId: String,
+    val costType: String,
+    val amountMinor: Long,
+    val currency: String,
+    val createdAt: String,
+)
+
+/** Hierarchy 追加予算申請 (server `HierarchyBudgetRequestJson`)。 */
+@Serializable
+data class ApiHierarchyBudgetRequest(
+    val id: String,
+    val activityId: String,
+    val budgetId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val reason: String,
+    val status: String,
+)
+
+/** Hierarchy 予算集計 (server `HierarchyBudgetSummaryJson`)。 */
+@Serializable
+data class ApiHierarchyBudgetSummary(
+    val budgetId: String,
+    val activityId: String,
+    val period: String,
+    val currency: String,
+    val limitMinor: Long,
+    val allocatedMinor: Long,
+    val reservedMinor: Long,
+    val consumedMinor: Long,
+    val availableMinor: Long,
+)
+
+/** Hierarchy 予算概況 (server `HierarchyBudgetOverviewJson`)。Graph の Budget レイヤー用。 */
+@Serializable
+data class ApiHierarchyBudgetOverview(
+    val summaries: List<ApiHierarchyBudgetSummary> = emptyList(),
+    val allocations: List<ApiHierarchyBudgetAllocation> = emptyList(),
+)
 
 /** Hierarchy Message (server `MessageJson`). content は運用者にだけ返す想定。 */
 @Serializable

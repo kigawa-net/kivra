@@ -87,7 +87,7 @@ fun bootstrapRolesIfEnabled(
     if (settings.mode == PermissionMode.OFF) return null
     val enforce = settings.mode == PermissionMode.ENFORCE
     if (rootApprover == null) {
-        check(!enforce) { "roles bootstrap: ${OrderSettings.ENV_ROOT_APPROVER} is required when ${RolesSettings.ENV_MODE}=enforce" }
+        check(!enforce) { "roles bootstrap: ${ENV_ROOT_APPROVER} is required when ${RolesSettings.ENV_MODE}=enforce" }
         logger.warn("roles bootstrap: ROOT_APPROVER_MISSING")
     }
     val repo = repoProvider()

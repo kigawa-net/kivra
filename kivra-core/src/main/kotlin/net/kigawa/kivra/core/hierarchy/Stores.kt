@@ -35,7 +35,19 @@ interface TaskStore {
     fun remove(id: TaskId): Boolean
 }
 
+/**
+ * Message の永続化。読み出し ([forRecipient], [conversation]) の順序は
+ * (createdAt, id) の昇順で確定する (2026-12-10 に確定。§19 Message 配送の一部)。
+ * 完全な到着順序保証 (gapless seq) ではなく、読み手が安定した順序で辿れる
+ * ための決定性である。
+ *
+ * 再送は at-least-once: 同一 [MessageId] の二重送信は [MessageService.send] が
+ * 拒否する ([Refusal.ALREADY_EXISTS])。未受領 (QUEUED) の再読出し
+ * ([MessageService.pendingFor] / `redeliver`) と受領 (`acknowledge`) の
+ * 組み合わせで配送する。重複排除のキーは [MessageId] (内容の一致は問わない)。
+ */
 interface MessageStore {
+    fun get(id: MessageId): Message?
     fun put(message: Message)
     fun forRecipient(recipient: EntityRef): List<Message>
     fun conversation(id: ConversationId): List<Message>
@@ -89,12 +101,17 @@ class InMemoryTaskStore : TaskStore {
 
 class InMemoryMessageStore : MessageStore {
     private val rows = mutableListOf<Message>()
+    @Synchronized override fun get(id: MessageId): Message? = rows.firstOrNull { it.id == id }
     @Synchronized override fun put(message: Message) { rows.add(message) }
     @Synchronized override fun forRecipient(recipient: EntityRef): List<Message> =
-        rows.filter { it.recipient == recipient }
+        rows.filter { it.recipient == recipient }.inDeliveryOrder()
     @Synchronized override fun conversation(id: ConversationId): List<Message> =
-        rows.filter { it.conversationId == id }
+        rows.filter { it.conversationId == id }.inDeliveryOrder()
 }
+
+/** 読み出し順 (createdAt, id) の昇順。全 Store 実装が従う。 */
+fun List<Message>.inDeliveryOrder(): List<Message> =
+    sortedWith(compareBy({ it.createdAt }, { it.id.value }))
 
 class InMemoryModificationStore : ModificationStore {
     private val rows = mutableMapOf<ModificationRequestId, ModificationRequest>()
@@ -103,6 +120,98 @@ class InMemoryModificationStore : ModificationStore {
         rows.values.filter { it.target == target }
     @Synchronized override fun all(): List<ModificationRequest> = rows.values.toList()
     @Synchronized override fun put(request: ModificationRequest) { rows[request.id] = request }
+}
+
+interface BudgetStore {
+    fun get(id: BudgetId): Budget?
+    fun byActivity(activityId: ActivityId): List<Budget>
+    fun put(budget: Budget)
+    fun remove(id: BudgetId): Boolean
+}
+
+interface BudgetAllocationStore {
+    fun byParent(parentActivityId: ActivityId): List<BudgetAllocation>
+    fun byChild(childActivityId: ActivityId): List<BudgetAllocation>
+    fun put(allocation: BudgetAllocation)
+    fun remove(id: AllocationId): Boolean
+}
+
+interface BudgetReservationStore {
+    fun get(id: ReservationId): BudgetReservation?
+    fun all(): List<BudgetReservation>
+    fun byActivity(activityId: ActivityId): List<BudgetReservation>
+    fun put(reservation: BudgetReservation)
+    fun remove(id: ReservationId): Boolean
+}
+
+interface CostEntryStore {
+    fun byActivity(activityId: ActivityId): List<CostEntry>
+    fun put(entry: CostEntry)
+}
+
+interface BudgetRequestStore {
+    fun get(id: BudgetRequestId): BudgetRequest?
+    fun byActivity(activityId: ActivityId): List<BudgetRequest>
+    fun put(request: BudgetRequest)
+}
+
+interface BudgetRevisionStore {
+    fun of(budgetId: BudgetId): List<BudgetRevision>
+    fun append(budgetId: BudgetId, summary: String, at: java.time.Instant): BudgetRevision
+}
+
+class InMemoryBudgetStore : BudgetStore {
+    private val rows = mutableMapOf<BudgetId, Budget>()
+    @Synchronized override fun get(id: BudgetId): Budget? = rows[id]
+    @Synchronized override fun byActivity(activityId: ActivityId): List<Budget> =
+        rows.values.filter { it.activityId == activityId }
+    @Synchronized override fun put(budget: Budget) { rows[budget.id] = budget }
+    @Synchronized override fun remove(id: BudgetId): Boolean = rows.remove(id) != null
+}
+
+class InMemoryBudgetAllocationStore : BudgetAllocationStore {
+    private val rows = mutableMapOf<AllocationId, BudgetAllocation>()
+    @Synchronized override fun byParent(parentActivityId: ActivityId): List<BudgetAllocation> =
+        rows.values.filter { it.parentActivityId == parentActivityId }
+    @Synchronized override fun byChild(childActivityId: ActivityId): List<BudgetAllocation> =
+        rows.values.filter { it.childActivityId == childActivityId }
+    @Synchronized override fun put(allocation: BudgetAllocation) { rows[allocation.id] = allocation }
+    @Synchronized override fun remove(id: AllocationId): Boolean = rows.remove(id) != null
+}
+
+class InMemoryBudgetReservationStore : BudgetReservationStore {
+    private val rows = mutableMapOf<ReservationId, BudgetReservation>()
+    @Synchronized override fun get(id: ReservationId): BudgetReservation? = rows[id]
+    @Synchronized override fun all(): List<BudgetReservation> = rows.values.toList()
+    @Synchronized override fun byActivity(activityId: ActivityId): List<BudgetReservation> =
+        rows.values.filter { it.activityId == activityId }
+    @Synchronized override fun put(reservation: BudgetReservation) { rows[reservation.id] = reservation }
+    @Synchronized override fun remove(id: ReservationId): Boolean = rows.remove(id) != null
+}
+
+class InMemoryCostEntryStore : CostEntryStore {
+    private val rows = mutableListOf<CostEntry>()
+    @Synchronized override fun byActivity(activityId: ActivityId): List<CostEntry> =
+        rows.filter { it.activityId == activityId }
+    @Synchronized override fun put(entry: CostEntry) { rows.add(entry) }
+}
+
+class InMemoryBudgetRequestStore : BudgetRequestStore {
+    private val rows = mutableMapOf<BudgetRequestId, BudgetRequest>()
+    @Synchronized override fun get(id: BudgetRequestId): BudgetRequest? = rows[id]
+    @Synchronized override fun byActivity(activityId: ActivityId): List<BudgetRequest> =
+        rows.values.filter { it.activityId == activityId }
+    @Synchronized override fun put(request: BudgetRequest) { rows[request.id] = request }
+}
+
+class InMemoryBudgetRevisionStore : BudgetRevisionStore {
+    private val rows = mutableListOf<BudgetRevision>()
+    @Synchronized override fun of(budgetId: BudgetId): List<BudgetRevision> =
+        rows.filter { it.budgetId == budgetId }.sortedBy { it.seq }
+    @Synchronized override fun append(budgetId: BudgetId, summary: String, at: java.time.Instant): BudgetRevision {
+        val seq = (rows.filter { it.budgetId == budgetId }.maxOfOrNull { it.seq } ?: -1) + 1
+        return BudgetRevision(budgetId, seq, summary, at).also { rows.add(it) }
+    }
 }
 
 class InMemoryBindingStore : BindingStore {

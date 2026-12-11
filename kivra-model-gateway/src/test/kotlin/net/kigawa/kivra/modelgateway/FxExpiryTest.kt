@@ -79,6 +79,26 @@ class FxExpiryTest {
     }
 
     @Test
+    fun `an expired rate is refused by the converter well after expiry, not silently used`() {
+        val longAfter = expiresAt.plusSeconds(30 * 86_400L)
+        val conversion = CostConverter(config, Clock.fixed(longAfter, ZoneOffset.UTC)).toYen(BigDecimal.ONE, "USD")
+        assertNull(conversion)
+        assertNull(CostConverter(config).toYen(BigDecimal.ONE, "USD", longAfter))
+    }
+
+    @Test
+    fun `a rate well past expiry is expired with no days left and an error alert`() {
+        val longAfter = expiresAt.plusSeconds(30 * 86_400L)
+        val e = assertNotNull(expiryAt(longAfter))
+        assertTrue(e.expired)
+        assertTrue(e.daysLeft < 0)
+        assertEquals(
+            FxExpiryAlert(FxExpiryLevel.ERROR, "fx rate expired: asOf=2026-10-08"),
+            alertAt(longAfter),
+        )
+    }
+
+    @Test
     fun `the days left follow maxAgeDays`() {
         val longer = config.copy(maxAgeDays = 10)
         assertEquals(10L, assertNotNull(expiryAt(asOf, longer)).daysLeft)

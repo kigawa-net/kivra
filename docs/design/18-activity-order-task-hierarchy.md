@@ -82,7 +82,8 @@
   Control Plane の安全動作であり対象の自己改変ではないため親の承認は要さない。対応する割り当てが無ければ 404。
 - `revoke` は失効カスケード (§7.6): granter -> target の直接割り当てを消し、target が付与者となった割り当てを再帰的に消す。返値は消した件数。
   子 Task の委譲 (`TASK_TO_CHILD_EXEC`、granter は親 Task) も辿るため、Order の失効は親 Task を経て子 Task まで連鎖する。
-  `revokeDetailed` は消した割り当ての一覧を返し、巻き戻しに使う。本番からの失効トリガ (更新・削除露出) は未配線のため、現状は記録の蓄積のみ。
+  `revokeDetailed` は消した割り当ての一覧を返し、巻き戻しに使う。明示失効は REST `DELETE /api/hierarchy/bindings` と
+  MCP `kivra_hierarchy_binding_revoke` で配線済み。更新・削除に伴う自動巻き戻しは未配線 (削除は `purgeEntity` で記録を消すのみ)。
   `DbBindingStore` (kivra-app): `hierarchy_permission_bindings` への永続化 (AUTO_INCREMENT の id 採番)。
 - standalone 付与: `POST /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_grant` (MCP、ORDER_MANAGE + write) が
   `GrantService` (core) で作成後の後付け付与を行う (暫定運用則: 付与者は割り当て表の種別実体、対象は階層関係にある子・直下・own のみ。
@@ -100,9 +101,10 @@
   `reactive` (Message 駆動) / `Custom` (拡張用)。`parse` で `OperationDefinition.kind` と相互変換する。
 - `OperationController` (core): ハンドラ表で解決して `execute` / `onMessage` を実行する。未知の種類・未配線・ハンドラ例外は
   `UNKNOWN_OPERATION` で拒否 (fail-closed)。`noop` には `NoopActivityOperation`、`manual` / `reactive` の execute 側には
-  何もしない `PassiveActivityOperation` を標準添付する (Message 受信の解釈は未配線)。
-- `polling` は内部ポーラ (`HierarchyPoller`) で駆動する (下記「polling 駆動」)。`manual` / `reactive` の振る舞い本体
-  (人間駆動、Message キュー) は未配線のため、種類の定義と拒否則のみ。
+  何もしない `PassiveActivityOperation` を標準添付する (受信 Message の解釈はハンドラ登録側)。
+- `polling` は内部ポーラ (`HierarchyPoller`) で駆動する。`manual` は明示実行口 (`POST activities/{id}/execute`)、
+  `reactive` は Message 到着 push (`HierarchyReactiveTrigger`) で駆動する (下記「polling 駆動」)。
+  いずれも振る舞い本体は controller に登録されたハンドラで、未登録は fail-closed で拒否する。
 
 ## 外部公開 (MCP)
 
@@ -423,4 +425,6 @@
 - Operation 種類: `noop` / `manual` / `polling` / `reactive` / `Custom` を定義し、未知・未配線は fail-closed で拒否する。
   polling の `intervalSeconds` は作成・更新時に検証する (5〜3600 の整数。2026-12-09 に確定)。
   実行方式は確定・実装済み (2026-12-11。定期=poller tick、イベント=到着 push + pending pull、手動=明示実行口、常駐=なし)。
-  残る未確定は `manual` / `reactive` の振る舞い本体 (ハンドラの中身) と scheduler callback 配送の詳細。
+  scheduler callback 配送も確定・実装済み (2026-12-13 に確認。callback 受け口 + `SchedulePollLoop` の二経路、
+  `(jobId, scheduledAt)` の永続重複排除、時間窓 (未来 5 分・遅延 24 時間) の外は拒否、シークレット未設定は 503)。
+  残る未確定は `manual` / `reactive` の振る舞い本体 (登録ハンドラの中身) のみ。

@@ -154,7 +154,7 @@ internal object PlannerPrompt {
     private const val MAX_BODY_CHARS = PlanValidator.MAX_BODY_CHARS
     private const val MAX_PATHS = PlanValidator.MAX_PATHS_PER_TASK
     private const val MAX_CHILD_ORDERS = PlanValidator.MAX_CHILD_ORDERS
-    private const val MAX_TITLE_CODE_POINTS = net.kigawa.kivra.routes.MAX_TITLE_CODE_POINTS
-    private const val MAX_POLICY_CODE_POINTS = net.kigawa.kivra.routes.MAX_POLICY_CODE_POINTS
+    private const val MAX_TITLE_CODE_POINTS = net.kigawa.kivra.selfdev.MAX_TITLE_CODE_POINTS
+    private const val MAX_POLICY_CODE_POINTS = net.kigawa.kivra.selfdev.MAX_POLICY_CODE_POINTS
     private val ALLOWED_PATTERNS = PatchPolicyDefaults.ALLOWED_PATH_PATTERNS
 }

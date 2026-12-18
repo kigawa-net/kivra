@@ -24,10 +24,12 @@ import net.kigawa.kivra.core.hierarchy.ModificationApplier
 import net.kigawa.kivra.core.hierarchy.ModificationKind
 import net.kigawa.kivra.core.hierarchy.ModificationManager
 import net.kigawa.kivra.core.hierarchy.ModificationRequestId
+import net.kigawa.kivra.core.hierarchy.OperationController
 import net.kigawa.kivra.core.hierarchy.OrderStore
 import net.kigawa.kivra.core.hierarchy.Refusal
 import net.kigawa.kivra.core.hierarchy.TaskStore
 import net.kigawa.kivra.core.hierarchy.parseEntityRef
+import net.kigawa.kivra.hierarchy.HierarchyReactiveTrigger
 import net.kigawa.kivra.core.hierarchy.resolveRequestApprover
 
 /**
@@ -83,6 +85,10 @@ data class ModificationJson(
     val approver: EntityRefJson,
     val expectedRevision: Long,
     val status: String,
+    val modificationKind: String = "UPDATE",
+    val targetPath: String = "",
+    val newValue: String = "",
+    val reason: String = "",
 )
 
 @Serializable
@@ -109,7 +115,10 @@ internal fun Route.configureHierarchyCommsRoutes(
     applier: ModificationApplier,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /** reactive Activity への到着 push。未配線 (既定) では送信のみ行う。 */
+    controller: OperationController = OperationController(),
 ) {
+    val reactive = HierarchyReactiveTrigger(activities, controller)
     post("/api/hierarchy/messages") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -167,7 +176,10 @@ internal fun Route.configureHierarchyCommsRoutes(
             createdAt = Instant.now(),
         )
         when (val decision = messages.sendResolved(message, activities, orders, tasks)) {
-            is Decision.Allowed -> call.respond(HttpStatusCode.Created, HierarchyCreateResponse(message.id.value))
+            is Decision.Allowed -> {
+                reactive.onSent(message)
+                call.respond(HttpStatusCode.Created, HierarchyCreateResponse(message.id.value))
+            }
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyCommsError(decision.reason.name.lowercase()))
         }
     }
@@ -233,6 +245,47 @@ internal fun Route.configureHierarchyCommsRoutes(
         }
     }
 
+    get("/api/hierarchy/messages/pending") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyCommsError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_message_pending")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
+            return@get
+        }
+        val recipientKind = call.request.queryParameters["recipientKind"]
+        val recipientId = call.request.queryParameters["recipientId"]
+        val recipient = if (recipientKind != null && recipientId != null) parseEntityRef(recipientKind, recipientId) else null
+        if (recipient == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid recipient"))
+            return@get
+        }
+        call.respond(HttpStatusCode.OK, messages.pendingFor(recipient).take(50).map { it.toJson() })
+    }
+
+    post("/api/hierarchy/messages/{id}/redeliver") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyCommsError("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_message_redeliver")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
+            return@post
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!HIERARCHY_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
+            return@post
+        }
+        when (val decision = messages.redeliver(MessageId(id))) {
+            is Decision.Allowed -> call.respond(HttpStatusCode.OK, HierarchyAckResponse(id, "QUEUED"))
+            is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyCommsError(decision.reason.name.lowercase()))
+        }
+    }
+
     post("/api/hierarchy/modifications") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -280,7 +333,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid reason"))
             return@post
         }
-        val approver = resolveRequestApprover(target, activities, orders)
+        val approver = resolveRequestApprover(target, activities, orders, tasks)
         if (approver == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("no approver for this target"))
             return@post
@@ -294,6 +347,35 @@ internal fun Route.configureHierarchyCommsRoutes(
             reason = reason,
         )
         call.respond(HttpStatusCode.Created, request.toJson())
+    }
+
+    get("/api/hierarchy/modifications") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyCommsError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_modification_list")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
+            return@get
+        }
+        val targetKind = call.request.queryParameters["targetKind"]
+        val targetId = call.request.queryParameters["targetId"]
+        if ((targetKind == null) != (targetId == null)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("targetKind and targetId are required together"))
+            return@get
+        }
+        val rows = if (targetKind != null && targetId != null) {
+            val target = parseEntityRef(targetKind, targetId)
+            if (target == null) {
+                call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid target"))
+                return@get
+            }
+            modifications.byTarget(target)
+        } else {
+            modifications.all()
+        }
+        call.respond(HttpStatusCode.OK, rows.map { it.toJson() })
     }
 
     get("/api/hierarchy/modifications/{id}") {
@@ -433,4 +515,8 @@ private fun net.kigawa.kivra.core.hierarchy.ModificationRequest.toJson() = Modif
     approver = approver.toJson(),
     expectedRevision = expectedRevision,
     status = status.name,
+    modificationKind = modification.kind.name,
+    targetPath = modification.targetPath,
+    newValue = modification.newValue,
+    reason = reason,
 )

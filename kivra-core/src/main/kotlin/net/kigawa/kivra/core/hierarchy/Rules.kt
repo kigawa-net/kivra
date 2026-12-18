@@ -29,7 +29,14 @@ enum class Refusal {
     UNKNOWN_OPERATION,
     INVALID_MODIFICATION,
     CYCLIC_DEPENDENCY,
+    /** 子の projectId が親と異なる (Activity の木はプロジェクトを跨がない)。 */
+    PROJECT_MISMATCH,
+    /** 予算不足 (P3)。上限・割当・予約・消費の検査で拒否する。 */
+    INSUFFICIENT_BUDGET,
 }
+
+/** プロジェクト ID の形 (ULID、サーバーの PROJECT_ID_SHAPE と同じ)。null は無所属。 */
+val HIERARCHY_PROJECT_ID_SHAPE = Regex("[0-9A-Z]{26}")
 
 fun allowed(): Decision = Decision.Allowed
 fun refused(reason: Refusal): Decision = Decision.Refused(reason)
@@ -42,6 +49,18 @@ fun canManageChildActivity(
     childParentId: ActivityId?,
 ): Decision =
     if (childParentId == parent.id) allowed() else refused(Refusal.NOT_PARENT_CHILD)
+
+/**
+ * 子の projectId の一貫性。無所属の親の子はプロジェクトを新たに名乗れるが、
+ * プロジェクトに属する親の子は同じ projectId でなければならない。
+ * 木は一度属したプロジェクトを跨がない。
+ */
+fun checkChildProject(
+    parent: Activity,
+    childProjectId: String?,
+): Decision =
+    if (parent.projectId == null || childProjectId == parent.projectId) allowed()
+    else refused(Refusal.PROJECT_MISMATCH)
 
 /** Activity による自身の Order の改変は可 (§3.4 / §4.2)。 */
 fun canActivityModifyOwnOrder(activity: Activity, order: Order): Decision =
@@ -66,6 +85,60 @@ fun checkChildOrderSameActivity(parent: Order, childActivityId: ActivityId): Dec
 
 /** Order の自己改変には例外なく親の承認が必要 (§4.3)。 */
 fun needsApprovalForOrderSelfModification(): Boolean = true
+
+/**
+ * Order の管理主体 (§19 未確定事項の確定 2026-12-09)。
+ * Order は所属 Activity に管理され (作成・改変は所属 Activity のみ §5.1)、
+ * 管理主体の種別 (USER/AI/SYSTEM) は所属 Activity の [ActivityType] に従う。
+ * AI・User・System の区別は Order 側の別項目ではなく所属関係で定まる。
+ * 所属 Activity が存在しない場合は不明 (null) とし、fail-closed で扱う。
+ */
+fun managingType(order: Order, activities: ActivityStore): ActivityType? =
+    activities.get(order.activityId)?.type
+
+// ---- ライフサイクル (2026-12-09 に確定。§19) ----
+
+/**
+ * Activity の状態遷移表。停止・再開・廃止のみ。ARCHIVED は終端で、
+ * 廃止からの復帰はない。同一値の維持 (改名のみ等) は常に可。
+ */
+private val ACTIVITY_STATUS_TRANSITIONS = setOf(
+    ActivityStatus.ACTIVE to ActivityStatus.SUSPENDED,
+    ActivityStatus.SUSPENDED to ActivityStatus.ACTIVE,
+    ActivityStatus.ACTIVE to ActivityStatus.ARCHIVED,
+    ActivityStatus.SUSPENDED to ActivityStatus.ARCHIVED,
+)
+
+/**
+ * Order の状態遷移表。着手→完了/中止のみで、スキップは不可
+ * (OPEN のまま COMPLETED にはできない)。COMPLETED / CANCELLED は終端。
+ * 同一値の維持 (改名のみ等) は常に可。
+ */
+private val ORDER_STATUS_TRANSITIONS = setOf(
+    OrderStatus.OPEN to OrderStatus.IN_PROGRESS,
+    OrderStatus.OPEN to OrderStatus.CANCELLED,
+    OrderStatus.IN_PROGRESS to OrderStatus.COMPLETED,
+    OrderStatus.IN_PROGRESS to OrderStatus.CANCELLED,
+)
+
+/** Activity の状態遷移の検証。表外への遷移は拒否する (fail-closed)。 */
+fun checkActivityStatusTransition(from: ActivityStatus, to: ActivityStatus): Decision =
+    if (to == from || (from to to) in ACTIVITY_STATUS_TRANSITIONS) allowed()
+    else refused(Refusal.INVALID_MODIFICATION)
+
+/** Order の状態遷移の検証。表外への遷移は拒否する (fail-closed)。 */
+fun checkOrderStatusTransition(from: OrderStatus, to: OrderStatus): Decision =
+    if (to == from || (from to to) in ORDER_STATUS_TRANSITIONS) allowed()
+    else refused(Refusal.INVALID_MODIFICATION)
+
+// ---- Task の管理権限 (2026-12-09 に確定。Activity/Order と同型) ----
+
+/** Task による直接の子の改変は可。親子関係の付け替えは不可。 */
+fun canManageChildTask(parent: Task, childParentId: TaskId?): Decision =
+    if (childParentId == parent.id) allowed() else refused(Refusal.NOT_PARENT_CHILD)
+
+/** Task の自己改変には例外なく親の承認が必要。 */
+fun needsApprovalForTaskSelfModification(): Boolean = true
 
 // ---- §6.2 Message 送信権限 ----
 
@@ -116,6 +189,14 @@ enum class BindAssignment {
     ORDER_TO_CHILD_DOMAIN,
     ORDER_TO_CHILD_SCOPED,
     ORDER_TO_OWN_TASK_EXEC,
+    /** 親 Task から子 Task への Exec 委譲 (2026-12-09 に確定。親の Exec の部分集合のみ)。 */
+    TASK_TO_CHILD_EXEC,
+    /**
+     * Root の初期権限の創世記録 (2026-12-09 に確定)。Root には親がいないため、
+     * 作成時に運営者が主張した権限集合を granter = target = Root で残す。
+     * 由来監査用であり、`grant` による付与には使えない。
+     */
+    ROOT_BOOTSTRAP,
 }
 
 /**
@@ -137,9 +218,33 @@ fun checkBindAssignment(
         BindAssignment.ORDER_TO_CHILD_SCOPED,
         -> granter.scopedExecPerms()
         BindAssignment.ORDER_TO_OWN_TASK_EXEC -> granter.domainExecPerms()
+        // Task は BindPermHolder ではないため、この割り当ては Task 専用の
+        // checkTaskChildExecAssignment で検証する。ここに来たら呼び出し誤り。
+        // Root の創世記録も付与には使えない (作成経路が直接記録する)。
+        BindAssignment.TASK_TO_CHILD_EXEC,
+        BindAssignment.ROOT_BOOTSTRAP,
+        -> return refused(Refusal.INVALID_MODIFICATION)
     }
     return if (covers(source, requested)) allowed() else refused(Refusal.EXCEEDS_HELD_PERMS)
 }
+
+/**
+ * Bind holder の一貫性 (2026-12-09 に確定。§19 Bind Perm の詳細)。
+ * 同一ホルダーの Scoped は Domain の部分集合でなければならない ([covers] 判定)。
+ * 子に引き継げる権限は、自身の管理領域で扱える範囲を超えられない。
+ * Domain から Scoped を生成する変換は引き続き持たない (型で分離)。
+ */
+fun checkBindConsistency(domainExecs: Set<ExecPerm>, scopedExecs: Set<ExecPerm>): Decision =
+    if (covers(domainExecs, scopedExecs)) allowed() else refused(Refusal.INVALID_MODIFICATION)
+
+/**
+ * 親 Task から子 Task への Exec 委譲の検証 (2026-12-09 に確定)。
+ * 子の Exec は親の Exec の部分集合でなければならない ([covers])。
+ * 親の Exec 自体は Order の Domain 範囲内で付与され、失効は親子関係を
+ * 辿って連鎖するため、上位の権限を超えた委譲は起きない (§7.6)。
+ */
+fun checkTaskChildExecAssignment(parent: Task, requested: Set<ExecPerm>): Decision =
+    if (covers(parent.execPerms, requested)) allowed() else refused(Refusal.EXCEEDS_HELD_PERMS)
 
 // ---- §8.3 Revision 検証 ----
 

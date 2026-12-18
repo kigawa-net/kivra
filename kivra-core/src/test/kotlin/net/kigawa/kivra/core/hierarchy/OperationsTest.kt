@@ -45,6 +45,43 @@ class OperationsTest {
     }
 
     @Test
+    fun `polling interval is validated at the bounds`() {
+        fun polling(vararg config: Pair<String, String>) =
+            OperationDefinition(kind = OperationKind.Polling.name, config = mapOf(*config))
+        assertEquals(allowed(), validateOperationConfig(polling()))
+        assertEquals(allowed(), validateOperationConfig(polling("intervalSeconds" to "5")))
+        assertEquals(allowed(), validateOperationConfig(polling("intervalSeconds" to "300")))
+        assertEquals(allowed(), validateOperationConfig(polling("intervalSeconds" to "3600")))
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            validateOperationConfig(polling("intervalSeconds" to "abc")),
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            validateOperationConfig(polling("intervalSeconds" to "0")),
+            "non-positive is never a poll interval",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            validateOperationConfig(polling("intervalSeconds" to "4")),
+            "below 5s would busy-loop",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            validateOperationConfig(polling("intervalSeconds" to "3601")),
+        )
+        // polling 以外は検証しない
+        assertEquals(
+            allowed(),
+            validateOperationConfig(OperationDefinition(kind = "agent-loop", config = mapOf("intervalSeconds" to "abc"))),
+        )
+        assertEquals(
+            allowed(),
+            validateOperationConfig(OperationDefinition(kind = OperationKind.Manual.name, config = mapOf("x" to "y"))),
+        )
+    }
+
+    @Test
     fun `noop executes and unknown refuses`() = runBlocking {
         val controller = OperationController()
         assertEquals(allowed(), controller.execute(activity("noop")))

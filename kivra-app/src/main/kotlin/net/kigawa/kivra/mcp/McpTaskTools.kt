@@ -1,7 +1,10 @@
 package net.kigawa.kivra.mcp
 
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -14,6 +17,21 @@ import net.kigawa.kivra.routes.operatorTag
 import net.kigawa.kivra.routes.replanAsOperator
 import net.kigawa.kivra.routes.requeueAsOperator
 import org.slf4j.LoggerFactory
+
+/** Scope of the order's stop request tool (ADR 0013 section 4, ADR 0015 section 6). Not implied by the read scope. */
+const val SCOPE_SELFDEV_STOP = "kivra.selfdev.stop"
+
+/**
+ * Scope of the order's extension and resume tools (ADR 0015 amendment 2026-11-18). Not implied by the read scope or the stop scope. It is
+ * granted only to a token whose holder is an operator, and the permission check (ORDER_MANAGE) refuses the AI principal whatever the scope says.
+ */
+const val SCOPE_SELFDEV_ORDER_MANAGE = "kivra.selfdev.order.manage"
+
+/**
+ * Scope of the root order creation tool, `kivra_order_create` (ADR 0015 amendment 2026-11-19, section 9). Not implied by the order manage
+ * scope, the read scope or the stop scope. The permission check (ORDER_MANAGE) refuses the AI principal whatever the scope says.
+ */
+const val SCOPE_SELFDEV_ORDER_CREATE = "kivra.selfdev.order.create"
 
 private val TASK_ID_SHAPE = Regex("[0-9A-Z]{26}")
 
@@ -307,4 +325,15 @@ private fun SelfDevTask.json(withTitle: Boolean): JsonObject = buildJsonObject {
     put("depends_on", JsonArray(dependencies.map { JsonPrimitive(it) }))
     put("version", version)
     put("created_at", createdAt.utc())
+}
+
+internal fun LocalDateTime.utc(): String = toInstant(ZoneOffset.UTC).toString()
+
+/** `version`, a JSON integer of 0 or more. A string, a fraction and a negative number are refused with a fixed text. */
+internal fun JsonObject.requiredVersion(): Long {
+    val primitive = this["version"] as? JsonPrimitive ?: throw InvalidParamsException("version is required")
+    if (primitive.isString) throw InvalidParamsException("version must be an integer")
+    val value = primitive.longOrNull ?: throw InvalidParamsException("version must be an integer")
+    if (value < 0) throw InvalidParamsException("version must be 0 or more")
+    return value
 }

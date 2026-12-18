@@ -8,8 +8,6 @@ import kotlin.test.assertNotNull
 import net.kigawa.kivra.core.DevelopmentRunState
 import net.kigawa.kivra.core.RunCompletionMode
 import net.kigawa.kivra.core.WorkerKind
-import net.kigawa.kivra.core.autopilot.OrderActor
-import net.kigawa.kivra.core.autopilot.StopRequestReason
 import org.jetbrains.exposed.sql.transactions.transaction
 
 /**
@@ -57,69 +55,6 @@ class WorkerRepositoryTest {
             assertEquals(WorkerRow(opId, WorkerKind.HUMAN, "op", "ACTIVE"), workers.findById(opId))
             assertEquals(WorkerRow(aiId, WorkerKind.AI, "ai", "ACTIVE"), workers.findById(aiId))
             assertNull(workers.findById(Ulid.generate()))
-        }
-    }
-
-    @Test
-    fun `stop requests and events record the worker when the key is bound, else NULL`() {
-        TestDb().use { db ->
-            val orders = SelfDevOrderRepository(db.database)
-            val projectId = ProjectRepository(db.database, db.clock).create("p", null).projectId
-            val opId = Ulid.generate()
-            val adminId = Ulid.generate()
-            transaction(db.database) {
-                execUpdate(
-                    "INSERT INTO selfdev_assignees (assignee_id, display_name, role, state, created_by, created_at, updated_at) " +
-                        "VALUES (?, 'op', 'OPERATOR', 'ACTIVE', 'bootstrap', NOW(6), NOW(6)), " +
-                        "(?, 'admin', 'ADMIN', 'ACTIVE', 'bootstrap', NOW(6), NOW(6))",
-                    opId, adminId,
-                )
-                execUpdate(
-                    "INSERT INTO workers (worker_id, kind, display_name, state, created_at, updated_at) " +
-                        "VALUES (?, 'HUMAN', 'op', 'ACTIVE', NOW(6), NOW(6)), (?, 'HUMAN', 'admin', 'ACTIVE', NOW(6), NOW(6))",
-                    opId, adminId,
-                )
-                execUpdate(
-                    "INSERT INTO worker_identities (worker_id, identity_kind, subject, created_at) VALUES " +
-                        "(?, 'KEYCLOAK_SUB', 'owner-op', NOW(6)), (?, 'KEYCLOAK_SUB', 'owner-admin', NOW(6))",
-                    opId, adminId,
-                )
-            }
-            val created = orders.createRoot("owner-op", "t", "p", "r", 1, projectId) as CreateRootResult.Created
-            val orderId = created.order.orderId
-
-            val requested = orders.requestStop(orderId, 0, "owner-op", OrderActor.HUMAN, StopRequestReason.OPERATOR_REQUEST) as OrderResult.Moved
-            val requestId = requested.value.requestId
-            fun stopCol(column: String): String? = transaction(db.database) {
-                execQuery("SELECT $column FROM selfdev_order_stop_requests WHERE request_id = ?", requestId) { it.getString(1) }.single()
-            }
-            fun eventWorker(kind: String, order: String = orderId): String? = transaction(db.database) {
-                execQuery("SELECT worker_id FROM selfdev_order_events WHERE order_id = ? AND kind = ? ORDER BY occurred_at", order, kind) {
-                    it.getString(1)
-                }.single()
-            }
-            assertEquals(opId, stopCol("requester_worker_id"))
-            assertNull(stopCol("decider_worker_id"))
-            assertEquals(opId, eventWorker("STOP_REQUESTED"))
-            assertEquals(opId, eventWorker("ORDER_CREATED"))
-
-            val digest = orders.stopRequest(requestId)!!.digest
-            val approved = orders.approveStop(requestId, "owner-admin", digest)
-            assertTrue(approved is OrderResult.Moved, "approveStop: $approved")
-            assertEquals(adminId, stopCol("decider_worker_id"))
-            assertEquals(adminId, eventWorker("STOPPED"))
-
-            // An unbound key keeps the old columns and leaves the worker references NULL.
-            val ghost = orders.createRoot("owner-ghost", "g", "p", "r", 1, projectId) as CreateRootResult.Created
-            val ghostRequested = orders.requestStop(ghost.order.orderId, 0, "owner-ghost", OrderActor.HUMAN, StopRequestReason.OPERATOR_REQUEST) as OrderResult.Moved
-            val ghostId = ghostRequested.value.requestId
-            assertNull(
-                transaction(db.database) {
-                    execQuery("SELECT requester_worker_id FROM selfdev_order_stop_requests WHERE request_id = ?", ghostId) { it.getString(1) }.single()
-                },
-            )
-            assertNull(eventWorker("STOP_REQUESTED", ghost.order.orderId))
-            assertNull(eventWorker("ORDER_CREATED", ghost.order.orderId))
         }
     }
 

@@ -56,19 +56,6 @@ class ProjectContractWriteTest {
     }
 
     @Test
-    fun `a cycle cannot start for an order without a project, and no task is written`() {
-        TestDb().use { db ->
-            val orders = SelfDevOrderRepository(db.database)
-            val order = (orders.createRoot("operator", "Order", "Improve the docs", "kigawa-net/kivra", 3, null) as CreateRootResult.Created).order
-            assertEquals(null, order.projectId)
-
-            val refused = assertIs<OrderResult.Refused>(orders.startCycle(order.orderId, order.version, "operator"))
-            assertEquals(OrderConflict.NO_PROJECT, refused.reason)
-            assertEquals(0, db.count("selfdev_tasks", "order_id = '${order.orderId}'"))
-        }
-    }
-
-    @Test
     fun `a memory record without any project in its context is refused and nothing is written`() {
         TestDb().use { db ->
             val memory = SelfDevMemoryRepository(db.database, enabled = true)

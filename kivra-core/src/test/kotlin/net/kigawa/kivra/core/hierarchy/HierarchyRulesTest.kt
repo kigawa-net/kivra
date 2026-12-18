@@ -115,6 +115,68 @@ class HierarchyRulesTest {
     }
 
     @Test
+    fun `bind holder consistency needs scoped within domain`() {
+        assertEquals(allowed(), checkBindConsistency(setOf(read), setOf(read)))
+        assertEquals(allowed(), checkBindConsistency(setOf(read), emptySet()))
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkBindConsistency(emptySet(), setOf(read)),
+            "scoped without domain coverage cannot exist",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkBindConsistency(setOf(read), setOf(ExecPerm(ResourceRef("other"), setOf("read")))),
+            "a different resource is not covered",
+        )
+        // 制約: Domain の制約を外した Scoped は権限の拡大であり不可
+        val constrained = ExecPerm(ResourceRef("repo"), setOf("read"), setOf("prod"))
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkBindConsistency(setOf(constrained), setOf(read)),
+        )
+        assertEquals(allowed(), checkBindConsistency(setOf(constrained), setOf(constrained)))
+    }
+
+    @Test
+    fun `activity and order status tables refuse off-table jumps`() {
+        assertEquals(allowed(), checkActivityStatusTransition(ActivityStatus.ACTIVE, ActivityStatus.ACTIVE))
+        assertEquals(allowed(), checkActivityStatusTransition(ActivityStatus.ACTIVE, ActivityStatus.SUSPENDED))
+        assertEquals(allowed(), checkActivityStatusTransition(ActivityStatus.SUSPENDED, ActivityStatus.ACTIVE))
+        assertEquals(allowed(), checkActivityStatusTransition(ActivityStatus.ACTIVE, ActivityStatus.ARCHIVED))
+        assertEquals(allowed(), checkActivityStatusTransition(ActivityStatus.SUSPENDED, ActivityStatus.ARCHIVED))
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkActivityStatusTransition(ActivityStatus.ARCHIVED, ActivityStatus.ACTIVE),
+            "archived is terminal",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkActivityStatusTransition(ActivityStatus.ARCHIVED, ActivityStatus.SUSPENDED),
+        )
+
+        assertEquals(allowed(), checkOrderStatusTransition(OrderStatus.OPEN, OrderStatus.OPEN))
+        assertEquals(allowed(), checkOrderStatusTransition(OrderStatus.OPEN, OrderStatus.IN_PROGRESS))
+        assertEquals(allowed(), checkOrderStatusTransition(OrderStatus.IN_PROGRESS, OrderStatus.COMPLETED))
+        assertEquals(allowed(), checkOrderStatusTransition(OrderStatus.IN_PROGRESS, OrderStatus.CANCELLED))
+        assertEquals(allowed(), checkOrderStatusTransition(OrderStatus.OPEN, OrderStatus.CANCELLED))
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkOrderStatusTransition(OrderStatus.OPEN, OrderStatus.COMPLETED),
+            "skipping IN_PROGRESS is refused",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkOrderStatusTransition(OrderStatus.COMPLETED, OrderStatus.IN_PROGRESS),
+            "completed is terminal",
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkOrderStatusTransition(OrderStatus.CANCELLED, OrderStatus.OPEN),
+            "cancelled is terminal",
+        )
+    }
+
+    @Test
     fun `bind assignment stays within held perms`() {
         val granter = activity("a")
         // Scoped (read, write) で子 Activity の Domain に read は可、delete は不可 (§7.4 の例)
@@ -136,6 +198,15 @@ class HierarchyRulesTest {
         assertEquals(
             allowed(),
             checkBindAssignment(parentOrder, BindAssignment.ORDER_TO_OWN_TASK_EXEC, setOf(read, write, delete)),
+        )
+        // Task 委譲と Root 創世は grant 経路では扱えない (専用経路のみ)
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkBindAssignment(granter, BindAssignment.TASK_TO_CHILD_EXEC, setOf(read)),
+        )
+        assertEquals(
+            refused(Refusal.INVALID_MODIFICATION),
+            checkBindAssignment(granter, BindAssignment.ROOT_BOOTSTRAP, setOf(read)),
         )
     }
 

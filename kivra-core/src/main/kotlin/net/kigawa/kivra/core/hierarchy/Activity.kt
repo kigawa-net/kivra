@@ -44,10 +44,21 @@ data class Activity(
     override val scopedBindPerms: Set<ScopedBindPerm>,
     val revision: Long,
     val status: ActivityStatus,
+    /**
+     * 所属プロジェクト (ULID)。null は無所属。プロジェクトに属する親の子は
+     * 同じ projectId を持つ ([checkChildProject])。Root は全体で1つのみ (§2)
+     * のため、プロジェクトの木は Root の子孫としてぶら下がる。
+     */
+    val projectId: String? = null,
+    /** 活動予算への参照 (P3)。空は予算なし。 */
+    val budgetIds: Set<BudgetId> = emptySet(),
 ) : BindPermHolder {
     init {
         require(name.isNotBlank()) { "activity name must not be blank" }
         require(revision >= 0) { "revision must be >= 0" }
+        require(projectId == null || HIERARCHY_PROJECT_ID_SHAPE.matches(projectId)) {
+            "projectId must be a ULID or null"
+        }
     }
 }
 

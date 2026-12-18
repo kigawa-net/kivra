@@ -86,49 +86,6 @@ class WorkerDualWriteTest {
     }
 
     @Test
-    fun `assignments record the assigning worker`() {
-        TestDb().use { db ->
-            val assignees = SelfDevAssigneeRepository(db.database)
-            val orders = SelfDevOrderRepository(db.database)
-            val projectId = ProjectRepository(db.database, db.clock).create("p", null).projectId
-            val op = (assignees.seedIfAbsent("op", AssigneeRole.OPERATOR, ALICE) as AssigneeResult.Moved).value
-            ProjectMemberRepository(db.database, db.clock).put(projectId, op.assigneeId, "OPERATOR")
-            val root = orders.createRoot(ALICE, "t", "p", "r", 1, projectId) as CreateRootResult.Created
-
-            val assigned = orders.assignments.assign(root.order.orderId, op.assigneeId, "abcdef123456", orders.workerIdOf(ALICE))
-            fun assignedWorker(assignmentId: String): String? = transaction(db.database) {
-                execQuery("SELECT assigned_by_worker_id FROM selfdev_order_assignments WHERE assignment_id = ?", assignmentId) { it.getString(1) }.single()
-            }
-            assertEquals(op.assigneeId, assignedWorker(assigned.assignmentId))
-
-            // Without a worker the old columns stay and the reference is NULL.
-            orders.assignments.unassign(root.order.orderId, "abcdef123456")
-            val reassigned = orders.assignments.assign(root.order.orderId, op.assigneeId, "abcdef123456")
-            assertNull(assignedWorker(reassigned.assignmentId))
-        }
-    }
-
-    @Test
-    fun `AI proposals record the AI worker, and none without a principal`() {
-        TestDb().use { db ->
-            val assignees = SelfDevAssigneeRepository(db.database)
-            val projectId = ProjectRepository(db.database, db.clock).create("p", null).projectId
-            val ai = (assignees.seedIfAbsent("ai", AssigneeRole.AI, ROBOT) as AssigneeResult.Moved).value
-
-            val chat = ProjectChatActionRepository(db.database, aiPrincipal = ROBOT)
-            val made = chat.proposeByAi(projectId, net.kigawa.kivra.core.chat.ChatActionCode.ORDER_START_CYCLE, "target-1", 0) as AiProposalResult.Created
-            fun proposalWorker(actionId: String): String? = transaction(db.database) {
-                execQuery("SELECT worker_id FROM project_chat_actions WHERE action_id = ?", actionId) { it.getString(1) }.single()
-            }
-            assertEquals(ai.assigneeId, proposalWorker(made.actionId))
-
-            val plain = ProjectChatActionRepository(db.database)
-            val made2 = plain.proposeByAi(projectId, net.kigawa.kivra.core.chat.ChatActionCode.ORDER_START_CYCLE, "target-2", 0) as AiProposalResult.Created
-            assertNull(proposalWorker(made2.actionId))
-        }
-    }
-
-    @Test
     fun `token issue and revoke move the TOKEN identity, and disable drops it`() {
         TestDb().use { db ->
             val repo = SelfDevAssigneeRepository(db.database)

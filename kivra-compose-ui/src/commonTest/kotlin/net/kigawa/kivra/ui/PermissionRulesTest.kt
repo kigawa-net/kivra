@@ -30,7 +30,6 @@ class PermissionRulesTest {
         // 取得前・失敗時は何も隠さない(旧 UI の loadMe と同じ)。担当だけは出さない。
         assertTrue(everyOperation.all { CallerPermissions.UNKNOWN.can(it) })
         assertTrue(CallerPermissions.UNKNOWN.navVisible(NavDestination.Memory))
-        assertTrue(CallerPermissions.UNKNOWN.navVisible(NavDestination.Approvals))
         assertFalse(CallerPermissions.UNKNOWN.navVisible(NavDestination.Assignees))
     }
 
@@ -62,14 +61,12 @@ class PermissionRulesTest {
     @Test
     fun enforcedViewerSeesNoWriteButtons() {
         val viewer = enforced(readOnly)
-        assertFalse(viewer.can(GatedOperation.DECIDE_STOP_REQUEST))
         assertFalse(viewer.can(GatedOperation.APPROVE_GOAL))
         assertFalse(viewer.can(GatedOperation.RELEASE_RUN))
         assertFalse(viewer.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertFalse(viewer.can(GatedOperation.SUBMIT_TASK))
         assertFalse(viewer.can(GatedOperation.CREATE_PROJECT))
         assertFalse(viewer.navVisible(NavDestination.Memory))
-        assertFalse(viewer.navVisible(NavDestination.Approvals))
         assertFalse(viewer.navVisible(NavDestination.Assignees))
         assertTrue(viewer.navVisible(NavDestination.Tasks))
         assertTrue(viewer.navVisible(NavDestination.Budget))
@@ -78,10 +75,8 @@ class PermissionRulesTest {
     @Test
     fun approverOnlyDecidesStopRequests() {
         val p = enforced(approver)
-        assertTrue(p.can(GatedOperation.DECIDE_STOP_REQUEST))
         assertFalse(p.can(GatedOperation.APPROVE_GOAL))
         assertFalse(p.can(GatedOperation.RELEASE_RUN))
-        assertTrue(p.showsApprovals())
         assertFalse(p.navVisible(NavDestination.Memory))
     }
 
@@ -94,21 +89,14 @@ class PermissionRulesTest {
     }
 
     @Test
-    fun operatorHasEveryOperationButApprovals() {
+    fun operatorHasEveryRemainingOperation() {
         val p = enforced(operator)
         assertTrue(p.can(GatedOperation.APPROVE_GOAL))
         assertTrue(p.can(GatedOperation.RELEASE_RUN))
         assertTrue(p.can(GatedOperation.ACKNOWLEDGE_BUDGET))
         assertTrue(p.can(GatedOperation.SUBMIT_TASK))
-        assertTrue(p.can(GatedOperation.ASSIGN_ORDER))
         assertTrue(p.can(GatedOperation.CREATE_PROJECT))
         assertTrue(p.can(GatedOperation.READ_MEMORY))
-        assertTrue(p.can(GatedOperation.EXTEND_ORDER))
-        assertTrue(p.can(GatedOperation.ABANDON_CYCLE))
-        assertTrue(p.can(GatedOperation.DECIDE_SPLIT_PROPOSAL))
-        // STOP_DECIDE は ADMIN と APPROVER だけ。OPERATOR は停止要求を承認できない。
-        assertFalse(p.can(GatedOperation.DECIDE_STOP_REQUEST))
-        assertFalse(p.showsApprovals())
         assertFalse(p.assigneesVisible())
     }
 
@@ -117,7 +105,6 @@ class PermissionRulesTest {
         val p = enforced(admin)
         assertTrue(everyOperation.all { p.can(it) })
         assertTrue(p.navVisible(NavDestination.Assignees))
-        assertTrue(p.navVisible(NavDestination.Approvals))
     }
 
     @Test
@@ -131,15 +118,11 @@ class PermissionRulesTest {
     @Test
     fun everyOperationNeedsTheNamedPermission() {
         // 対応表: 同じ権限を要する操作が、app.js と サーバーの規則どおりに並ぶ。
-        assertEquals(SelfDevPermission.STOP_DECIDE, GatedOperation.DECIDE_STOP_REQUEST.permission)
         assertEquals(SelfDevPermission.GOAL_WRITE, GatedOperation.APPROVE_GOAL.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.RELEASE_RUN.permission)
         assertEquals(SelfDevPermission.BUDGET_OVERRIDE, GatedOperation.ACKNOWLEDGE_BUDGET.permission)
         assertEquals(SelfDevPermission.SPEND_START, GatedOperation.SUBMIT_TASK.permission)
         assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.CREATE_PROJECT.permission)
-        assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.EXTEND_ORDER.permission)
-        assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.ABANDON_CYCLE.permission)
-        assertEquals(SelfDevPermission.ORDER_MANAGE, GatedOperation.DECIDE_SPLIT_PROPOSAL.permission)
         assertEquals(SelfDevPermission.READ_TEXT, GatedOperation.READ_MEMORY.permission)
     }
 

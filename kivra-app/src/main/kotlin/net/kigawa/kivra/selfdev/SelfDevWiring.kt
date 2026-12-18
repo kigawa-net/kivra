@@ -154,8 +154,7 @@ internal fun buildSelfDev(
     memory: SelfDevMemoryRecorder = SelfDevMemoryRecorder.OFF,
     /** The suppression shadow (ADR 0016 P3). Used by the Planner only. */
     suppress: SuppressShadow = SuppressShadow.OFF,
-    /** The orders' settings. The Planner reads the child depth and the cycle cap from it (ADR 0015 addendum 2026-11-22). */
-    orderSettings: OrderSettings = OrderSettings.disabled(),
+    /** The Planner reads no child-order settings now (P4c: the order loop is gone, so the depth stays 0 and the cap 1). */
     /** The rate in force, swapped by the automatic refresher. Null keeps the env value only (the previous behaviour). */
     fxRates: net.kigawa.kivra.modelgateway.FxRates? = null,
 ): SelfDevParts {
@@ -337,7 +336,6 @@ internal fun buildSelfDev(
         val repoFiles = if (autopilotConfig.plannerRepoTree) repoTree else null
         buildPlanWorker(
             autopilotConfig, registry, gateway, SelfDevOperatorRepository(database), tenantId, repoFiles, repoTree, memory, suppress, selfDevRouter,
-            orderSettings,
         )
     }
     // ADR 0014 S1: the shadow judgement. Built only with the autopilot and its shadow switch on; it reads GitHub and writes the audit only.
@@ -473,7 +471,6 @@ private fun buildPlanWorker(
     memory: SelfDevMemoryRecorder,
     suppress: SuppressShadow,
     router: DifficultyRouter?,
-    orderSettings: OrderSettings,
 ): PlannerWorker {
     check(registry.models.any { it.id == PLANNER_MODEL_ID && it.lifecycle == Lifecycle.ACTIVE }) {
         "the autopilot planner model is not an active model in the registry"
@@ -484,8 +481,6 @@ private fun buildPlanWorker(
         config = PlannerConfig(
             budgetScopes = listOf(tenantId),
             autopilot = config,
-            childOrderMaxDepth = orderSettings.maxDepth,
-            childOrderMaxCyclesCap = orderSettings.maxCyclesCap,
         ),
         repoFiles = repoFiles,
         repoSizes = repoSizes,

@@ -3,10 +3,11 @@ package net.kigawa.kivra.core.hierarchy
 /**
  * 基本設計仕様 §8 Modification Model。
  *
- * Activity と Order の改変・自己改変を共通の仕組みで管理する。
+ * Activity と Order・Task の改変・自己改変を共通の仕組みで管理する。
  * 承認者は Control Plane が親子関係から決定する (§8.3):
  * Activity の自己改変は親 Activity (Root は不要)、Order の自己改変は
- * Activity 直下なら所属 Activity、Order 直下なら親 Order。
+ * Activity 直下なら所属 Activity、Order 直下なら親 Order、
+ * Task の自己改変は親 Task (トップレベル Task は所属 Order)。
  */
 enum class ModificationStatus { REQUESTED, APPROVED, REJECTED, APPLIED }
 
@@ -51,6 +52,21 @@ fun resolveSelfModificationApprover(
     else EntityRef.Order(requireNotNull(parentOrder) { "child order requires parent" }.id)
 
 /**
+ * §8.1 Task の自己改変の承認者。例外なし。親 Task があれば親 Task、
+ * トップレベル Task (親なし) は所属 Order が承認する。
+ */
+fun resolveSelfModificationApprover(
+    target: Task,
+    parentTask: Task?,
+    parentOrder: Order?,
+): EntityRef =
+    if (target.parentId != null) EntityRef.Task(
+        requireNotNull(parentTask) { "child task requires parent" }.id,
+    ) else EntityRef.Order(
+        requireNotNull(parentOrder) { "top-level task requires order" }.id,
+    )
+
+/**
  * 改変要求の承認者をサーバ側で解決する (§8.3: Control Plane が親子関係から決定)。
  * 自己改変要求のみを扱い、要求者は対象自身とする。対象が存在しない場合と、
  * 承認不要な Root Activity の場合は null。
@@ -59,6 +75,7 @@ fun resolveRequestApprover(
     target: EntityRef,
     activities: ActivityStore,
     orders: OrderStore,
+    tasks: TaskStore,
 ): EntityRef? {
     return when (target) {
     is EntityRef.Activity -> {
@@ -75,6 +92,15 @@ fun resolveRequestApprover(
             resolveSelfModificationApprover(order, parent)
         }
     }
-    is EntityRef.Task -> null
+    is EntityRef.Task -> {
+        val task = tasks.get(target.id) ?: return null
+        if (task.parentId != null) {
+            val parent = tasks.get(task.parentId) ?: return null
+            resolveSelfModificationApprover(task, parent, null)
+        } else {
+            val order = orders.get(task.orderId) ?: return null
+            resolveSelfModificationApprover(task, null, order)
+        }
+    }
     }
 }

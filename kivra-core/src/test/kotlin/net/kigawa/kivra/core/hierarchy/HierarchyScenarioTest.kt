@@ -73,7 +73,7 @@ class HierarchyScenarioTest {
         // 3-4. Order が調査 Task を作成し Exec を割り当てる
         val survey = Task(
             id = TaskId("survey"), orderId = OrderId("investigate"), parentId = null,
-            title = "survey", description = "", execPerms = setOf(read), status = TaskStatus.PENDING,
+            title = "survey", description = "", execPerms = setOf(read), revision = 0, status = TaskStatus.PENDING,
         )
         assertEquals(allowed(), taskMgr.create(investigation, survey))
 
@@ -103,7 +103,7 @@ class HierarchyScenarioTest {
         val fix = order("fix", "kivra-dev")
         val impl = Task(
             id = TaskId("impl"), orderId = OrderId("fix"), parentId = null,
-            title = "impl", description = "", execPerms = setOf(read, write), status = TaskStatus.PENDING,
+            title = "impl", description = "", execPerms = setOf(read, write), revision = 0, status = TaskStatus.PENDING,
         )
         assertEquals(allowed(), taskMgr.create(fix, impl))
 
@@ -131,7 +131,7 @@ class HierarchyScenarioTest {
             reason = "clarify",
         )
         assertEquals(allowed(), mods.decide(req.id, EntityRef.Activity(ActivityId("root")), approved = true))
-        val applier = ModificationApplier(activities, orders, mods)
+        val applier = ModificationApplier(activities, orders, mods, tasks)
         assertEquals(allowed(), applier.apply(req.id))
         assertEquals("manages kivra dev", activities.get(ActivityId("kivra-dev"))?.description)
 

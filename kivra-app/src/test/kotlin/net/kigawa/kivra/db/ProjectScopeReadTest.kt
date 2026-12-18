@@ -6,8 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import net.kigawa.kivra.core.RunId
-import net.kigawa.kivra.core.autopilot.OrderActor
-import net.kigawa.kivra.core.autopilot.StopRequestReason
 import net.kigawa.kivra.core.autopilot.TaskState
 import net.kigawa.kivra.selfdev.memory.MemoryChannel
 import net.kigawa.kivra.selfdev.memory.MemoryCandidate
@@ -38,11 +36,6 @@ class ProjectScopeReadTest {
         return id
     }
 
-    private fun TestDb.order(title: String, projectId: String?): String =
-        assertIs<CreateRootResult.Created>(
-            SelfDevOrderRepository(database).createRoot(operator, title, "policy", "kigawa-net/kivra", 1, projectId),
-        ).order.orderId
-
     private fun TestDb.run(key: String, projectId: String?): RunId =
         (runs.submitTask(operator, key, "Run $key", projectId = projectId) as TaskSubmitResult.Created).run.runId
 
@@ -61,16 +54,14 @@ class ProjectScopeReadTest {
     }
 
     @Test
-    fun `the task and order lists are narrowed the same way, and an unknown project is an empty list`() = TestDb { dataSource ->
-        // The legacy task needs a nullable project_id, and the order list needs the V61 assignments table.
-        val versions = MIGRATION_FILES.keys.filter { it <= 51 } + 61
+    fun `the task list is narrowed the same way, and an unknown project is an empty list`() = TestDb { dataSource ->
+        // The legacy task needs a nullable project_id.
+        val versions = MIGRATION_FILES.keys.filter { it <= 51 }
         migrateOnly(dataSource, *versions.toIntArray())
     }.use { db ->
         val alpha = db.projectA()
         val taskAlpha = db.task("a", alpha)
         val taskNone = db.task("n", null)
-        val orderAlpha = db.order("alpha order", alpha)
-        val orderNone = db.order("none order", null)
         val unknown = ProjectFilter.Only("01UNKNOWN" + "Z".repeat(17))
 
         val ops = SelfDevOperatorRepository(db.database)
@@ -78,11 +69,6 @@ class ProjectScopeReadTest {
         assertEquals(listOf(taskAlpha), ops.listTasks(50, ProjectFilter.Only(alpha)).map { it.taskId })
         assertEquals(listOf(taskNone), ops.listTasks(50, ProjectFilter.Unassigned).map { it.taskId })
         assertEquals(emptyList(), ops.listTasks(50, unknown).map { it.taskId })
-
-        val orders = SelfDevOrderRepository(db.database)
-        assertEquals(setOf(orderAlpha, orderNone), orders.list(50).map { it.orderId }.toSet())
-        assertEquals(listOf(orderAlpha), orders.list(50, ProjectFilter.Only(alpha)).map { it.orderId })
-        assertEquals(listOf(orderNone), orders.list(50, ProjectFilter.Unassigned).map { it.orderId })
     }
 
     @Test
@@ -90,7 +76,6 @@ class ProjectScopeReadTest {
         val alpha = db.projectA()
         val taskNone = db.task("loop-n", null)
         val taskAlpha = db.task("loop-a", alpha)
-        val orderNone = db.order("loop order", null)
         val runNone = db.run("loop-run", null)
 
         // The dispatcher's queries, which take no project: a task with no project is still one of its tasks.
@@ -99,32 +84,9 @@ class ProjectScopeReadTest {
         assertTrue(taskNone in submitted, "a task with no project is still seen by the loop")
         assertTrue(taskAlpha in submitted)
 
-        // The order guards: an ACTIVE order with no project is still active.
-        assertTrue(SelfDevOrderRepository(db.database).activeOrders(50).any { it.orderId == orderNone })
-
         // The Run loop: a Run with no project is still a Run the loop sees.
         assertTrue(db.runs.countActiveRuns() >= 1, "the Run with no project is still active")
         assertTrue(runNone in db.runs.findActiveRuns().map { it.runId }, "the Run with no project is still found by the loop")
-    }
-
-    @Test
-    fun `the stop requests of pending orders are narrowed by the order's project, with the project id on each`() = TestDb().use { db ->
-        val alpha = db.projectA()
-        val orderAlpha = db.order("alpha order", alpha)
-        db.order("none order", null)
-        val orders = SelfDevOrderRepository(db.database)
-        val reason = StopRequestReason.REQUESTABLE.first()
-        val reqAlpha = assertIs<OrderResult.Moved<SelfDevOrderStopRequest>>(
-            orders.requestStop(orderAlpha, orders.get(orderAlpha)!!.version, operator, OrderActor.HUMAN, reason),
-        ).value.requestId
-        // Only the project's order gets a stop request here: a second request in this test is refused by the repository's transition
-        // rules, which this test does not cover. The unassigned list is therefore checked to be empty.
-        assertEquals(setOf(reqAlpha), orders.pendingStopRequests(50).map { it.requestId }.toSet())
-        val inAlpha = orders.pendingStopRequests(50, ProjectFilter.Only(alpha))
-        assertEquals(listOf(reqAlpha), inAlpha.map { it.requestId })
-        assertEquals(alpha, inAlpha.single().projectId)
-        assertEquals(emptyList(), orders.pendingStopRequests(50, ProjectFilter.Unassigned).map { it.requestId })
-        assertEquals(alpha, orders.projectIdOfStopRequest(reqAlpha))
     }
 
     @Test

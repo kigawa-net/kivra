@@ -64,6 +64,20 @@ class HierarchyRunRoutesTest {
                         net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
                     ),
                     runIdentity,
+                    permissions = net.kigawa.kivra.core.hierarchy.PermissionManager(
+                        net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                    ),
+                    revocations = net.kigawa.kivra.core.hierarchy.RevocationService(
+                        net.kigawa.kivra.core.hierarchy.PermissionManager(
+                            net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                        ),
+                        activities, orders, tasks,
+                    ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(
+                        activities, orders, tasks,
+                        net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                    ),
+                    taskRuns = TaskRunManager(tasks, DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
                 )
                 configureHierarchyRunRoutes(
                     tasks,

@@ -3,12 +3,16 @@ package net.kigawa.kivra.core.hierarchy
 /**
  * 基本設計仕様 §3.2 Operation の種類と実行ディスパッチ。
  *
- * Root 以外の Operation の具体形は未確定事項 (§13) のため、ここでは
- * Activity の実行方式に対応する暫定の種類だけを定義する:
- * - noop: 何もしない (テスト/プレースホルダ)。
- * - manual: 人間の操作で駆動する。execute() は何もしない。
- * - polling: 定期実行。間隔は config の `intervalSeconds`。駆動は Scheduler の責務 (未配線)。
- * - reactive: Message 受信で駆動する。execute() は何もしない。
+ * Activity 実行方式の確定 (2026-12-11 に確定宣言。§19 の一部):
+ *
+ * | 方式 | 駆動源 | 対象 kind | 実装 |
+ * | 定期 | `HierarchyPoller.tick` (内部タイマ + ai-scheduler callback は同一 tick) | `polling` | 実装済み。ACTIVE のみ、有効間隔ごと |
+ * | イベント | Message 到着 (push 試行 + pull 代替) | `reactive` | `onMessage` で push 試行し、拒否時は QUEUED のまま `pendingFor` で pull |
+ * | 手動 | 運営者の明示実行 (`POST activities/{id}/execute`) | `manual` | `execute` を1回駆動。ACTIVE のみ |
+ * | 常駐 | なし | — | Activity 単位の常駐プロセスは持たない。常駐するのは poller のループのみ |
+ *
+ * - `noop`: 何もしない (テスト/プレースホルダ)。
+ * - `Custom`: 外部配線が必須。ハンドラ未登録は fail-closed で拒否する。
  *
  * [OperationController] はハンドラ表で解決し、未知の種類や未配線の種類は
  * fail-closed で拒否する ([Refusal.UNKNOWN_OPERATION])。
@@ -52,6 +56,28 @@ sealed interface OperationKind {
 
         val wellKnown: Set<String> = setOf(Noop.name, Manual.name, Polling.name, Reactive.name)
     }
+}
+
+/**
+ * polling の `intervalSeconds` の正準範囲 (2026-12-09 に確定。§19 Operation の種類)。
+ * 5 秒未満の busy-loop と 1 時間超の放置を防ぐ。実行側 (`HierarchyPoller`) の
+ * 有効窓 (5〜3600、不正時は既定間隔へ倒す) と一致させ、作成・更新時には
+ * 範囲外を拒否して意図の食い違いを早期に止める (fail-closed)。
+ */
+val VALID_POLLING_INTERVAL_SECONDS = 5L..3600L
+
+/**
+ * 実行設定の検証。polling の `intervalSeconds` は、存在するときだけ
+ * [VALID_POLLING_INTERVAL_SECONDS] の整数でなければならない。
+ * 未設定は可 (poller の固定間隔を使う)。polling 以外の種別は検証しない
+ * (Custom の config 運用を縛らない)。
+ */
+fun validateOperationConfig(definition: OperationDefinition): Decision {
+    if (definition.kind != OperationKind.Polling.name) return allowed()
+    val raw = definition.config["intervalSeconds"] ?: return allowed()
+    val seconds = raw.toLongOrNull() ?: return refused(Refusal.INVALID_MODIFICATION)
+    return if (seconds in VALID_POLLING_INTERVAL_SECONDS) allowed()
+    else refused(Refusal.INVALID_MODIFICATION)
 }
 
 class NoopActivityOperation : ActivityOperation {

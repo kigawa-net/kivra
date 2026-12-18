@@ -10,6 +10,7 @@ import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityManager
 import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.BindAssignment
 import net.kigawa.kivra.core.hierarchy.ConversationId
 import net.kigawa.kivra.core.hierarchy.DomainBindPerm
 import net.kigawa.kivra.core.hierarchy.EntityRef
@@ -40,7 +41,7 @@ class HierarchyDbTest {
     private val read = ExecPerm(ResourceRef("repo"), setOf("read"))
     private val write = ExecPerm(ResourceRef("repo"), setOf("write"))
 
-    private fun activity(id: String, parent: String? = null) = Activity(
+    private fun activity(id: String, parent: String? = null, projectId: String? = null) = Activity(
         id = ActivityId(id),
         parentId = parent?.let { ActivityId(it) },
         type = ActivityType.AI,
@@ -51,6 +52,7 @@ class HierarchyDbTest {
         scopedBindPerms = setOf(ScopedBindPerm(setOf(read))),
         revision = 0,
         status = ActivityStatus.ACTIVE,
+        projectId = projectId,
     )
 
     @Test
@@ -66,6 +68,55 @@ class HierarchyDbTest {
         assertEquals(listOf(activity("c", parent = "a")), store.childrenOf(ActivityId("a")))
         assertTrue(store.remove(ActivityId("c")))
         assertNull(store.get(ActivityId("c")))
+    }
+
+    @Test
+    fun `activity project id round trips and filters`() = TestDb().use { db ->
+        val project = "A".repeat(26)
+        val store = DbActivityStore(db.database, db.clock)
+        store.put(activity("root"))
+        store.put(activity("proj", parent = "root", projectId = project))
+        store.put(activity("child", parent = "proj", projectId = project))
+        assertEquals(project, store.get(ActivityId("proj"))?.projectId)
+        assertEquals(listOf("child", "proj"), store.ofProject(project).map { it.id.value }.sorted())
+        assertTrue(store.ofProject("B".repeat(26)).isEmpty())
+    }
+
+    @Test
+    fun `creates record bindings in the durable store`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        val orders = DbOrderStore(db.database, db.clock)
+        val tasks = DbTaskStore(db.database, db.clock)
+        val bindings = DbBindingStore(db.database, db.clock)
+        val actMgr = ActivityManager(activities, bindings)
+        val orderMgr = OrderManager(activities, orders, bindings)
+        val taskMgr = TaskManager(orders, tasks, bindings)
+
+        assertEquals(allowed(), actMgr.create(activity("root")))
+        val order = Order(
+            id = OrderId("o1"), activityId = ActivityId("root"), parentId = null,
+            title = "o1", description = "", acceptanceCriteria = emptyList(),
+            domainBindPerms = setOf(DomainBindPerm(setOf(read, write))),
+            scopedBindPerms = setOf(ScopedBindPerm(setOf(read))),
+            revision = 0, status = OrderStatus.OPEN,
+        )
+        assertEquals(allowed(), orderMgr.createTopLevel(activities.get(ActivityId("root"))!!, order))
+        val task = Task(
+            id = TaskId("t1"), orderId = OrderId("o1"), parentId = null,
+            title = "t1", description = "", execPerms = setOf(read), revision = 0, status = TaskStatus.PENDING,
+        )
+        assertEquals(allowed(), taskMgr.create(order, task))
+
+        val orderBinds = bindings.byTarget(EntityRef.Order(OrderId("o1")))
+        assertEquals(2, orderBinds.size, "domain and scoped assignments are recorded")
+        assertEquals(
+            setOf(BindAssignment.ACTIVITY_TO_OWN_ORDER_DOMAIN, BindAssignment.ACTIVITY_TO_OWN_ORDER_SCOPED),
+            orderBinds.map { it.assignment }.toSet(),
+        )
+        val taskBinds = bindings.byTarget(EntityRef.Task(TaskId("t1")))
+        assertEquals(1, taskBinds.size)
+        assertEquals(BindAssignment.ORDER_TO_OWN_TASK_EXEC, taskBinds[0].assignment)
+        assertEquals(setOf(read), taskBinds[0].perms)
     }
 
     @Test
@@ -89,7 +140,7 @@ class HierarchyDbTest {
         assertEquals(allowed(), orderMgr.createTopLevel(activity("root"), order))
         val task = Task(
             id = TaskId("t1"), orderId = OrderId("o1"), parentId = null,
-            title = "t1", description = "", execPerms = setOf(read), status = TaskStatus.PENDING,
+            title = "t1", description = "", execPerms = setOf(read), revision = 0, status = TaskStatus.PENDING,
         )
         assertEquals(allowed(), taskMgr.create(order, task))
         assertEquals(listOf(task), tasks.ofOrder(OrderId("o1")))
@@ -132,6 +183,71 @@ class HierarchyDbTest {
         assertEquals(
             refused(net.kigawa.kivra.core.hierarchy.Refusal.WRONG_STATUS),
             mods.markApplied(req.id, currentRevision = 0),
+        )
+    }
+
+    @Test
+    fun `durable message reads follow creation order`() = TestDb().use { db ->
+        val store = DbMessageStore(db.database, db.clock)
+        val t0 = Instant.parse("2026-12-10T00:00:00Z")
+        fun message(id: String, at: Instant) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a1")),
+            recipient = EntityRef.Order(OrderId("o1")),
+            type = MessageType.REPORT,
+            content = id,
+            conversationId = ConversationId("c1"),
+            replyToId = null,
+            createdAt = at,
+        )
+        // 投入順を崩しても (createdAt, id) 順で返る (InMemory と同じ契約)
+        store.put(message("m2", t0.plusSeconds(1)))
+        store.put(message("m0b", t0))
+        store.put(message("m1", t0))
+        store.put(message("m0a", t0))
+
+        val toOrder = EntityRef.Order(OrderId("o1"))
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2"),
+            store.forRecipient(toOrder).map { it.id.value },
+        )
+        assertEquals(
+            listOf("m0a", "m0b", "m1", "m2"),
+            store.conversation(ConversationId("c1")).map { it.id.value },
+        )
+        assertEquals(message("m1", t0), store.get(MessageId("m1")))
+    }
+
+    @Test
+    fun `durable duplicate send is refused and pending redelivers`() = TestDb().use { db ->
+        val messages = MessageService(
+            DbMessageStore(db.database, db.clock),
+            DbMessageDeliveryStore(db.database, db.clock),
+        )
+        val toOrder = EntityRef.Order(OrderId("o1"))
+        fun message(id: String) = Message(
+            id = MessageId(id),
+            sender = EntityRef.Activity(ActivityId("a1")),
+            recipient = toOrder,
+            type = MessageType.REPORT,
+            content = id,
+            conversationId = ConversationId("c1"),
+            replyToId = null,
+            createdAt = Instant.parse("2026-12-10T00:00:00Z"),
+        )
+        assertEquals(allowed(), messages.send(message("m1"), MessageRelation(senderIsOwnerActivity = true)))
+        assertEquals(
+            refused(net.kigawa.kivra.core.hierarchy.Refusal.ALREADY_EXISTS),
+            messages.send(message("m1"), MessageRelation(senderIsOwnerActivity = true)),
+        )
+        assertEquals(listOf("m1"), messages.forRecipient(toOrder).map { it.id.value })
+        assertEquals(listOf("m1"), messages.pendingFor(toOrder).map { it.id.value })
+        assertEquals(allowed(), messages.redeliver(MessageId("m1")))
+        assertEquals(allowed(), messages.acknowledge(MessageId("m1")))
+        assertEquals(emptyList(), messages.pendingFor(toOrder).map { it.id.value })
+        assertEquals(
+            refused(net.kigawa.kivra.core.hierarchy.Refusal.WRONG_STATUS),
+            messages.redeliver(MessageId("m1")),
         )
     }
 
@@ -228,7 +344,7 @@ class HierarchyDbTest {
         )
         val task = Task(
             id = TaskId("t1"), orderId = OrderId("o1"), parentId = null,
-            title = "t1", description = "", execPerms = setOf(read), status = TaskStatus.PENDING,
+            title = "t1", description = "", execPerms = setOf(read), revision = 0, status = TaskStatus.PENDING,
         )
         assertEquals(allowed(), taskMgr.create(order, task))
         val run = mgr.start(TaskId("t1"))!!

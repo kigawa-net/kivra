@@ -9,10 +9,10 @@ import org.slf4j.LoggerFactory
  *
  * ai-scheduler は at-least-once 配送のため、重複 tick は無害である (tick 自体は冪等:
  * 各 Activity の execute 成否を記録するだけで、副作用は controller のハンドラ側に閉じる)。
- * 個別 Activity の `intervalSeconds` には未対応 (固定間隔の v1)。
+ * 有効間隔は activity ごとの `operation.config["intervalSeconds"]` に従う (未設定・不正時は poller の固定間隔)。
  *
- * 配送経路 (callback HTTP 受け口 / SchedulePoller の poll ループ) は未配線であり、
- * Application.kt では job 登録のみ行う。登録された job が発火したら本 sink が tick する。
+ * 配送は二経路 (at-least-once): `POST /api/scheduler/callback` と、同じハンドラを
+ * 共有する `SchedulePollLoop` の再観測 (callback retry と poll が再配送を担う)。
  */
 class HierarchyScheduleTrigger(
     private val poller: HierarchyPoller,

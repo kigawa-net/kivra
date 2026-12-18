@@ -73,4 +73,29 @@ class PermissionManager(private val bindings: BindingStore) {
         }
         return removed
     }
+
+    /**
+     * エンティティの削除に伴う割り当て記録の掃除。対象が granter または target の
+     * 行をすべて消す。現状の記録は作成時の親→子割り当てのみであり、leaf 削除では
+     * target 側の行だけが存在するはずだが、将来の grant API に備えて両方向を消す。
+     * 派生権限の巻き戻しは行わない (leaf に派生先はなく、grant API 導入時に再検討)。
+     */
+    fun purgeEntity(entity: EntityRef): Int = bindings.purgeEntity(entity)
+}
+
+/**
+ * [PermissionManager.purgeEntity] の実体。[BindingStore] だけあれば使えるため、
+ * 各 Manager の削除経路からも直接呼べる。
+ */
+fun BindingStore.purgeEntity(entity: EntityRef): Int {
+    var removed = 0
+    for (b in byTarget(entity)) {
+        val id = b.id ?: continue
+        if (remove(id)) removed++
+    }
+    for (b in grantedBy(entity)) {
+        val id = b.id ?: continue
+        if (remove(id)) removed++
+    }
+    return removed
 }

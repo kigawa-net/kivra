@@ -63,6 +63,9 @@ fun BindPermHolder.domainExecPerms(): Set<ExecPerm> =
  * [requested] の各 ExecPerm が [granted] のいずれかに包含されるか。
  * 包含条件: 同一 resource、かつ actions が部分集合、かつ付与側の制約が
  * 要求側にすべて含まれる (要求側が同等以上に厳しい条件を受け入れる場合のみ可)。
+ *
+ * 確定ルール (2026-12-11 に確定宣言。§19 の一部)。全検証経路
+ * (作成・改変・委譲・standalone 付与) で強制する。
  */
 fun covers(granted: Set<ExecPerm>, requested: Set<ExecPerm>): Boolean =
     requested.all { req ->

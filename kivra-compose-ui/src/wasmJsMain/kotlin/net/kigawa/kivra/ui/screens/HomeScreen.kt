@@ -92,9 +92,6 @@ private fun ProjectHomeRow(target: HomeTarget, s: ProjectSummary?, onNavigate: (
                 SelectableText("未分類のデータはありません", style = MaterialTheme.typography.bodySmall)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onNavigate(Route.ProjectPage(target.id, NavDestination.Approvals)) }) {
-                    SelectableText("承認 ${s.approvals?.toString() ?: "取得できません"}")
-                }
                 TextButton(onClick = { onNavigate(Route.ProjectPage(target.id, NavDestination.Tasks)) }) {
                     SelectableText("失敗・解放待ち ${s.attention?.toString() ?: "取得できません"}")
                 }

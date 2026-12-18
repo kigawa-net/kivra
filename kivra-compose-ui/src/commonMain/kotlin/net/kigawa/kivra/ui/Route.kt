@@ -105,6 +105,11 @@ sealed interface Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
 
+    /** 改変要求の詳細。承認キューは一覧 API が無いため ID 指定で開く。 */
+    data class HierarchyModificationDetail(val requestId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
     /** 解釈できないハッシュ(id のパーセント符号化が壊れている等)。画面に「リンクが正しくありません」と出す。 */
     data class Invalid(val hash: String) : Route {
         override val nav: NavDestination? get() = null
@@ -132,6 +137,7 @@ fun parseRoute(hash: String): Route {
     val id = percentDecode(segments[1])
     if (id.isNullOrBlank()) return Route.Invalid(hash)
     if (segments[0] == "projects") return projectRoute(id, segments.drop(2)) ?: Route.Invalid(hash)
+    if (segments[0] == "modifications" && segments.size == 2) return Route.HierarchyModificationDetail(id)
     return globalDetailRoute(segments[0], id, segments.drop(2)) ?: Route.Invalid(hash)
 }
 
@@ -210,6 +216,7 @@ fun Route.toHash(): String = when (this) {
     is Route.HierarchyOrderDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}"
     is Route.HierarchyTaskDetail ->
         "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
+    is Route.HierarchyModificationDetail -> "#/modifications/${percentEncode(requestId)}"
     is Route.Invalid -> "#/"
 }
 
@@ -318,6 +325,11 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             Crumb(activityId, Route.ActivityDetail(activityId)),
             Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
             Crumb(taskId, null),
+        )
+        is Route.HierarchyModificationDetail -> listOf(
+            Crumb("全体", null),
+            Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
+            Crumb(requestId, null),
         )
     }
 }

@@ -38,7 +38,6 @@ import net.kigawa.kivra.core.DevelopmentRunState
 import net.kigawa.kivra.db.Assignee
 import net.kigawa.kivra.db.AssigneeRole
 import net.kigawa.kivra.db.AssigneeResult
-import net.kigawa.kivra.db.CreateRootResult
 import net.kigawa.kivra.db.MemberPutResult
 import net.kigawa.kivra.db.MemorySaveResult
 import net.kigawa.kivra.db.ProjectBackfillRepository
@@ -49,7 +48,6 @@ import net.kigawa.kivra.db.RepoAddResult
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.db.SelfDevMemoryRepository
 import net.kigawa.kivra.db.SelfDevOperatorRepository
-import net.kigawa.kivra.db.SelfDevOrderRepository
 import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
@@ -142,9 +140,6 @@ class ProjectDrainRoutesTest {
     private fun TestDb.populate(project: String, tag: String): Populated {
         val t1 = task("$tag-1", project)
         val t2 = task("$tag-2", project)
-        val order = assertIs<CreateRootResult.Created>(
-            SelfDevOrderRepository(database).createRoot(operator, "order $tag", "policy", "kigawa-net/$tag", projectId = project),
-        ).order.orderId
         val memory = assertIs<MemorySaveResult.Written>(
             SelfDevMemoryRepository(database, enabled = true).save(
                 MemoryCandidate(
@@ -166,13 +161,12 @@ class ProjectDrainRoutesTest {
         newDbStore(this, clock).setProjectBudget(project, BigDecimal("1000"), BigDecimal("0.8"))
         val asg = assignee("owned-$tag")
         exec("UPDATE selfdev_assignees SET project_id = ? WHERE assignee_id = ?", project, asg)
-        return Populated(t1, t2, order, memory, run, asg, member, other)
+        return Populated(t1, t2, memory, run, asg, member, other)
     }
 
     private class Populated(
         val task1: String,
         val task2: String,
-        val order: String,
         val memory: String,
         val run: String,
         val assignee: String,
@@ -186,7 +180,7 @@ class ProjectDrainRoutesTest {
 
     /** The rows of [project] across the tables a drain moves or removes. */
     private fun TestDb.rowsOf(project: String): Int = listOf(
-        "project_repos", "project_members", "project_budgets", "selfdev_tasks", "selfdev_orders",
+        "project_repos", "project_members", "project_budgets", "selfdev_tasks",
         "selfdev_memory_records", "development_runs", "selfdev_assignees", "project_claude_accounts",
     ).sumOf { count(it, "project_id = '$project'") }
 
@@ -218,7 +212,7 @@ class ProjectDrainRoutesTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(
                 mapOf(
-                    "repos" to 1L, "members" to 3L, "budget" to 1L, "tasks" to 2L, "orders" to 1L,
+                    "repos" to 1L, "members" to 3L, "budget" to 1L, "tasks" to 2L,
                     "memory" to 1L, "runs" to 1L, "assignees" to 1L, "claudeAccount" to 1L,
                 ),
                 counts(response.bodyAsText()),
@@ -227,12 +221,11 @@ class ProjectDrainRoutesTest {
                 execQuery("SELECT repo_key, project_id FROM project_repos") { "${it.getString(1)}->${it.getString(2)}" }
             }
             assertEquals(listOf("kigawa-net/s->$target"), repoDump, "repo rows after the drain (source=$source, target=$target)")
-            for (table in listOf("project_repos", "project_members", "project_budgets", "selfdev_tasks", "selfdev_orders", "selfdev_memory_records", "development_runs", "selfdev_assignees")) {
+            for (table in listOf("project_repos", "project_members", "project_budgets", "selfdev_tasks", "selfdev_memory_records", "development_runs", "selfdev_assignees")) {
                 assertEquals(0, db.count(table, "project_id = '$source'"), "rows left in $table")
             }
             assertEquals(target, db.projectOfRow("selfdev_tasks", "task_id", p.task1))
             assertEquals(target, db.projectOfRow("selfdev_tasks", "task_id", p.task2))
-            assertEquals(target, db.projectOfRow("selfdev_orders", "order_id", p.order))
             assertEquals(target, db.projectOfRow("selfdev_memory_records", "record_id", p.memory))
             assertEquals(target, db.projectOfRow("development_runs", "run_id", p.run))
             assertEquals(target, db.projectOfRow("selfdev_assignees", "assignee_id", p.assignee))
@@ -435,7 +428,7 @@ class ProjectDrainRoutesTest {
         val lines = appender.list.filter { it.loggerName == "net.kigawa.kivra.project.admin" }.map { it.formattedMessage }
         val drain = lines.single { it.contains("action=PROJECT_DRAIN") }
         assertTrue(drain.contains("mode=EXECUTE result=OK"), drain)
-        assertTrue(drain.contains("counts=repos=1,members=3,budget=1,tasks=2,orders=1,memory=1,runs=1,assignees=1"), drain)
+        assertTrue(drain.contains("counts=repos=1,members=3,budget=1,tasks=2,memory=1,runs=1,assignees=1"), drain)
         assertFalse(drain.contains(source) || drain.contains(target) || drain.contains("kigawa-net/"), drain)
     }
 

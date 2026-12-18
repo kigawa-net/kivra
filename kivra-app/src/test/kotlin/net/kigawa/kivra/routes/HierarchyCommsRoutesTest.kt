@@ -27,12 +27,16 @@ import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.auth.resolveTaskApiIdentity
 import net.kigawa.kivra.core.hierarchy.Activity
 import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityContext
 import net.kigawa.kivra.core.hierarchy.ActivityManager
+import net.kigawa.kivra.core.hierarchy.ActivityOperation
 import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.Message
 import net.kigawa.kivra.core.hierarchy.MessageService
 import net.kigawa.kivra.core.hierarchy.ModificationApplier
 import net.kigawa.kivra.core.hierarchy.ModificationManager
+import net.kigawa.kivra.core.hierarchy.OperationController
 import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.OrderManager
 import net.kigawa.kivra.core.hierarchy.TaskManager
@@ -54,7 +58,7 @@ private const val OPERATOR = "operator@example.com"
 class HierarchyCommsRoutesTest {
     private val clock: Clock = Clock.systemUTC()
 
-    private fun ApplicationTestBuilder.setUp(db: TestDb) {
+    private fun ApplicationTestBuilder.setUp(db: TestDb, controller: OperationController = OperationController()) {
         val activities = DbActivityStore(db.database, clock)
         val orders = DbOrderStore(db.database, clock)
         val tasks = DbTaskStore(db.database, clock)
@@ -68,8 +72,23 @@ class HierarchyCommsRoutesTest {
             routing {
                 configureHierarchyCommsRoutes(
                     activities, orders, tasks, messages, modifications,
-                    ModificationApplier(activities, orders, modifications),
+                    ModificationApplier(
+                        activities, orders, modifications, tasks,
+                        bindings = net.kigawa.kivra.db.DbBindingStore(db.database, clock),
+                        runManager = net.kigawa.kivra.core.hierarchy.TaskRunManager(
+                            tasks,
+                            net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
+                            net.kigawa.kivra.db.DbArtifactStore(db.database),
+                        ),
+                        dependencies = net.kigawa.kivra.core.hierarchy.DependencyService(
+                            orders,
+                            tasks,
+                            net.kigawa.kivra.db.DbOrderDependencyStore(db.database, clock),
+                            net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
+                        ),
+                    ),
                     commsIdentity,
+                    controller = controller,
                 )
                 configureHierarchyRoutes(
                     ActivityManager(activities),
@@ -82,6 +101,24 @@ class HierarchyCommsRoutesTest {
                         net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
                     ),
                     commsIdentity,
+                    permissions = net.kigawa.kivra.core.hierarchy.PermissionManager(
+                        net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                    ),
+                    revocations = net.kigawa.kivra.core.hierarchy.RevocationService(
+                        net.kigawa.kivra.core.hierarchy.PermissionManager(
+                            net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                        ),
+                        activities, orders, tasks,
+                    ),
+                    grants = net.kigawa.kivra.core.hierarchy.GrantService(
+                        activities, orders, tasks,
+                        net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
+                    ),
+                    taskRuns = net.kigawa.kivra.core.hierarchy.TaskRunManager(
+                        tasks,
+                        net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
+                        net.kigawa.kivra.db.DbArtifactStore(db.database),
+                    ),
                 )
             }
         }
@@ -108,7 +145,7 @@ class HierarchyCommsRoutesTest {
         tasks.put(
             net.kigawa.kivra.core.hierarchy.Task(
                 id = net.kigawa.kivra.core.hierarchy.TaskId("t1"), orderId = net.kigawa.kivra.core.hierarchy.OrderId("o1"),
-                parentId = null, title = "t1", description = "", execPerms = emptySet(),
+                parentId = null, title = "t1", description = "", execPerms = emptySet(), revision = 0,
                 status = net.kigawa.kivra.core.hierarchy.TaskStatus.PENDING,
             ),
         )
@@ -181,6 +218,92 @@ class HierarchyCommsRoutesTest {
     }
 
     @Test
+    fun `reactive activity is notified on message arrival`() = TestDb().use { db ->
+        val seen = mutableListOf<String>()
+        val recording = object : ActivityOperation {
+            override suspend fun execute(context: ActivityContext) = Unit
+            override suspend fun onMessage(context: ActivityContext, message: Message) {
+                seen.add(message.id.value)
+            }
+        }
+        testApplication {
+            setUp(db, OperationController(mapOf("reactive" to recording)))
+            val created = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"reactor","type":"AI","parentId":"root","operationKind":"reactive"}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val reactorId = created.json().getValue("id").jsonPrimitive.content
+
+            val sent = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"$reactorId"},"type":"REPORT","content":"go"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, sent.status)
+            val id = sent.json().getValue("id").jsonPrimitive.content
+            assertEquals(listOf(id), seen)
+
+            // noop 受信者には push しない
+            val sent2 = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"go"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, sent2.status)
+            assertEquals(1, seen.size)
+        }
+    }
+
+    @Test
+    fun `pending lists unacked and redeliver closes after acknowledge`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val sent = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"go"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, sent.status)
+            val id = sent.json().getValue("id").jsonPrimitive.content
+
+            val pending = client.get("/api/hierarchy/messages/pending?recipientKind=ACTIVITY&recipientId=child") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, pending.status)
+            assertEquals(1, Json.parseToJsonElement(pending.bodyAsText()).jsonArray.size)
+
+            val redelivered = client.post("/api/hierarchy/messages/$id/redeliver") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, redelivered.status)
+
+            val acked = client.post("/api/hierarchy/messages/$id/acknowledge") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, acked.status)
+
+            val empty = client.get("/api/hierarchy/messages/pending?recipientKind=ACTIVITY&recipientId=child") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, empty.status)
+            assertEquals(0, Json.parseToJsonElement(empty.bodyAsText()).jsonArray.size)
+
+            val stale = client.post("/api/hierarchy/messages/$id/redeliver") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.Conflict, stale.status, "delivered messages are not redeliverable")
+        }
+    }
+
+    @Test
     fun `modification request decide and apply close the loop`() = TestDb().use { db ->
         testApplication {
             setUp(db)
@@ -232,6 +355,198 @@ class HierarchyCommsRoutesTest {
     }
 
     @Test
+    fun `delete modification removes a leaf task through the flow`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/hierarchy/tasks") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"doomed","orderId":"o1","parentTaskId":"t1"}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val childId = created.json().getValue("id").jsonPrimitive.content
+
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"TASK","targetId":"$childId","expectedRevision":0,"modificationKind":"DELETE","reason":"drop"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            assertEquals("t1", requested.json().getValue("approver").jsonObject.getValue("id").jsonPrimitive.content)
+
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"TASK","approverId":"t1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, applied.status)
+
+            val gone = client.get("/api/hierarchy/tasks/$childId") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.NotFound, gone.status)
+
+            val again = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Conflict, again.status, "no double apply")
+        }
+    }
+
+    @Test
+    fun `root activity delete cannot even be requested`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ACTIVITY","targetId":"root","expectedRevision":0,"modificationKind":"DELETE","reason":"drop"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, requested.status)
+        }
+    }
+
+    @Test
+    fun `delete with remaining references is refused and keeps the row`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ORDER","targetId":"o1","expectedRevision":0,"modificationKind":"DELETE","reason":"drop"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ACTIVITY","approverId":"root","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.BadRequest, applied.status, "o1 still has its task t1")
+
+            val kept = client.get("/api/hierarchy/orders/o1") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, kept.status)
+        }
+    }
+
+    @Test
+    fun `task self-modification resolves the parent task as approver`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/hierarchy/tasks") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"sub","orderId":"o1","parentTaskId":"t1"}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val childId = created.json().getValue("id").jsonPrimitive.content
+
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"TASK","targetId":"$childId","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"title","newValue":"sub2","reason":"clarify"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val approver = requested.json().getValue("approver").jsonObject
+            assertEquals("TASK", approver.getValue("kind").jsonPrimitive.content)
+            assertEquals("t1", approver.getValue("id").jsonPrimitive.content, "the parent task approves a child self-modification")
+
+            val denied = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ORDER","approverId":"o1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.Forbidden, denied.status, "only the resolved approver may decide")
+
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"TASK","approverId":"t1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, applied.status)
+
+            val got = client.get("/api/hierarchy/tasks/$childId") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals("sub2", got.json().getValue("title").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `top-level task self-modification resolves the owning order as approver`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"TASK","targetId":"t1","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"title","newValue":"t1b","reason":"clarify"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val approver = requested.json().getValue("approver").jsonObject
+            assertEquals("ORDER", approver.getValue("kind").jsonPrimitive.content)
+            assertEquals("o1", approver.getValue("id").jsonPrimitive.content, "a top-level task is approved by its order")
+
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ORDER","approverId":"o1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, applied.status)
+
+            val got = client.get("/api/hierarchy/tasks/t1") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals("t1b", got.json().getValue("title").jsonPrimitive.content)
+        }
+    }
+
+    @Test
     fun `root self-modification has no approver to request`() = TestDb().use { db ->
         testApplication {
             setUp(db)
@@ -277,6 +592,111 @@ class HierarchyCommsRoutesTest {
             assertEquals(2, rows.size)
             assertEquals("REQUESTED", rows[0].jsonObject.getValue("fromStatus").jsonPrimitive.content)
             assertEquals("APPLIED", rows[1].jsonObject.getValue("toStatus").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `modification list by target needs both targetKind and targetId`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ACTIVITY","targetId":"child","expectedRevision":0,"reason":"doc"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+
+            val missing = client.get("/api/hierarchy/modifications?targetKind=ACTIVITY") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.BadRequest, missing.status, "targetKind without targetId is rejected")
+
+            val listed = client.get("/api/hierarchy/modifications?targetKind=ACTIVITY&targetId=child") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, listed.status)
+            val rows = Json.parseToJsonElement(listed.bodyAsText()).jsonArray
+            assertEquals(1, rows.size)
+            assertEquals(id, rows[0].jsonObject.getValue("id").jsonPrimitive.content)
+
+            val all = client.get("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, all.status, "no params lists all requests")
+            val allRows = Json.parseToJsonElement(all.bodyAsText()).jsonArray
+            assertEquals(1, allRows.size)
+            assertEquals(id, allRows[0].jsonObject.getValue("id").jsonPrimitive.content)
+
+            val other = client.get("/api/hierarchy/modifications?targetKind=ACTIVITY&targetId=root") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, other.status)
+            assertEquals(0, Json.parseToJsonElement(other.bodyAsText()).jsonArray.size)
+        }
+    }
+
+    @Test
+    fun `order self-modification rejects then approves on retry`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ORDER","targetId":"o1","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"description","newValue":"v2","reason":"doc"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val approver = requested.json().getValue("approver").jsonObject
+            assertEquals("ACTIVITY", approver.getValue("kind").jsonPrimitive.content)
+            assertEquals("root", approver.getValue("id").jsonPrimitive.content, "a top-level order is approved by its activity")
+
+            val rejected = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ACTIVITY","approverId":"root","approved":false}""")
+            }
+            assertEquals(HttpStatusCode.OK, rejected.status)
+
+            val refusedApply = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Conflict, refusedApply.status, "a rejected request is never applied")
+
+            val retry = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ORDER","targetId":"o1","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"description","newValue":"v2","reason":"doc"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, retry.status)
+            val retryId = retry.json().getValue("id").jsonPrimitive.content
+
+            val approved = client.post("/api/hierarchy/modifications/$retryId/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ACTIVITY","approverId":"root","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$retryId/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, applied.status)
+
+            val got = client.get("/api/hierarchy/orders/o1") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals("v2", got.json().getValue("description").jsonPrimitive.content)
         }
     }
 }

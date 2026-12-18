@@ -14,6 +14,7 @@ class RunsTest {
         title = id,
         description = "",
         execPerms = emptySet(),
+        revision = 0,
         status = TaskStatus.PENDING,
     )
 
@@ -44,5 +45,29 @@ class RunsTest {
         val artifact = assertNotNull(mgr.attachArtifact(run.id, "out.log"))
         assertEquals(listOf(artifact), mgr.artifactsOf(run.id))
         assertTrue(mgr.artifactsOf(TaskRunId("other")).isEmpty())
+    }
+
+    @Test
+    fun `task status mirrors the latest run event`() {
+        val tasks = InMemoryTaskStore()
+        val mgr = TaskRunManager(tasks, InMemoryTaskRunStore(), InMemoryArtifactStore())
+        tasks.put(task("t1"))
+        assertEquals(TaskStatus.PENDING, tasks.get(TaskId("t1"))?.status)
+
+        val first = assertNotNull(mgr.start(TaskId("t1")))
+        assertEquals(TaskStatus.RUNNING, tasks.get(TaskId("t1"))?.status)
+        assertEquals(1, tasks.get(TaskId("t1"))?.revision)
+        assertEquals(allowed(), mgr.finish(first.id, TaskRunStatus.SUCCEEDED))
+        assertEquals(TaskStatus.COMPLETED, tasks.get(TaskId("t1"))?.status)
+
+        // 再実行すれば再び RUNNING に戻る
+        val second = assertNotNull(mgr.start(TaskId("t1")))
+        assertEquals(TaskStatus.RUNNING, tasks.get(TaskId("t1"))?.status)
+        assertEquals(allowed(), mgr.finish(second.id, TaskRunStatus.FAILED))
+        assertEquals(TaskStatus.FAILED, tasks.get(TaskId("t1"))?.status)
+
+        val third = assertNotNull(mgr.start(TaskId("t1")))
+        assertEquals(allowed(), mgr.finish(third.id, TaskRunStatus.CANCELLED))
+        assertEquals(TaskStatus.CANCELLED, tasks.get(TaskId("t1"))?.status)
     }
 }

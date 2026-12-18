@@ -104,10 +104,9 @@ internal fun HierarchyActivityCreateCard(parentId: String?, onCreated: (String) 
                     try {
                         createdId = ApiClient.createHierarchyActivity(
                             validName,
-                            trimmedDescription.takeIf { it.isNotEmpty() },
+                            trimmedDescription,
                             type,
                             parentId,
-                            operationKind,
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -180,8 +179,9 @@ internal fun HierarchyOrderCreateCard(activityId: String, onCreated: (String) ->
                     try {
                         createdId = ApiClient.createHierarchyOrder(
                             validTitle,
-                            trimmedDescription.takeIf { it.isNotEmpty() },
+                            trimmedDescription,
                             activityId,
+                            parentOrderId = null,
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -254,8 +254,9 @@ internal fun HierarchyTaskCreateCard(orderId: String, onCreated: (String) -> Uni
                     try {
                         createdId = ApiClient.createHierarchyTask(
                             validTitle,
-                            trimmedDescription.takeIf { it.isNotEmpty() },
+                            trimmedDescription,
                             orderId,
+                            parentTaskId = null,
                         )
                     } catch (e: CancellationException) {
                         throw e

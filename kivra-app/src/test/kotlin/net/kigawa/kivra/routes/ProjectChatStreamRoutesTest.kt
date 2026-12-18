@@ -32,6 +32,7 @@ import net.kigawa.kivra.db.ProjectChatMessageRow
 import net.kigawa.kivra.db.ProjectChatRepository
 import net.kigawa.kivra.db.ProjectDrainRepository
 import net.kigawa.kivra.db.ProjectMemberRepository
+import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.newDbStore
@@ -56,7 +57,7 @@ class ProjectChatStreamRoutesTest {
         val reply = gateway?.let { ProjectChatReplier(it, chats, listOf(TEST_TENANT_SCOPE)) }
         val members = ProjectMemberRepository(db.database, Clock.systemUTC())
         // The tools without the order routes: the project and run tools only (enough for the frames).
-        val tools = if (withTools) ChatToolDeps(projects, db.runs, members, offPermissionGuard()) else null
+        val tools = if (withTools) ChatToolDeps(projects, db.runs, members, offPermissionGuard(), SelfDevOperatorRepository(db.database)) else null
         application {
             install(ContentNegotiation) { json() }
             routing {
@@ -226,7 +227,7 @@ class ProjectChatStreamRoutesTest {
     }
 
     @Test
-    fun `an order creation without the order routes is a DENIED tool frame of fixed codes, and nothing of its arguments is streamed`() = TestDb().use { db ->
+    fun `an unknown order tool call is a DENIED frame of UNKNOWN_TOOL, and nothing of its arguments is streamed`() = TestDb().use { db ->
         val provider = ToolRoundsProvider(
             listOf(
                 ScriptedRound(calls = listOf("order_create_child" to mapOf("title" to "右サイドバー", "instruction" to "秘密の依頼文"))),
@@ -239,8 +240,8 @@ class ProjectChatStreamRoutesTest {
 
             val body = stream(projectId, """{"content":"チャットを中央表示にして"}""").bodyAsText()
 
-            assertTrue(body.contains("data: {\"name\":\"order_create_child\",\"status\":\"STARTED\"}"), body)
-            assertTrue(body.contains("data: {\"name\":\"order_create_child\",\"status\":\"DENIED\",\"code\":\"NOT_OFFERED\"}"), body)
+            assertTrue(body.contains("data: {\"name\":\"unknown\",\"status\":\"STARTED\"}"), body)
+            assertTrue(body.contains("data: {\"name\":\"unknown\",\"status\":\"DENIED\",\"code\":\"UNKNOWN_TOOL\"}"), body)
             assertFalse(body.contains("秘密の依頼文"))
             assertFalse(body.contains("右サイドバー"))
         }

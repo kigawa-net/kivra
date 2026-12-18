@@ -301,10 +301,10 @@ private fun HierarchyModificationRequestForm(targetKind: String, targetId: Strin
                     var createdId: String? = null
                     try {
                         val created = ApiClient.requestHierarchyModification(
-                            targetKind, targetId, expectedRevision, kind,
-                            targetPath.takeIf { it.isNotBlank() }, newValue.takeIf { it.isNotBlank() }, reason.trim(),
+                            targetKind, targetId, expectedRevision,
+                            targetPath.trim(), newValue.trim(), reason.trim(),
                         )
-                        createdId = created.id
+                        createdId = created
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

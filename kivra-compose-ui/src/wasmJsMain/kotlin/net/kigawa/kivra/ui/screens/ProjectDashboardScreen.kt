@@ -86,6 +86,7 @@ import net.kigawa.kivra.ui.api.ApiBackfillReport
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiDrainReport
 import net.kigawa.kivra.ui.api.ApiException
+import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiProjectActivity
 import net.kigawa.kivra.ui.api.ApiProjectBudget
 import net.kigawa.kivra.ui.api.ApiProjectDashboard
@@ -252,6 +253,10 @@ private fun ProjectDashboardSide(
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+
+        // --- Activity 横断の稼働 (docs/design/19 §3)。プロジェクトの Activity の状態別件数。詳細は Activity のページで見る。 ---
+        ProjectHierarchyCard(projectId, onNavigate)
 
         if (operator) {
             // 今月の予算は、プロジェクトの「予算」のページにある(設定と解除もそこで行う)。
@@ -530,6 +535,29 @@ private fun ProjectDrainSection(projectId: String, projectName: String, onNaviga
             },
         )
     }
+}
+
+/** プロジェクトの Activity の稼働 (docs/design/19 §3)。状態別件数と Activity ページへの入口。 */
+@Composable
+private fun ProjectHierarchyCard(projectId: String, onNavigate: (Route) -> Unit) {
+    val loaded = rememberLoad(projectId) { ApiClient.getHierarchyActivities(projectId = projectId) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            SectionTitle("Activity")
+            Column {
+                LoadedList(loaded, emptyText = "このプロジェクトの Activity はありません。") { activities ->
+                    SelectableText("${activities.size} 件", style = MaterialTheme.typography.bodyMedium)
+                    activities.groupBy { it.status }.entries.sortedBy { it.key }.forEach { (status, rows) ->
+                        SelectableText("$status: ${rows.size} 件", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            TextButton(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.Activities)) }) {
+                SelectableText("Activity を見る")
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

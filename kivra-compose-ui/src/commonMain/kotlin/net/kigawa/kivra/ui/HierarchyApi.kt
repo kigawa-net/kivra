@@ -2,12 +2,16 @@ package net.kigawa.kivra.ui
 
 /**
  * Hierarchy API の path (docs/design/19 §2)。
- * projectId を持たない (hierarchy に project 紐付けは無い)。
+ * Activity は projectId での絞り込みに対応 (V78、未分類は `projectId=unassigned`)。
  */
 object HierarchyApi {
-    fun activities(parentId: String? = null): String =
-        if (parentId == null) "/api/hierarchy/activities"
-        else "/api/hierarchy/activities?parentId=${percentEncode(parentId)}"
+    fun activities(parentId: String? = null, projectId: String? = null): String {
+        val query = listOfNotNull(
+            parentId?.let { "parentId=${percentEncode(it)}" },
+            projectId?.let { "projectId=${percentEncode(it)}" },
+        ).joinToString("&").takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        return "/api/hierarchy/activities$query"
+    }
 
     fun activity(id: String): String = "/api/hierarchy/activities/${percentEncode(id)}"
 
@@ -26,6 +30,9 @@ object HierarchyApi {
     /** Message の一覧。受信者指定か会話指定のいずれかが必須 (サーバーはどちらも無ければ 400)。最大 50 件。 */
     fun messagesForRecipient(recipientKind: String, recipientId: String): String =
         "/api/hierarchy/messages?recipientKind=${percentEncode(recipientKind)}&recipientId=${percentEncode(recipientId)}"
+
+    fun messagesForConversation(conversationId: String): String =
+        "/api/hierarchy/messages?conversationId=${percentEncode(conversationId)}"
 
     fun messages(): String = "/api/hierarchy/messages"
 

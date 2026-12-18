@@ -40,7 +40,6 @@ async function getJson(p) {
 // 詳細画面を開くための id を API から取る
 const projects = await getJson('/api/projects');
 const pid = projects[0]?.projectId;
-const orders = await getJson('/api/selfdev/orders');
 const runs = await getJson('/api/runs');
 // 未分類(project_id が NULL)の Run。seed-unassigned-local.sh で作る。
 const unassignedRuns = await getJson('/api/runs?projectId=unassigned');
@@ -57,11 +56,9 @@ const screens = [
   ['assignees', '#/assignees'],
   // 旧 URL(プロジェクトを持たない一覧)。置き換えの結果を見る
   ['legacy-tasks', '#/tasks'],
-  ['legacy-approvals', '#/approvals'],
+  ['activities', '#/activities'],
   // 未分類(疑似プロジェクト。データの一覧だけ。作成フォームは出さない)
   ['unassigned-tasks', '#/projects/unassigned/tasks'],
-  ['unassigned-orders', '#/projects/unassigned/orders'],
-  ['unassigned-approvals', '#/projects/unassigned/approvals'],
   ['unassigned-memory', '#/projects/unassigned/memory'],
   ['unassigned-run-detail', unassignedRuns[0]?.runId && `#/projects/unassigned/runs/${unassignedRuns[0].runId}`],
   // 未分類にはダッシュボードが無い(解釈できないリンク)
@@ -69,14 +66,10 @@ const screens = [
   // プロジェクト配下
   ['proj-dashboard', pid && `#/projects/${pid}/dashboard`],
   ['proj-tasks', pid && `#/projects/${pid}/tasks`],
-  ['proj-orders', pid && `#/projects/${pid}/orders`],
-  ['proj-approvals', pid && `#/projects/${pid}/approvals`],
   ['proj-memory', pid && `#/projects/${pid}/memory`],
   ['proj-assignees', pid && `#/projects/${pid}/assignees`],
   ['proj-budget', pid && `#/projects/${pid}/budget`],
   // プロジェクトの中の詳細
-  ['proj-order-detail', pid && orders[0]?.orderId && `#/projects/${pid}/orders/${orders[0].orderId}`],
-  ['proj-order-cycles', pid && orders[0]?.orderId && `#/projects/${pid}/orders/${orders[0].orderId}/cycles`],
   ['proj-run-detail', pid && runs[0]?.runId && `#/projects/${pid}/runs/${runs[0].runId}`],
   // 旧い詳細(プロジェクトを持たない URL は同じ画面を開く)
   ['legacy-run-detail', runs[0]?.runId && `#/runs/${runs[0].runId}`],

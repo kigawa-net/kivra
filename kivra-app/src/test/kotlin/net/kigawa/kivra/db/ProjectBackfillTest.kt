@@ -41,11 +41,6 @@ class ProjectBackfillTest {
 
     private fun TestDb.placeholderProject(): String = ProjectRepository(database, Clock.systemUTC()).create("Legacy", null).projectId
 
-    private fun TestDb.order(title: String, repo: String): String =
-        assertIs<net.kigawa.kivra.db.CreateRootResult.Created>(
-            SelfDevOrderRepository(database).createRoot(operator, title, "policy", repo),
-        ).order.orderId
-
     private fun TestDb.runOf(key: String): String = (runs.submitTask(operator, key, "Run $key") as TaskSubmitResult.Created).run.runId.value
 
     /** Two projects, one mapped repository, and rows of each kind: mapped, unmapped, already assigned, and a mapping that disagrees. */
@@ -55,8 +50,6 @@ class ProjectBackfillTest {
         val mappedTask: String,
         val unmappedTask: String,
         val explicitTask: String,
-        val mappedOrder: String,
-        val unmappedOrder: String,
         val linkedRun: String,
         val unlinkedRun: String,
         val memoryRecord: String,
@@ -71,8 +64,6 @@ class ProjectBackfillTest {
         val unmappedTask = task("unmapped", "kigawa-net/unmapped")
         // Already assigned to beta although its repository maps to alpha: the backfill must not move it.
         val explicitTask = task("explicit", "kigawa-net/alpha", projectId = beta)
-        val mappedOrder = order("mapped order", "kigawa-net/alpha")
-        val unmappedOrder = order("unmapped order", "kigawa-net/unmapped")
         val linkedRun = runOf("linked")
         exec("UPDATE selfdev_tasks SET run_id = ? WHERE task_id = ?", linkedRun, mappedTask)
         val unlinkedRun = runOf("unlinked")
@@ -89,15 +80,13 @@ class ProjectBackfillTest {
         exec("UPDATE selfdev_tasks SET project_id = NULL WHERE task_id = ?", mappedTask)
         exec("UPDATE selfdev_memory_records SET project_id = NULL WHERE record_id = ?", memoryRecord)
         assertNull(projectOf("selfdev_memory_records", "record_id", memoryRecord))
-        return Scenario(alpha, beta, mappedTask, unmappedTask, explicitTask, mappedOrder, unmappedOrder, linkedRun, unlinkedRun, memoryRecord)
+        return Scenario(alpha, beta, mappedTask, unmappedTask, explicitTask, linkedRun, unlinkedRun, memoryRecord)
     }
 
     private fun TestDb.assertStateAfterExecute(s: Scenario) {
         assertEquals(s.alpha, projectOf("selfdev_tasks", "task_id", s.mappedTask))
         assertNull(projectOf("selfdev_tasks", "task_id", s.unmappedTask))
         assertEquals(s.beta, projectOf("selfdev_tasks", "task_id", s.explicitTask))
-        assertEquals(s.alpha, projectOf("selfdev_orders", "order_id", s.mappedOrder))
-        assertNull(projectOf("selfdev_orders", "order_id", s.unmappedOrder))
         assertEquals(s.alpha, projectOf("development_runs", "run_id", s.linkedRun))
         assertNull(projectOf("development_runs", "run_id", s.unlinkedRun))
         assertEquals(s.alpha, projectOf("selfdev_memory_records", "record_id", s.memoryRecord))
@@ -110,11 +99,9 @@ class ProjectBackfillTest {
 
         assertTrue(report.dryRun)
         assertEquals(BackfillTableReport(matched = 1, updated = 0, unmatched = 1), report.tables["selfdev_tasks"])
-        assertEquals(BackfillTableReport(matched = 1, updated = 0, unmatched = 1), report.tables["selfdev_orders"])
         assertEquals(BackfillTableReport(matched = 1, updated = 0, unmatched = 1), report.tables["development_runs"])
         assertEquals(BackfillTableReport(matched = 1, updated = 0, unmatched = 0), report.tables["selfdev_memory_records"])
         assertNull(db.projectOf("selfdev_tasks", "task_id", s.mappedTask))
-        assertNull(db.projectOf("selfdev_orders", "order_id", s.mappedOrder))
         assertNull(db.projectOf("development_runs", "run_id", s.linkedRun))
         assertNull(db.projectOf("selfdev_memory_records", "record_id", s.memoryRecord))
     }
@@ -125,7 +112,6 @@ class ProjectBackfillTest {
         val report = ProjectBackfillRepository(db.database).run(dryRun = false)
 
         assertEquals(BackfillTableReport(matched = 1, updated = 1, unmatched = 1), report.tables["selfdev_tasks"])
-        assertEquals(BackfillTableReport(matched = 1, updated = 1, unmatched = 1), report.tables["selfdev_orders"])
         assertEquals(BackfillTableReport(matched = 1, updated = 1, unmatched = 1), report.tables["development_runs"])
         assertEquals(BackfillTableReport(matched = 1, updated = 1, unmatched = 0), report.tables["selfdev_memory_records"])
         db.assertStateAfterExecute(s)

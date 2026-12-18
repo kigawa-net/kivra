@@ -99,11 +99,17 @@ internal val MIGRATION_FILES = mapOf(
     75 to "V75__workers.sql",
     76 to "V76__worker_refs.sql",
     77 to "V77__lease_holders.sql",
+    78 to "V78__hierarchy_project.sql",
+    79 to "V79__hierarchy_task_revision.sql",
+    80 to "V80__hierarchy_cycle_task_links.sql",
+    81 to "V81__hierarchy_budgets.sql",
+    82 to "V82__hierarchy_p4c_mirror.sql",
+    83 to "V83__hierarchy_p4c_drop_orders.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..77)).map { it.toString() }
+    ((1..21) + (23..29) + (31..83)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
@@ -150,14 +156,18 @@ class MigrationChainTest {
         val flyway = classpathFlyway(db.dataSource)
         flyway.validate()
         assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
-        assertEquals(1, db.columnCount("selfdev_order_stop_requests", "target_is_root"))
-        assertEquals(1, db.columnCount("selfdev_orders", "spent_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "cycle_budget_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "order_budget_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "allocated_jpy"))
-        assertEquals(1, db.columnCount("selfdev_orders", "child_count"))
-        assertEquals(1, db.columnCount("selfdev_orders", "idempotency_key"))
-        assertEquals(1, db.columnCount("selfdev_order_events", "parent_order_id"))
+        assertEquals(1, db.columnCount("selfdev_memory_quota_lock", "guard_id"))
+        // P4c V75 drops the current order tables: the final schema keeps none of them.
+        assertEquals(0, db.columnCount("selfdev_order_stop_requests", "target_is_root"))
+        assertEquals(0, db.columnCount("selfdev_orders", "spent_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "cycle_budget_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "order_budget_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "allocated_jpy"))
+        assertEquals(0, db.columnCount("selfdev_orders", "child_count"))
+        assertEquals(0, db.columnCount("selfdev_orders", "idempotency_key"))
+        assertEquals(0, db.columnCount("selfdev_order_events", "parent_order_id"))
+        assertEquals(0, db.columnCount("selfdev_tasks", "order_id"))
+        assertEquals(0, db.columnCount("selfdev_tasks", "cycle_no"))
         assertEquals(1, db.tableCount("selfdev_memory_records"))
         assertEquals(1, db.tableCount("selfdev_memory_events"))
         assertEquals(1, db.tableCount("selfdev_tasks"))
@@ -166,10 +176,12 @@ class MigrationChainTest {
         assertEquals(1, db.tableCount("selfdev_assignee_members"))
         assertEquals(1, db.tableCount("selfdev_assignee_events"))
         assertEquals(1, db.count("selfdev_memory_quota_lock"))
-        assertEquals(1, db.tableCount("selfdev_orders"))
-        assertEquals(1, db.tableCount("selfdev_order_split_proposals"))
-        assertEquals(1, db.tableCount("selfdev_order_stop_requests"))
-        assertEquals(1, db.tableCount("selfdev_order_events"))
+        assertEquals(0, db.tableCount("selfdev_orders"))
+        assertEquals(0, db.tableCount("selfdev_order_split_proposals"))
+        assertEquals(0, db.tableCount("selfdev_order_stop_requests"))
+        assertEquals(0, db.tableCount("selfdev_order_events"))
+        assertEquals(0, db.tableCount("selfdev_order_assignments"))
+        assertEquals(0, db.tableCount("selfdev_order_cycle_spend"))
         // selfdev_goals dropped in V40
         // assertEquals(1, db.columnCount("selfdev_goals", "order_id"))
         // assertEquals(1, db.columnCount("selfdev_goals", "cycle_no"))
@@ -196,6 +208,7 @@ class MigrationChainTest {
     /**
      * A stop request and its order written under V26 (before the child stop) stay root requests under V27, and the root's separation CHECK
      * still refuses a self-approval on the upgraded schema (ADR 0015 section 4.2 (b)).
+     * The upgrade stops at V74: V75 (P4c) drops these tables, so the V27 behavior is verified before the drop.
      */
     @Test
     fun `a stop request written before V27 is a root request, and V27 keeps the root's separation CHECK`() {
@@ -221,9 +234,7 @@ class MigrationChainTest {
                     requestId, orderId, "0".repeat(64),
                 )
             }
-            runMigrations(db.dataSource)
-            classpathFlyway(db.dataSource).validate()
-            assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
+            migrateOnly(db.dataSource, *((1..21) + (23..29) + (31..74)).toList().toIntArray())
             val targetIsRoot = transaction(db.database) {
                 execQuery("SELECT target_is_root FROM selfdev_order_stop_requests WHERE request_id = ?", requestId) { it.getInt(1) }.single()
             }
@@ -573,44 +584,32 @@ class MigrationChainTest {
             runMigrations(db.dataSource)
             classpathFlyway(db.dataSource).validate()
             assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
-            // The new columns exist and the history rows kept NULL.
-            assertEquals(1, db.columnCount("selfdev_order_events", "worker_id"))
-            assertEquals(1, db.columnCount("selfdev_order_stop_requests", "requester_worker_id"))
-            assertEquals(1, db.columnCount("selfdev_order_stop_requests", "decider_worker_id"))
+            // P4c (V83) drops the order tables, so their V76 worker columns are gone with them.
+            // The surviving tables keep their V76 columns, and the history rows kept NULL.
+            assertEquals(0, db.columnCount("selfdev_order_events", "worker_id"))
+            assertEquals(0, db.columnCount("selfdev_order_stop_requests", "requester_worker_id"))
+            assertEquals(0, db.columnCount("selfdev_order_stop_requests", "decider_worker_id"))
             assertEquals(1, db.columnCount("selfdev_tasks", "created_by_worker_id"))
             assertEquals(1, db.columnCount("selfdev_tasks", "approved_by_worker_id"))
             assertEquals(1, db.columnCount("audit_events", "worker_id"))
-            assertEquals(1, db.columnCount("selfdev_order_assignments", "assigned_by_worker_id"))
+            assertEquals(0, db.columnCount("selfdev_order_assignments", "assigned_by_worker_id"))
             assertEquals(1, db.columnCount("project_chat_actions", "worker_id"))
             fun <T> one(sql: String, id: String, read: (java.sql.ResultSet) -> T): T = transaction(db.database) {
                 execQuery(sql, id) { read(it) }.single()
             }
-            assertNull(one("SELECT worker_id FROM selfdev_order_events WHERE event_id = ?", eventId) { it.getString(1) })
-            assertNull(one("SELECT requester_worker_id FROM selfdev_order_stop_requests WHERE request_id = ?", requestId) { it.getString(1) })
             assertNull(one("SELECT created_by_worker_id FROM selfdev_tasks WHERE task_id = ?", taskId) { it.getString(1) })
             assertNull(one("SELECT worker_id FROM audit_events WHERE event_id = ?", auditId) { it.getString(1) })
-            assertNull(one("SELECT assigned_by_worker_id FROM selfdev_order_assignments WHERE assignment_id = ?", assignmentId) { it.getString(1) })
             assertNull(one("SELECT worker_id FROM project_chat_actions WHERE action_id = ?", actionId) { it.getString(1) })
             // An unknown worker is refused; the known one is accepted.
             assertFailsWith<Exception> {
                 transaction(db.database) {
-                    execUpdate("UPDATE selfdev_order_events SET worker_id = ? WHERE event_id = ?", Ulid.generate(), eventId)
+                    execUpdate("UPDATE selfdev_tasks SET created_by_worker_id = ? WHERE task_id = ?", Ulid.generate(), taskId)
                 }
             }
             transaction(db.database) {
-                execUpdate("UPDATE selfdev_order_events SET worker_id = ? WHERE event_id = ?", assigneeId, eventId)
-                execUpdate("UPDATE selfdev_order_stop_requests SET requester_worker_id = ? WHERE request_id = ?", assigneeId, requestId)
                 execUpdate("UPDATE selfdev_tasks SET created_by_worker_id = ? WHERE task_id = ?", assigneeId, taskId)
                 execUpdate("UPDATE audit_events SET worker_id = ? WHERE event_id = ?", assigneeId, auditId)
-                execUpdate("UPDATE selfdev_order_assignments SET assigned_by_worker_id = ? WHERE assignment_id = ?", assigneeId, assignmentId)
                 execUpdate("UPDATE project_chat_actions SET worker_id = ? WHERE action_id = ?", assigneeId, actionId)
-            }
-            // An old Writer's INSERT still works after V76 (the new columns are not named).
-            transaction(db.database) {
-                execUpdate(
-                    "INSERT INTO selfdev_order_events (event_id, order_id, kind, actor_kind, occurred_at) VALUES (?, ?, 'CREATED', 'AI', NOW(6))",
-                    Ulid.generate(), orderId,
-                )
             }
         }
     }

@@ -5,9 +5,11 @@ import java.time.Instant
 /**
  * 基本設計仕様 §5 Task と §1 Run / Artifact。
  *
- * Task は外部リソースに対する実際の操作を担当し、Exec Perm のみを持つ。
- * 子 Task への Exec 割り当て可否・改変権限は未確定事項 (§13) のため、
- * この層では保持と検証の関数だけを定義する。
+ * Task は外部リソースに対する実際の操作を担当し、Exec Perm のみを持つ (Bind Perm は持たない)。
+ * 子 Task の改変は親 Task が行い、Task の自己改変には例外なく親の承認が
+ * 必要 (2026-12-09 に確定。Activity/Order と同型。承認者は親 Task、
+ * トップレベル Task は所属 Order)。親 Task は自分の Exec の部分集合を
+ * 子 Task に委譲できる (`TASK_TO_CHILD_EXEC`)。
  */
 enum class TaskStatus { PENDING, RUNNING, COMPLETED, FAILED, CANCELLED }
 
@@ -18,9 +20,13 @@ data class Task(
     val title: String,
     val description: String,
     override val execPerms: Set<ExecPerm>,
+    val revision: Long,
     val status: TaskStatus,
 ) : ExecPermHolder {
-    init { require(title.isNotBlank()) { "task title must not be blank" } }
+    init {
+        require(title.isNotBlank()) { "task title must not be blank" }
+        require(revision >= 0) { "revision must be >= 0" }
+    }
 }
 
 /** Task の個別実行 (§1 Run)。実行履歴の最小形。 */

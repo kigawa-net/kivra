@@ -51,6 +51,31 @@ class RevocationTest {
     }
 
     @Test
+    fun `revoking the root bootstrap cascades through the whole subtree`() {
+        val activities = InMemoryActivityStore()
+        val bindings = InMemoryBindingStore()
+        val permissions = PermissionManager(bindings)
+        val actMgr = ActivityManager(activities, bindings)
+        val service = RevocationService(permissions, activities, InMemoryOrderStore(), InMemoryTaskStore())
+        assertEquals(allowed(), actMgr.create(activity("a")))
+        assertEquals(allowed(), actMgr.create(activity("b", parent = "a")))
+
+        val result = service.revoke(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("a")))
+        assertEquals(3, result.revoked.size, "genesis plus the two parent-to-child edges")
+        assertEquals(
+            setOf(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b"))),
+            result.stripped.toSet(),
+        )
+        val strippedRoot = activities.get(ActivityId("a"))!!
+        assertTrue(strippedRoot.domainBindPerms.isEmpty())
+        assertTrue(strippedRoot.scopedBindPerms.isEmpty())
+        val strippedChild = activities.get(ActivityId("b"))!!
+        assertTrue(strippedChild.domainBindPerms.isEmpty())
+        assertTrue(strippedChild.scopedBindPerms.isEmpty())
+        assertTrue(bindings.byTarget(EntityRef.Activity(ActivityId("b"))).isEmpty())
+    }
+
+    @Test
     fun `revoke with nothing recorded changes nothing`() {
         val service = RevocationService(
             PermissionManager(InMemoryBindingStore()),

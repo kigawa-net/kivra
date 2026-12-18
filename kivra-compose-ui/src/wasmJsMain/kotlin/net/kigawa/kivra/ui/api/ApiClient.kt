@@ -389,6 +389,124 @@ object ApiClient {
      */
     suspend fun getSelfDevStatus(): ApiSelfDevStatus = getJson("/api/selfdev/status")
 
+
+/** 改変要求の決定の本文(server `DecideModificationRequest`)。 */
+@Serializable private class HierarchyModificationDecideBody(val approverKind: String, val approverId: String, val approved: Boolean)
+
+/** Operation 更新の本文(server `HierarchyUpdateOperationRequest`)。 */
+@Serializable private class HierarchyUpdateOperationBody(
+    val operationKind: String?,
+    val operationConfig: Map<String, String>?,
+    val expectedRevision: Long,
+)
+
+/** Run 終端化の本文(server `HierarchyFinishRunRequest`)。 */
+@Serializable private class HierarchyFinishRunBody(val status: String)
+
+/** 成果物添付の本文(server `HierarchyAttachArtifactRequest`)。 */
+@Serializable private class HierarchyArtifactBody(val name: String)
+
+/** 依存関係の本文(server `HierarchyDependencyRequest`)。 */
+@Serializable private class HierarchyDependencyBody(val dependsOnId: String)
+
+/** 作成の応答(server `HierarchyCreateResponse`)。 */
+@Serializable private class HierarchyCreateReply(val id: String)
+
+/** Activity 作成の本文(server `HierarchyCreateActivityRequest`、camelCase)。 */
+@Serializable
+private class HierarchyCreateActivityBody(
+    val name: String,
+    val description: String?,
+    val type: String,
+    val parentId: String?,
+    val projectId: String? = null,
+    val domainBinds: List<ApiHierarchyPerm>? = null,
+    val scopedBinds: List<ApiHierarchyPerm>? = null,
+)
+
+/** Order 作成の本文(server `HierarchyCreateOrderRequest`)。 */
+@Serializable
+private class HierarchyCreateOrderBody(
+    val title: String,
+    val description: String?,
+    val activityId: String,
+    val parentOrderId: String?,
+    val domainBinds: List<ApiHierarchyPerm>? = null,
+    val scopedBinds: List<ApiHierarchyPerm>? = null,
+)
+
+/** Task 作成の本文(server `HierarchyCreateTaskRequest`)。 */
+@Serializable
+private class HierarchyCreateTaskBody(
+    val title: String,
+    val description: String?,
+    val orderId: String,
+    val parentTaskId: String?,
+    val execPerms: List<ApiHierarchyPerm>? = null,
+)
+
+/** Entity 参照の本文(server `EntityRefJson`)。 */
+@Serializable private class HierarchyEntityRefBody(val kind: String, val id: String)
+
+/** 割当失効の本文(server `HierarchyRevokeRequest`)。 */
+@Serializable private class HierarchyRevokeBody(val granter: HierarchyEntityRefBody, val target: HierarchyEntityRefBody)
+
+/** Message 送信の本文(server `SendMessageRequest`)。 */
+@Serializable private class HierarchySendMessageBody(val sender: HierarchyEntityRefBody, val recipient: HierarchyEntityRefBody, val type: String, val content: String)
+
+/** Budget 作成の本文(server `HierarchyCreateBudgetRequest`)。 */
+@Serializable private class HierarchyCreateBudgetBody(
+    val limitMinor: Long,
+    val currency: String,
+    val period: String,
+    val policy: List<String>,
+)
+
+/** 予算割当作成の本文(server `HierarchyCreateAllocationRequest`)。 */
+@Serializable private class HierarchyCreateAllocationBody(
+    val childId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val period: String,
+)
+
+/** 予算割当回収の本文(server `HierarchyRevokeAllocationRequest`)。 */
+@Serializable private class HierarchyRevokeAllocationBody(val childId: String, val period: String)
+
+/** 予算予約作成の本文(server `HierarchyCreateReservationRequest`)。 */
+@Serializable private class HierarchyCreateReservationBody(
+    val executorKind: String,
+    val executorId: String,
+    val estimatedMinor: Long,
+    val currency: String,
+    val expiresAt: String,
+)
+
+/** 予算予約精算の本文(server `HierarchySettleReservationRequest`)。 */
+@Serializable private class HierarchySettleReservationBody(val actualMinor: Long, val currency: String)
+
+/** 追加予算申請の本文(server `HierarchyCreateBudgetRequestRequest`)。 */
+@Serializable private class HierarchyCreateBudgetRequestBody(
+    val budgetId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val reason: String,
+)
+
+/** 申請決定の本文(server `HierarchyDecideBudgetRequestRequest`)。 */
+@Serializable private class HierarchyDecideBudgetRequestBody(val approverId: String, val approved: Boolean)
+
+/** 改変要求の本文(server `CreateModificationRequest`)。 */
+@Serializable private class HierarchyRequestModificationBody(
+    val targetKind: String,
+    val targetId: String,
+    val expectedRevision: Long,
+    val modificationKind: String = "UPDATE",
+    val targetPath: String,
+    val newValue: String,
+    val reason: String,
+)
+
     /**
      * `GET /health` が `{"status": "ok"}` で応えるか。/api ではないので、セッションの判定は行わない(旧 UI の checkHealth と同じ)。
      * 通信の失敗や形の違いは false。
@@ -447,93 +565,331 @@ object ApiClient {
 
     // ---- Hierarchy (docs/design/19 §2). projectId は持たない。読み取りは READ、作成は ORDER_MANAGE (サーバー判定)。 ----
 
-    /** Activity の一覧。`GET /api/hierarchy/activities[?parentId=]`。 */
-    suspend fun getHierarchyActivities(parentId: String? = null): List<ApiHierarchyActivity> =
-        getJson(HierarchyApi.activities(parentId))
+    /** Activity の一覧。`GET /api/hierarchy/activities[?parentId=][?projectId=]`。 */
+    suspend fun getHierarchyActivities(parentId: String? = null, projectId: String? = null): List<ApiHierarchyActivity> {
+        val query = listOfNotNull(
+            parentId?.let { "parentId=${percentEncode(it)}" },
+            projectId?.let { "projectId=${percentEncode(it)}" },
+        ).joinToString("&").takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        return getJson("/api/hierarchy/activities$query")
+    }
 
-    /** Activity の取得。`GET /api/hierarchy/activities/{id}`。404 は存在しない id。 */
     suspend fun getHierarchyActivity(activityId: String): ApiHierarchyActivity =
-        getJson(HierarchyApi.activity(activityId))
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}")
 
-    /** Activity に属する Order の一覧。`GET /api/hierarchy/orders?activityId=`。 */
-    suspend fun getHierarchyOrders(activityId: String): List<ApiHierarchyOrder> =
-        getJson(HierarchyApi.orders(activityId))
+    /** Order の一覧。activityId が null なら全体、あればその Activity のものだけ。 */
+    suspend fun getHierarchyOrders(activityId: String? = null): List<ApiHierarchyOrder> =
+        if (activityId == null) getJson("/api/hierarchy/orders")
+        else getJson("/api/hierarchy/orders?activityId=${percentEncode(activityId)}")
 
-    /** Hierarchy Order の取得。`GET /api/hierarchy/orders/{id}`。 */
     suspend fun getHierarchyOrder(orderId: String): ApiHierarchyOrder =
-        getJson(HierarchyApi.order(orderId))
+        getJson("/api/hierarchy/orders/${percentEncode(orderId)}")
 
-    /** Order に属する Task の一覧。`GET /api/hierarchy/tasks?orderId=`。 */
-    suspend fun getHierarchyTasks(orderId: String): List<ApiHierarchyTask> =
-        getJson(HierarchyApi.tasks(orderId))
+    /** Task の一覧。orderId が null なら全体、あればその Order のものだけ。 */
+    suspend fun getHierarchyTasks(orderId: String? = null): List<ApiHierarchyTask> =
+        if (orderId == null) getJson("/api/hierarchy/tasks")
+        else getJson("/api/hierarchy/tasks?orderId=${percentEncode(orderId)}")
 
-    /** Hierarchy Task の取得。`GET /api/hierarchy/tasks/{id}`。 */
     suspend fun getHierarchyTask(taskId: String): ApiHierarchyTask =
-        getJson(HierarchyApi.task(taskId))
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}")
 
-    /**
-     * Hierarchy Activity の作成。`POST /api/hierarchy/activities`。ID はサーバ採番で応答の id。
-     * 403 は ORDER_MANAGE が無い、400 は題名・種別・親などの形式。binds は送らない。
-     */
+    /** 子の一覧 (専用エンドポイント)。一覧取得後の client 側 filter の代わりに使う。 */
+    suspend fun getHierarchyActivityChildren(activityId: String): List<ApiHierarchyActivity> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/children")
+
+    suspend fun getHierarchyOrderChildren(orderId: String): List<ApiHierarchyOrder> =
+        getJson("/api/hierarchy/orders/${percentEncode(orderId)}/children")
+
+    suspend fun getHierarchyTaskChildren(taskId: String): List<ApiHierarchyTask> =
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}/children")
+
+    /** 受信者の Message 一覧 (最大 50 件をサーバーが返す)。送信可否の判定はサーバー側。 */
+    suspend fun getHierarchyMessages(recipientKind: String, recipientId: String): List<ApiHierarchyMessage> =
+        getJson("/api/hierarchy/messages?recipientKind=${percentEncode(recipientKind)}&recipientId=${percentEncode(recipientId)}")
+
+    /** 会話の取得。`?conversationId=` で 50 件まで。送信可否の判定はサーバー。 */
+    suspend fun getHierarchyMessagesByConversation(conversationId: String): List<ApiHierarchyMessage> =
+        getJson("/api/hierarchy/messages?conversationId=${percentEncode(conversationId)}")
+
+    /** Task の実行開始。 */
+    suspend fun startHierarchyRun(taskId: String) =
+        postWrite("/api/hierarchy/tasks/${percentEncode(taskId)}/runs", EmptyJsonBody())
+
+    /** Task の実行の終端化。RUNNING からのみ (SUCCEEDED/FAILED/CANCELLED)。 */
+    suspend fun finishHierarchyRun(runId: String, status: String) =
+        postWrite("/api/hierarchy/runs/${percentEncode(runId)}/finish", HierarchyFinishRunBody(status))
+
+    /** 成果物の添付。 */
+    suspend fun attachHierarchyArtifact(runId: String, name: String) =
+        postWrite("/api/hierarchy/runs/${percentEncode(runId)}/artifacts", HierarchyArtifactBody(name))
+
+    /** Order の依存関係。 */
+    suspend fun getHierarchyOrderDependencies(orderId: String): ApiHierarchyDependencyList =
+        getJson("/api/hierarchy/orders/${percentEncode(orderId)}/dependencies")
+
+    suspend fun addHierarchyOrderDependency(orderId: String, dependsOnId: String) =
+        postWrite("/api/hierarchy/orders/${percentEncode(orderId)}/dependencies", HierarchyDependencyBody(dependsOnId))
+
+    suspend fun removeHierarchyOrderDependency(orderId: String, dependsOnId: String) {
+        writeWith(HttpMethod.Delete, "/api/hierarchy/orders/${percentEncode(orderId)}/dependencies", HierarchyDependencyBody(dependsOnId))
+    }
+
+    /** Task の依存関係。 */
+    suspend fun getHierarchyTaskDependencies(taskId: String): ApiHierarchyDependencyList =
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}/dependencies")
+
+    suspend fun addHierarchyTaskDependency(taskId: String, dependsOnId: String) =
+        postWrite("/api/hierarchy/tasks/${percentEncode(taskId)}/dependencies", HierarchyDependencyBody(dependsOnId))
+
+    suspend fun removeHierarchyTaskDependency(taskId: String, dependsOnId: String) {
+        writeWith(HttpMethod.Delete, "/api/hierarchy/tasks/${percentEncode(taskId)}/dependencies", HierarchyDependencyBody(dependsOnId))
+    }
+
+    /** Task の実行一覧。 */
+    suspend fun getHierarchyRuns(taskId: String): List<ApiHierarchyRun> =
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}/runs")
+
+    /** Run の成果物一覧。 */
+    suspend fun getHierarchyArtifacts(runId: String): List<ApiHierarchyArtifact> =
+        getJson("/api/hierarchy/runs/${percentEncode(runId)}/artifacts")
+
+    /** 改変要求の詳細。 */
+    suspend fun getHierarchyModification(requestId: String): ApiHierarchyModification =
+        getJson("/api/hierarchy/modifications/${percentEncode(requestId)}")
+
+    /** 対象の割当記録 (付与元・種別・権限)。kind は "activities" / "orders" / "tasks"。 */
+    suspend fun getHierarchyBindings(kind: String, id: String): List<ApiHierarchyBinding> =
+        getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings")
+
+    /** 割当の失効 (カスケード)。応答は失効件数と巻き戻したエンティティ。 */
+    suspend fun revokeHierarchyBinding(
+        granterKind: String,
+        granterId: String,
+        targetKind: String,
+        targetId: String,
+    ): ApiHierarchyRevokeResult {
+        val text = postWriteReply(
+            "/api/hierarchy/bindings",
+            HierarchyRevokeBody(
+                HierarchyEntityRefBody(granterKind, granterId),
+                HierarchyEntityRefBody(targetKind, targetId),
+            ),
+            HttpMethod.Delete,
+        ).text
+        return replyJson.decodeFromString<ApiHierarchyRevokeResult>(text)
+    }
+
+    /** 対象の改変履歴 (byTarget)。両方省略時は全件。Order/Activity 詳細の History タブ用。 */
+    suspend fun getHierarchyModifications(targetKind: String? = null, targetId: String? = null): List<ApiHierarchyModification> {
+        val query = listOfNotNull(
+            targetKind?.let { "targetKind=${percentEncode(it)}" },
+            targetId?.let { "targetId=${percentEncode(it)}" },
+        ).joinToString("&").takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        return getJson("/api/hierarchy/modifications$query")
+    }
+
+    /** 改変要求の決定履歴。 */
+    suspend fun getHierarchyModificationRevisions(requestId: String): List<ApiHierarchyModificationRevision> =
+        getJson("/api/hierarchy/modifications/${percentEncode(requestId)}/revisions")
+
+    /** 改変要求の承認・却下。承認者本人のみサーバーが受け付ける。 */
+    suspend fun decideHierarchyModification(requestId: String, approverKind: String, approverId: String, approved: Boolean) =
+        postWrite(
+            "/api/hierarchy/modifications/${percentEncode(requestId)}/decide",
+            HierarchyModificationDecideBody(approverKind, approverId, approved),
+        )
+
+    /** 承認済み改変の適用。 */
+    suspend fun applyHierarchyModification(requestId: String) =
+        postWrite("/api/hierarchy/modifications/${percentEncode(requestId)}/apply", EmptyJsonBody())
+
+    // ---- Hierarchy の予算 (P3 S4a)。読み取りは READ、書き込みは ORDER_MANAGE。金額は最小通貨単位の整数。----
+
+    /** 予算概況 (全 Activity の集計と全割当)。Graph の Budget レイヤー用。 */
+    suspend fun getHierarchyBudgetOverview(): ApiHierarchyBudgetOverview =
+        getJson("/api/hierarchy/budget-overview")
+
+    /** Activity の Budget 一覧。 */
+    suspend fun getHierarchyBudgets(activityId: String): List<ApiHierarchyBudget> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/budgets")
+
+    /** Budget の作成。上限・期間・Policy を指定する。 */
+    suspend fun createHierarchyBudget(
+        activityId: String,
+        limitMinor: Long,
+        currency: String,
+        period: String,
+        policy: List<String>,
+    ): ApiHierarchyBudget {
+        val text = postWriteText(
+            "/api/hierarchy/activities/${percentEncode(activityId)}/budgets",
+            HierarchyCreateBudgetBody(limitMinor, currency, period, policy),
+        )
+        return replyJson.decodeFromString<ApiHierarchyBudget>(text)
+    }
+
+    /** 予算割当の一覧。direction は "out" (子への割当) / "in" (親からの割当)。 */
+    suspend fun getHierarchyAllocations(activityId: String, direction: String): List<ApiHierarchyBudgetAllocation> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/allocations?direction=$direction")
+
+    /** 子への予算割当。 */
+    suspend fun createHierarchyAllocation(
+        activityId: String,
+        childId: String,
+        amountMinor: Long,
+        currency: String,
+        period: String,
+    ) = postWrite(
+        "/api/hierarchy/activities/${percentEncode(activityId)}/allocations",
+        HierarchyCreateAllocationBody(childId, amountMinor, currency, period),
+    )
+
+    /** 予算割当の回収。 */
+    suspend fun revokeHierarchyAllocation(activityId: String, childId: String, period: String) {
+        postWriteReply(
+            "/api/hierarchy/activities/${percentEncode(activityId)}/allocations",
+            HierarchyRevokeAllocationBody(childId, period),
+            HttpMethod.Delete,
+        )
+    }
+
+    /** 予算予約の一覧。 */
+    suspend fun getHierarchyReservations(activityId: String): List<ApiHierarchyBudgetReservation> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/reservations")
+
+    /** 実行前の予算予約。 */
+    suspend fun createHierarchyReservation(
+        activityId: String,
+        executorKind: String,
+        executorId: String,
+        estimatedMinor: Long,
+        currency: String,
+        expiresAt: String,
+    ) = postWrite(
+        "/api/hierarchy/activities/${percentEncode(activityId)}/reservations",
+        HierarchyCreateReservationBody(executorKind, executorId, estimatedMinor, currency, expiresAt),
+    )
+
+    /** 予算予約の取消 (精算しない)。 */
+    suspend fun cancelHierarchyReservation(reservationId: String) {
+        postWriteReply("/api/hierarchy/reservations/${percentEncode(reservationId)}", EmptyJsonBody(), HttpMethod.Delete)
+    }
+
+    /** 予算予約の精算。実費をコストに変える。 */
+    suspend fun settleHierarchyReservation(reservationId: String, actualMinor: Long, currency: String) =
+        postWrite(
+            "/api/hierarchy/reservations/${percentEncode(reservationId)}/settle",
+            HierarchySettleReservationBody(actualMinor, currency),
+        )
+
+    /** コスト記録の一覧。追記のみで UI からの作成は無い。 */
+    suspend fun getHierarchyCosts(activityId: String): List<ApiHierarchyCostEntry> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/costs")
+
+    /** 追加予算申請の一覧。 */
+    suspend fun getHierarchyBudgetRequests(activityId: String): List<ApiHierarchyBudgetRequest> =
+        getJson("/api/hierarchy/activities/${percentEncode(activityId)}/budget-requests")
+
+    /** 追加予算の申請。 */
+    suspend fun createHierarchyBudgetRequest(
+        activityId: String,
+        budgetId: String,
+        amountMinor: Long,
+        currency: String,
+        reason: String,
+    ) = postWrite(
+        "/api/hierarchy/activities/${percentEncode(activityId)}/budget-requests",
+        HierarchyCreateBudgetRequestBody(budgetId, amountMinor, currency, reason),
+    )
+
+    /** 申請の決定。承認者は親 (Root は自己)。 */
+    suspend fun decideHierarchyBudgetRequest(requestId: String, approverId: String, approved: Boolean) =
+        postWrite(
+            "/api/hierarchy/budget-requests/${percentEncode(requestId)}/decide",
+            HierarchyDecideBudgetRequestBody(approverId, approved),
+        )
+
+    // ---- Hierarchy の作成系。ID はサーバ採番 UUID。読み取りは READ、作成・送信・申請は ORDER_MANAGE。----
+
+    /** Activity の operation 更新 (種別・設定の部分更新、CAS)。応答は更新後の Activity。 */
+    suspend fun updateHierarchyOperation(
+        activityId: String,
+        operationKind: String?,
+        operationConfig: Map<String, String>?,
+        expectedRevision: Long,
+    ): ApiHierarchyActivity {
+        val text = postWriteReply(
+            "/api/hierarchy/activities/${percentEncode(activityId)}/operation",
+            HierarchyUpdateOperationBody(operationKind, operationConfig, expectedRevision),
+            HttpMethod.Patch,
+        ).text
+        return replyJson.decodeFromString<ApiHierarchyActivity>(text)
+    }
+
+    /** Activity の作成。応答の id を返す。projectId 省略時は親から継承 (親なしは無所属)。 */
     suspend fun createHierarchyActivity(
         name: String,
-        description: String?,
+        description: String,
         type: String,
         parentId: String?,
-        operationKind: String,
+        projectId: String? = null,
+        domainBinds: List<ApiHierarchyPerm> = emptyList(),
+        scopedBinds: List<ApiHierarchyPerm> = emptyList(),
     ): String {
         val text = postWriteText(
-            HierarchyApi.activities(),
-            HierarchyCreateActivityBody(name, description, type, parentId, operationKind),
+            "/api/hierarchy/activities",
+            HierarchyCreateActivityBody(
+                name, description.takeIf { it.isNotBlank() }, type, parentId, projectId,
+                domainBinds.takeIf { it.isNotEmpty() }, scopedBinds.takeIf { it.isNotEmpty() },
+            ),
         )
-        return hierarchyCreatedId(text)
+        return replyJson.decodeFromString<HierarchyCreateReply>(text).id
     }
 
-    /**
-     * Hierarchy Order の作成。`POST /api/hierarchy/orders`。所属する Activity は必須。
-     * 子 Order の作成 API は無いため、parentOrderId は送らない。
-     */
-    suspend fun createHierarchyOrder(title: String, description: String?, activityId: String): String {
+    /** Order の作成 (トップレベル。子 Order は parentOrderId を渡す)。応答の id を返す。 */
+    suspend fun createHierarchyOrder(
+        title: String,
+        description: String,
+        activityId: String,
+        parentOrderId: String?,
+        domainBinds: List<ApiHierarchyPerm> = emptyList(),
+        scopedBinds: List<ApiHierarchyPerm> = emptyList(),
+    ): String {
         val text = postWriteText(
-            HierarchyApi.orders(),
-            HierarchyCreateOrderBody(title, description, activityId),
+            "/api/hierarchy/orders",
+            HierarchyCreateOrderBody(
+                title, description.takeIf { it.isNotBlank() }, activityId, parentOrderId,
+                domainBinds.takeIf { it.isNotEmpty() }, scopedBinds.takeIf { it.isNotEmpty() },
+            ),
         )
-        return hierarchyCreatedId(text)
+        return replyJson.decodeFromString<HierarchyCreateReply>(text).id
     }
 
-    /** Hierarchy Task の作成。`POST /api/hierarchy/tasks`。所属する Order は必須。 */
-    suspend fun createHierarchyTask(title: String, description: String?, orderId: String): String {
+    /** Task の作成。応答の id を返す。 */
+    suspend fun createHierarchyTask(
+        title: String,
+        description: String,
+        orderId: String,
+        parentTaskId: String?,
+        execPerms: List<ApiHierarchyPerm> = emptyList(),
+    ): String {
         val text = postWriteText(
-            HierarchyApi.tasks(),
-            HierarchyCreateTaskBody(title, description, orderId),
+            "/api/hierarchy/tasks",
+            HierarchyCreateTaskBody(
+                title, description.takeIf { it.isNotBlank() }, orderId, parentTaskId,
+                execPerms.takeIf { it.isNotEmpty() },
+            ),
         )
-        return hierarchyCreatedId(text)
+        return replyJson.decodeFromString<HierarchyCreateReply>(text).id
     }
 
-    /** 作成の応答 (`HierarchyCreateResponse`) から id を読む。形が違えば [ApiException]。 */
-    private suspend fun hierarchyCreatedId(text: String): String {
-        val reply = try {
-            replyJson.decodeFromString<HierarchyCreateResponse>(text)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw ApiException(null, "response is not the expected format")
-        }
-        if (reply.id.isBlank()) throw ApiException(null, "response is not the expected format")
-        return reply.id
+    /** Message の受領記録。受信側の配送を DELIVERED にする (冪等)。応答の status を返す。 */
+    suspend fun acknowledgeHierarchyMessage(messageId: String): String {
+        val text = postWriteText("/api/hierarchy/messages/${percentEncode(messageId)}/acknowledge", EmptyJsonBody())
+        return replyJson.decodeFromString<ApiHierarchyAck>(text).status
     }
 
-    /**
-     * Hierarchy Message の一覧 (受信者宛て、最大 50 件)。
-     * `GET /api/hierarchy/messages?recipientKind=&recipientId=`。kind は ACTIVITY / ORDER / TASK。
-     */
-    suspend fun getHierarchyMessages(recipientKind: String, recipientId: String): List<ApiHierarchyMessage> =
-        getJson(HierarchyApi.messagesForRecipient(recipientKind, recipientId))
-
-    /**
-     * Hierarchy Message の送信。送信可否はサーバーが親子・所属関係から判定する (fail-closed)。
-     * `POST /api/hierarchy/messages`。403 は ORDER_MANAGE が無い、400 は送信権限なし・未知の送受信者など。
-     */
+    /** Message の送信。送信可否はサーバーが関係解決して判定する。 */
     suspend fun sendHierarchyMessage(
         senderKind: String,
         senderId: String,
@@ -541,69 +897,40 @@ object ApiClient {
         recipientId: String,
         type: String,
         content: String,
-    ) = postWrite(
-        HierarchyApi.messages(),
-        HierarchySendMessageBody(
-            ApiHierarchyEntityRef(senderKind, senderId),
-            ApiHierarchyEntityRef(recipientKind, recipientId),
-            type,
-            content,
-        ),
-    )
+    ) {
+        postWrite(
+            "/api/hierarchy/messages",
+            HierarchySendMessageBody(
+                HierarchyEntityRefBody(senderKind, senderId),
+                HierarchyEntityRefBody(recipientKind, recipientId),
+                type,
+                content,
+            ),
+        )
+    }
 
-    /** 改変要求の取得。`GET /api/hierarchy/modifications/{id}`。404 は存在しない id。 */
-    suspend fun getHierarchyModification(requestId: String): ApiHierarchyModification =
-        getJson(HierarchyApi.modification(requestId))
-
-    /** 改変要求の履歴。`GET /api/hierarchy/modifications/{id}/revisions`。 */
-    suspend fun getHierarchyModificationRevisions(requestId: String): List<ApiHierarchyModificationRevision> =
-        getJson(HierarchyApi.modificationRevisions(requestId))
-
-    /**
-     * 自己改変の申請。要求者 = 対象 (サーバーが固定)。承認者はサーバーが親子関係から解決する。
-     * `POST /api/hierarchy/modifications`。Root Activity は要求不可 (400)。
-     */
+    /** 改変要求の申請。応答の id を返す。承認者はサーバーが解決する。 */
     suspend fun requestHierarchyModification(
         targetKind: String,
         targetId: String,
         expectedRevision: Long,
-        modificationKind: String,
-        targetPath: String?,
-        newValue: String?,
+        targetPath: String,
+        newValue: String,
         reason: String,
-    ): ApiHierarchyModification {
+    ): String {
         val text = postWriteText(
-            HierarchyApi.modifications(),
-            HierarchyCreateModificationBody(
-                targetKind, targetId, expectedRevision, modificationKind,
-                targetPath?.takeIf { it.isNotBlank() }, newValue?.takeIf { it.isNotBlank() }, reason,
+            "/api/hierarchy/modifications",
+            HierarchyRequestModificationBody(
+                targetKind = targetKind,
+                targetId = targetId,
+                expectedRevision = expectedRevision,
+                targetPath = targetPath,
+                newValue = newValue,
+                reason = reason,
             ),
         )
-        return try {
-            replyJson.decodeFromString<ApiHierarchyModification>(text)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw ApiException(null, "response is not the expected format")
-        }
+        return replyJson.decodeFromString<HierarchyCreateReply>(text).id
     }
-
-    /**
-     * 改変要求の承認・却下。承認者本人のみ (他は 403)。本文の承認者は要求の承認者と一致させること。
-     * `POST /api/hierarchy/modifications/{id}/decide`。
-     */
-    suspend fun decideHierarchyModification(requestId: String, approverKind: String, approverId: String, approved: Boolean) =
-        postWrite(
-            HierarchyApi.modificationDecide(requestId),
-            HierarchyDecideModificationBody(approverKind, approverId, approved),
-        )
-
-    /**
-     * 承認済み改変の適用。承認済み・Revision 一致の UPDATE のみ (閉じたパス集合)。
-     * `POST /api/hierarchy/modifications/{id}/apply`。409 は状態・Revision の競合。
-     */
-    suspend fun applyHierarchyModification(requestId: String) =
-        postWrite(HierarchyApi.modificationApply(requestId), EmptyJsonBody())
 
     /**
      * 停止要求の承認。`POST /api/selfdev/stop-requests/{id}/approve`、本文 `{"digest": "..."}`(一覧で読んだ digest をそのまま返す)。
@@ -1110,53 +1437,8 @@ private class ChatSendMessageRequest(val content: String, val title: String)
 @Serializable private class OrderAssigneeBody(@kotlinx.serialization.SerialName("assignee_id") val assigneeId: String)
 
 /** Hierarchy Activity の作成の本文 (server `HierarchyCreateActivityRequest`)。binds は送らない。 */
-@Serializable private class HierarchyCreateActivityBody(
-    val name: String,
-    val description: String?,
-    val type: String,
-    val parentId: String?,
-    val operationKind: String?,
-)
-
 /** Hierarchy Order の作成の本文 (server `HierarchyCreateOrderRequest`)。子 Order の指定は送らない。 */
-@Serializable private class HierarchyCreateOrderBody(
-    val title: String,
-    val description: String?,
-    val activityId: String,
-)
-
 /** Hierarchy Task の作成の本文 (server `HierarchyCreateTaskRequest`)。子 Task・execPerms は送らない。 */
-@Serializable private class HierarchyCreateTaskBody(
-    val title: String,
-    val description: String?,
-    val orderId: String,
-)
-
 /** 作成の応答 (server `HierarchyCreateResponse`)。id はサーバ採番の UUID。 */
-@Serializable private class HierarchyCreateResponse(val id: String)
-
-/** Hierarchy Message の送信の本文(server `SendMessageRequest`)。 */
-@Serializable private class HierarchySendMessageBody(
-    val sender: ApiHierarchyEntityRef,
-    val recipient: ApiHierarchyEntityRef,
-    val type: String,
-    val content: String,
-)
-
 /** 自己改変の申請の本文(server `CreateModificationRequest`)。 */
-@Serializable private class HierarchyCreateModificationBody(
-    val targetKind: String,
-    val targetId: String,
-    val expectedRevision: Long,
-    val modificationKind: String,
-    val targetPath: String?,
-    val newValue: String?,
-    val reason: String,
-)
-
 /** 改変要求の承認・却下の本文(server `DecideModificationRequest`)。 */
-@Serializable private class HierarchyDecideModificationBody(
-    val approverKind: String,
-    val approverId: String,
-    val approved: Boolean,
-)

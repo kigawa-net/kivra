@@ -5,7 +5,7 @@ package net.kigawa.kivra.selfdev.memory
  * off, nothing beyond that switch is read.
  *
  * - Off unless the value is exactly `true` or `false`. Unset is off. Any other value (including an empty one) is a startup failure whose
- *   message names the variable, never the value (the same form as `boolFlag` in SelfDevOrderSettings).
+ *   message names the variable, never the value (the same form as `boolFlag` in SelfDevEnv).
  * - This switch only enables the shadow, which counts. There is no switch that makes the suppression act: that is a later change (P3 after
  *   the two-week shadow).
  */

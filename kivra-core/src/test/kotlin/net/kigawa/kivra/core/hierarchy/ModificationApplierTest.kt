@@ -46,7 +46,7 @@ class ModificationApplierTest {
         activities.put(activity("root"))
         activities.put(activity("child", parent = "root"))
         val mods = ModificationManager(InMemoryModificationStore())
-        val applier = ModificationApplier(activities, InMemoryOrderStore(), mods)
+        val applier = ModificationApplier(activities, InMemoryOrderStore(), mods, InMemoryTaskStore())
         val req = mods.newRequest()
         approve(mods, req.id, EntityRef.Activity(ActivityId("root")))
 
@@ -57,12 +57,40 @@ class ModificationApplierTest {
     }
 
     @Test
-    fun `unapproved, stale, unknown path and task targets are refused`() {
+    fun `approved task update applies and bumps revision`() {
+        val activities = InMemoryActivityStore()
+        val orders = InMemoryOrderStore()
+        val tasks = InMemoryTaskStore()
+        tasks.put(
+            Task(
+                id = TaskId("t"), orderId = OrderId("o"), parentId = null,
+                title = "old", description = "", execPerms = emptySet(),
+                revision = 0, status = TaskStatus.PENDING,
+            ),
+        )
+        val mods = ModificationManager(InMemoryModificationStore())
+        val applier = ModificationApplier(activities, orders, mods, tasks)
+        val req = mods.newRequest(
+            target = EntityRef.Task(TaskId("t")),
+            approver = EntityRef.Order(OrderId("o")),
+            path = "title",
+            value = "new",
+        )
+        approve(mods, req.id, EntityRef.Order(OrderId("o")))
+
+        assertEquals(allowed(), applier.apply(req.id))
+        assertEquals("new", tasks.get(TaskId("t"))?.title)
+        assertEquals(1, tasks.get(TaskId("t"))?.revision)
+        assertEquals(ModificationStatus.APPLIED, mods.get(req.id)?.status)
+    }
+
+    @Test
+    fun `unapproved, stale and unknown path targets are refused`() {
         val activities = InMemoryActivityStore()
         activities.put(activity("root"))
         activities.put(activity("child", parent = "root"))
         val mods = ModificationManager(InMemoryModificationStore())
-        val applier = ModificationApplier(activities, InMemoryOrderStore(), mods)
+        val applier = ModificationApplier(activities, InMemoryOrderStore(), mods, InMemoryTaskStore())
         val root = EntityRef.Activity(ActivityId("root"))
 
         val pending = mods.newRequest()
@@ -76,15 +104,41 @@ class ModificationApplierTest {
         approve(mods, badPath.id, root)
         assertEquals(refused(Refusal.INVALID_MODIFICATION), applier.apply(badPath.id))
 
-        val taskTarget = mods.newRequest(target = EntityRef.Task(TaskId("t")))
-        approve(mods, taskTarget.id, root)
-        assertEquals(refused(Refusal.INVALID_MODIFICATION), applier.apply(taskTarget.id))
+        val missingTask = mods.newRequest(target = EntityRef.Task(TaskId("t")))
+        approve(mods, missingTask.id, root)
+        assertEquals(refused(Refusal.NOT_FOUND), applier.apply(missingTask.id))
 
         assertEquals(refused(Refusal.NOT_FOUND), applier.apply(ModificationRequestId("missing")))
         assertTrue(
             activities.get(ActivityId("child"))?.description.isNullOrEmpty(),
             "nothing was written by the refusals",
         )
+    }
+
+    @Test
+    fun `approved status jumps off the table are refused`() {
+        val activities = InMemoryActivityStore()
+        val orders = InMemoryOrderStore()
+        activities.put(activity("root"))
+        orders.put(
+            Order(
+                id = OrderId("o"), activityId = ActivityId("root"), parentId = null, title = "o", description = "",
+                acceptanceCriteria = emptyList(), domainBindPerms = emptySet(), scopedBindPerms = emptySet(),
+                revision = 0, status = OrderStatus.OPEN,
+            ),
+        )
+        val mods = ModificationManager(InMemoryModificationStore())
+        val applier = ModificationApplier(activities, orders, mods, InMemoryTaskStore())
+        val req = mods.newRequest(
+            target = EntityRef.Order(OrderId("o")),
+            path = "status",
+            value = "COMPLETED",
+        )
+        approve(mods, req.id, EntityRef.Activity(ActivityId("root")))
+
+        assertEquals(refused(Refusal.INVALID_MODIFICATION), applier.apply(req.id))
+        assertEquals(OrderStatus.OPEN, orders.get(OrderId("o"))?.status)
+        assertEquals(ModificationStatus.APPROVED, mods.get(req.id)?.status, "refused applies change nothing")
     }
 
     @Test

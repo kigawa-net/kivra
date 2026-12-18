@@ -31,8 +31,13 @@
 | Activity 一覧・作成・取得 | `GET /api/hierarchy/activities?parentId=`、`POST /api/hierarchy/activities`、`GET /api/hierarchy/activities/{id}` |
 | Order 一覧・作成・取得 | `GET /api/hierarchy/orders?activityId=`、`POST /api/hierarchy/orders`、`GET /api/hierarchy/orders/{id}` |
 | Task 一覧・作成・取得 | `GET /api/hierarchy/tasks?orderId=`、`POST /api/hierarchy/tasks`、`GET /api/hierarchy/tasks/{id}` |
-| Message 送信・一覧 | `POST /api/hierarchy/messages`、`GET /api/hierarchy/messages?recipientKind=&recipientId=` / `?conversationId=` |
-| Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET .../{id}`、`POST .../{id}/decide`、`POST .../{id}/apply` |
+| 子一覧 | `GET /api/hierarchy/activities/{id}/children`、`GET /api/hierarchy/orders/{id}/children`、`GET /api/hierarchy/tasks/{id}/children` |
+| Message 送信・一覧・受領 | `POST /api/hierarchy/messages`、`GET /api/hierarchy/messages?recipientKind=&recipientId=` / `?conversationId=`、`POST /api/hierarchy/messages/{id}/acknowledge` |
+| Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET /api/hierarchy/modifications?targetKind=&targetId=`、`GET .../{id}`、`GET .../{id}/revisions`、`POST .../{id}/decide`、`POST .../{id}/apply` |
+| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`、`DELETE /api/hierarchy/bindings` |
+| 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
+| 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
+| Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
 | MCP (AI 向け) | `kivra_hierarchy_activity_get/order_get/task_get`、`..._create`、`message_send/message_list`、`modification_request/modification_decide` |
 
 制約 (docs/design/18 §暫定):
@@ -49,14 +54,14 @@
 
 | 提案書 | 現行 (16) | 方針 |
 |---|---|---|
-| Overview | Home (`#/`) + Dashboard (`#/projects/<id>/dashboard`) | Home を全体サマリのまま残す。Activity 横断の稼働は Dashboard に足す |
-| Activities | なし | **追加**: `#/activities` (全体の Activity Tree) + `#/projects/<id>/activities...` は付けない (Hierarchy API に projectId が無いため。Project との紐付けは後続の要確認) |
+| Overview | Home (`#/`) + Dashboard (`#/projects/<id>/dashboard`) | Home は全体サマリのまま残す。Activity 横断の稼働は Dashboard の Activity カード (状態別件数 + Activity ページへの入口) に足した |
+| Activities | なし | **追加**: `#/activities` (全体の Activity Tree) + `#/projects/<id>/activities` (V70 の `project_id` で絞る。無所属は全体の画面で見る) |
 | Orders | Order (`#/projects/<id>/orders`) = 継続ループの order | Hierarchy Order と名前衝突あり。要確認: 現行 order と hierarchy order の統合か別立てか。本書では別立て (hierarchy は `#/activities/...` 配下) |
 | Tasks | Task = Run 一覧 (`#/projects/<id>/tasks`) | 同上。hierarchy task は `#/activities/...` 配下 |
 | Messages | なし | **追加**: Activity/Order 詳細のタブ + `#/activities/<aid>/messages`。API は `recipientKind+recipientId` / `conversationId` |
 | Approvals | 承認 (`stop-requests`) | Modification 承認 (`decide`/`apply`) を別キューで追加。既存の停止要求承認と混ぜない |
 | Permissions | なし (担当 Assignees のみ) | **追加**: Activity/Order 詳細の Perms タブ。DomainBind / ScopedBind の表示 + `revokeDetailed` 影響範囲 |
-| Runs | Run 詳細 | hierarchy `TaskRun` / `Artifact` の route は未提供。提供後に Task 詳細へ |
+| Runs | Run 詳細 | Task 詳細の Runs タブに接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`) |
 | Audit | Dashboard activity + `docs/dashboard-audit.md` | 流用。新規 API なし |
 | Resources | 予算 (全体/配下) | 流用。新規 API なし |
 
@@ -95,11 +100,13 @@ URL 追加案 (hash、16 §3 の流儀):
 
 - DomainBind / ScopedBind の表は `covers` 判定 (同一 resource + actions 部分集合 + 制約 ⊆) を表示するだけ。割当は `grant` (範囲検証あり) のみ。
 - 親から未割当の権限はチェックボックス無効化 + 付与元・制約・失効影響 (`revokeDetailed` の件数) を表示。失効は Control Plane の安全動作であり自己改変承認は要さない (18 §権限割り当て管理)。
+- Perms タブに割当記録 (`GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`) の一覧と失効 (`DELETE /api/hierarchy/bindings`) を接続済み。失効ボタンは ORDER_MANAGE のみ表示し、結果に失効件数と巻き戻し範囲 (`stripped`) を出す。最終判定はサーバー。
 
 ### 4.5 承認画面
 
 - Modification (`request/decide/apply`) 専用キュー。`concurrency: 2 → 4` のような diff は閉じたパス集合 (Activity: name/description/status、Order: title/description/status) のみ。Task 対象・CREATE_CHILD/DELETE・未知パスは拒否 (18 §外部公開)。
 - 承認者はサーバ解決 (`resolveRequestApprover`)。UI は承認可能なものだけ出すが、最終判定はサーバ (`decide` は承認者本人のみ)。
+- Activities 画面に承認待ち (REQUESTED) の一覧を出す。一覧 API は対象指定なし (`GET /api/hierarchy/modifications`) でも全件返す。
 
 ## 5. 制約 (Compose Wasm 版の継承)
 
@@ -111,24 +118,43 @@ URL 追加案 (hash、16 §3 の流儀):
 
 ## 6. 後続 (本書では決めない)
 
-1. 現行 order/task (project 紐付き) と hierarchy order/task (project 紐なし) の統合可否。統合するなら Hierarchy API に projectId 追加 + V69 以降の migration が要る。
+1. ~~現行 order/task と hierarchy order/task の統合方針~~ → **C: hierarchy 一本化に決定 (2026-12-10)**。
+   対応表・段階 (P0〜P4)・受入条件は 18 の「現行 order の hierarchy 一本化」節に記録。P0 (決定記録) 済み。
+   P1 (PAUSED・期限延長の語彙確定) から着手する。P2 は polling ハンドラ仕様 (項目2) が前提。
+   V70 の `project_id` で `#/projects/<id>/activities` は結線済み。Order/Task は Activity 鎖で project を解決する (自テーブルに列は持たない)。
+   一時停止/再開・期限延長は廃止 (P1 決定)。中断は CANCELLED、再開は新規 Order。
 2. Activity Tree の永続 Polling / reactive 駆動 (`OperationController` ハンドラ未配線)。
-3. Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)。
+3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
+   → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
 4. SSE/WS への切替 (現行ポーリングの負荷を見て)。
+   測定手順 (2026-12-11。実施は運用時): UI は 1 秒 tick で `shouldAutoRefresh` が通るときだけ読み直す
+   (`App.kt` の定期更新。非表示・送信中・ダイアログ表示中は止まる)。開いたタブごとの `/api/*` 要求数/分を
+   reverse proxy の access log で数え、タブ数で割って 1 画面あたりの負荷を出す。SSE 化の判断はその実測で行う。
+   現状の間引き (`shouldAutoRefresh`) を変える必要があれば、そのときに仕様化する。
 
-## 7. UI 実装状況 (wt/control-center-ui)
+## 7. 実装状況 (Phase 1〜7、2026-12-09〜10)
 
-- 済み: Activity 一覧・詳細 (Children/Orders タブ)、Order 詳細 (Tasks タブ)、Task 詳細、Message 一覧・送信 (3 詳細共通)、
-  Perms 注記 (Activity 詳細)、改変の申請・照会・承認・却下・適用 (Activity/Order 詳細)、
-  Activity/Order/Task の作成フォーム (binds・子指定・execPerms は送らない)、
-  Activity Graph (Canvas 自前描画。列=深さ・行=順序、箱選択で詳細へ。モードは構成/実行中)。
-- 制約の反映: 改変キュー一覧の API は無いため、要求 id の照会方式。binds の一覧・取得 API は無いため、Perms は注記表示のみ。
-  子 Order/子 Task の作成 API は無いため、作成フォームはトップレベルのみ。
-  Graph の Messages/Permissions/Budget モードは未着手 (Message 通信路は N+1 照会、Perms 一覧 API・予算 API が無いため)。
+提案書の Phase 1〜7 を `kivra-compose-ui` に実装した (未コミット、他作業の hierarchy 基盤の上に載る)。
+純粋ロジックは commonMain＋単体試験、描画は実サーバ＋headless Chrome で確認済み。
+
+| Phase | 内容 | 主なファイル |
+|---|---|---|
+| 1 Workspace Shell | Title/Activity/Explorer/Inspector/Bottom/Status、タブ、Identity Selector（表示専用） | `WorkspaceShellRules.kt`、`App.kt` |
+| 2 Entity 管理 | 詳細の Overview タブ、Inspector のエンティティ結線 | `EntityOverviewRules.kt`、`HierarchyScreens.kt` |
+| 3 Communication | Messages ワークスペース（`#/messages`、受信/会話/送信、受領） | `MessageRules.kt`、`MessagesScreen.kt`、`Navigation.kt` |
+| 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
+| 5 Execution | Run 状態概要・終端・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
+| 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
+| 7 Customization | レイアウト・タブの端末保存/復元、コマンドパレット、Ctrl+B/J/P/K | `WorkspaceShellRules.kt`（永続化部）、`BrowserBridge.kt` |
+
+バックエンドの制約で UI だけではできないもの: grant 用 POST（割当は作成時付与・失効のみ）、
+受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、Budget レイヤー、Canvas ノードの直接操作。
+複数 Workspace の名前管理は範囲外（単一 Workspace の復元のみ）。
+`wasmJsBrowserTest` は当該マシンでは karma が Chrome を捕捉できず失敗する（環境要因。jvmTest は緑）。
 
 ## 8. 実サーバでの確認 (2026-12-09, wt/control-center-ui)
 
-- worktree に主 checkout の hierarchy バックエンド (core/hierarchy、app の stores/routes/mcp、V68/V69) を取り込んで
+- worktree に主 checkout の hierarchy バックエンド (core/hierarchy、app の stores/routes/mcp、V73/V74) を取り込んで
   `:kivra-app:installDist` し、`scripts/compose-ui-crawl` の手順 (§A) で実サーバ検証した。作業 DIR は分離 (`/tmp/opencode/kivra-local-wt`)。
 - activities 巡回 (自作 `crawl-activities.mjs`): `#/activities`・Activity 詳細 (親子)・Order 詳細・Task 詳細・不正 id の 6 画面で
   `pageErrors=0`、`apiFailures=0`。唯一の console エラーは favicon 404 (既知ノイズ)。

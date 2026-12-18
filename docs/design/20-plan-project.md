@@ -220,8 +220,11 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 
 ## 10. 未実装・後続
 
-- **UI**: Plan Workspace / Project Workspace (`docs/design/19` の UI 方針) は未実装。REST のみ。
-  画面遷移の設計は `docs/design/21-screen-transitions.md` にあり、§2 の画面は本書の API をまだ呼んでいない。
+- **UI**: 一覧 (`#/plans`)・作成 (`#/plans/new`)・Plan ワークスペース (`#/plans/<planId>`) は実装済み
+  (`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt`)。未実装は Discussion タブ、
+  Revision・招待・Project Revision の詳細 URL、招待の取消 API、Identity Selector の操作化。
+  画面遷移は `docs/design/21-screen-transitions.md`。Project Workspace (既存 `#/projects`) は本書の
+  Revision タブをまだ持たない。
 - **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
 - **Discussion / Proposal / Review の永続化**: 仕様 §8 の議論・提案・評価は、現状は Plan Revision と
   既存 `hierarchy_messages` で代替する。`plan_messages` / `plan_proposals` の表は作っていない。

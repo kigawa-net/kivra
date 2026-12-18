@@ -4,7 +4,9 @@
 - 対象: `/ui/compose`（Compose Wasm）と、`kivra-core` の Plan / Project（設計仕様 2026-12-15 §5〜§10。コードのコメントは `docs/design/20-plan-project.md` を参照している）
 - 状態:
   - §1 は**実装済み**。正は `kivra-compose-ui`（`Route.kt` / `Navigation.kt` / `App.kt`）と `kivra-compose-ui/src/wasmJsMain/.../screens/`。
-  - §2 の**画面は設計案（UI 未実装）**。ドメイン（`kivra-core/.../core/plan/`）、HTTP API（`kivra-app/.../routes/PlanRoutes.kt`）、DB（`V84__plan_project.sql`）は main にマージ済み（2026-12-19、CI 緑・dev デプロイ済み）。UI はまだ API を呼んでいない。
+  - ドメイン（`kivra-core/.../core/plan/`）、HTTP API（`kivra-app/.../routes/PlanRoutes.kt`）、DB（`V84__plan_project.sql`）は main にマージ済み（2026-12-19、CI 緑・dev デプロイ済み）。
+  - §2 のうち**一覧（`#/plans`）・作成（`#/plans/new`）・Plan ワークスペース（`#/plans/<planId>`）は実装済み**（2026-12-19。`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt` が `ApiClient` の Plan 系 API を呼ぶ）。
+  - 未実装: Discussion タブ、Revision 詳細・招待の応答・Project Revision 詳細の URL（§2.5 の 3 行）、招待の取消 API、Identity Selector の操作化。
 
 ## 0. 読み方
 
@@ -171,7 +173,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 | 旧い一覧（互換） | `#/tasks` `#/orders` `#/approvals` `#/memory` `#/runs` |
 | 未分類 | `#/projects/unassigned/{tasks,orders,approvals,memory}`（ほかは不正なリンク） |
 
-## 2. Plan / Project 新機能（画面は設計案・API/DB は実装済み）
+## 2. Plan / Project 新機能（一覧・作成・ワークスペースは実装済み）
 
 ### 2.1 設計方針
 
@@ -321,9 +323,9 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 | 画面 | ハッシュ | 備考 |
 |---|---|---|
-| 計画一覧 | `#/plans` | サイドナビに「計画」を追加。招待待ちはバッジ |
-| 計画の作成 | `#/plans/new` | `?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
-| Plan ワークスペース | `#/plans/<planId>` | 既定は Overview。タブはローカル状態 |
+| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。招待待ちはバッジ（未実装） |
+| 計画の作成 | `#/plans/new` | **実装済み**。`?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
+| Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | 共有・パンくず用に URL を持つ |
 | 招待の応答 | `#/invitations/<invitationId>` | メールや通知からの入口。承諾すると Plan へ |
 | Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | 既存 Project 詳細に Revision タブを追加 |
@@ -335,10 +337,10 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | 範囲 | 状態 |
 |---|---|
 | 既存 UI（§1） | 実装済み。`Route.kt` の全ルートと `App.kt` の描画分岐に対応 |
-| Plan / Project のドメイン | 実装中（この作業ブランチの `kivra-core` の `plan/`。`PlanManager` は Store 経由。未コミット） |
-| Plan / Project の HTTP API | 実装中（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。未コミット） |
+| Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
+| Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 未実装。設計案 |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペースは実装済み（2026-12-19。`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`、Route は `Route.PlanNew` / `Route.PlanDetail`、サイドナビに `NavDestination.Plans`）。Discussion タブと §2.5 の詳細 URL は未実装 |
 
 実装時に決めること:
 
@@ -355,5 +357,5 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。検索ダイアログは今も order を `Route.OrderDetail` へ送る。実プロジェクトのリンク列は未分類だけなので、実害は限定的だが、リンクを外すか Hierarchy Order へ読み替えるべき。
 2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。`ProjectDashboardScreen` は `Route.ProjectPage(projectId, NavDestination.Activities)` を作るが、`Route.ProjectPage` は `dest in projectPages` を要求し、`Activities` は `projectPages` に無い。クリック時に `IllegalArgumentException` になる。`Route.Page(Activities)` にするか、`#/projects/<id>/activities` を新設する。
 3. **`#/messages` は未実装**。`docs/design/19` は `#/messages` を挙げているが、`Route` に messages は無く、`MessagesScreen` は定義だけ。メッセージは Activities の Messages タブと、各詳細の Messages タブで見る。
-4. **サイドナビは 3 項目だけ**。全体の予算・Operation・自動化・担当は URL のみ。`docs/design/16` のサイトマップ（全体の節を並べる）とは現状が違う。
+4. **サイドナビは 4 項目だけ**（ホーム・プロジェクト・Activity・計画）。全体の予算・Operation・自動化・担当は URL のみ。`docs/design/16` のサイトマップ（全体の節を並べる）とは現状が違う。
 5. **実プロジェクトの記憶・担当・Operation に画面内リンクが無い**。URL 直打ちで開く。ダッシュボードに入口を足すか、プロジェクトのリンク列を実プロジェクトにも出すかを決める。

@@ -91,6 +91,8 @@ data class PlanJson(
     val name: String,
     val description: String,
     val status: String,
+    /** 適用済み (APPLIED) のとき、その Plan から作られた Project。再適用は冪等で同じ Project を返す (§19)。 */
+    val appliedProjectId: String? = null,
     val createdAt: String,
     val updatedAt: String,
 )
@@ -224,7 +226,7 @@ private fun ProjectDefinition.toJson(): PlanDefinitionJson = PlanDefinitionJson(
     risks = risks.map { PlanRiskJson(it.description, it.mitigation) },
 )
 
-private fun Plan.toJson(): PlanJson = PlanJson(
+private fun Plan.toJson(projects: ProjectStore): PlanJson = PlanJson(
     id = id.value,
     createdBy = createdBy.value,
     type = type.name,
@@ -234,6 +236,7 @@ private fun Plan.toJson(): PlanJson = PlanJson(
     name = name,
     description = description,
     status = status.name,
+    appliedProjectId = activeRevisionId?.let { projects.revisionBySourcePlanRevision(it)?.projectId?.value },
     createdAt = createdAt.toString(),
     updatedAt = updatedAt.toString(),
 )
@@ -379,7 +382,7 @@ internal fun Route.configurePlanRoutes(
                 baseProjectRevisionId = base,
             )
         ) {
-            is PlanCreationResult.Created -> call.respond(HttpStatusCode.Created, result.plan.toJson())
+            is PlanCreationResult.Created -> call.respond(HttpStatusCode.Created, result.plan.toJson(projects))
             is PlanCreationResult.Refused -> call.refuse(result.reason)
         }
     }
@@ -388,7 +391,7 @@ internal fun Route.configurePlanRoutes(
         if (!call.authorized(identity, guard, Permission.READ, "plan_list")) return@get
         val createdBy = call.request.queryParameters["createdBy"]
         val list = if (createdBy.isNullOrBlank()) plans.all() else plans.createdBy(ActivityId(createdBy))
-        call.respond(list.map { it.toJson() })
+        call.respond(list.map { it.toJson(projects) })
     }
 
     get("/api/plans/{id}") {
@@ -398,7 +401,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
-        call.respond(plan.toJson())
+        call.respond(plan.toJson(projects))
     }
 
     post("/api/plans/{id}/invitations") {

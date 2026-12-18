@@ -1,0 +1,125 @@
+package net.kigawa.kivra.ui.api
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Plan / Planner / Project (server `PlanRoutes.kt`、`docs/design/20-plan-project.md`)。
+ * 読み取りは `GET /api/plans`、書き込みは `POST /api/plans/...`。
+ */
+
+/** Plan (server `PlanJson`)。`createdBy` と `targetProjectId` は参照であり、親子関係ではない。 */
+@Serializable
+data class ApiPlan(
+    val id: String,
+    val createdBy: String,
+    val type: String,
+    val targetProjectId: String? = null,
+    val baseProjectRevisionId: String? = null,
+    val activeRevisionId: String? = null,
+    val name: String,
+    val description: String = "",
+    val status: String,
+    /** 適用済み (APPLIED) のとき、この Plan から作られた Project。 */
+    val appliedProjectId: String? = null,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+/** Planner (server `PlanPlannerJson`)。Plan ごとに独立した意思決定インスタンス。 */
+@Serializable
+data class ApiPlanPlanner(
+    val id: String,
+    val planId: String,
+    val activityId: String,
+    val role: String? = null,
+    val status: String,
+    val joinedAt: String = "",
+    val leftAt: String? = null,
+)
+
+/** 招待 (server `PlanInvitationJson`)。 */
+@Serializable
+data class ApiPlanInvitation(
+    val id: String,
+    val planId: String,
+    val activityId: String,
+    val invitedBy: ApiHierarchyEntityRef? = null,
+    val status: String,
+    val createdAt: String = "",
+)
+
+/** Project Definition (server `PlanDefinitionJson`)。計画段階で決まる Project の定義。 */
+@Serializable
+data class ApiPlanRequirement(val title: String, val detail: String = "")
+
+@Serializable
+data class ApiPlanParticipant(val activityId: String, val role: String? = null)
+
+@Serializable
+data class ApiPlanMilestone(val name: String, val target: String? = null)
+
+@Serializable
+data class ApiPlanRisk(val description: String, val mitigation: String? = null)
+
+@Serializable
+data class ApiPlanDefinition(
+    val name: String,
+    val description: String = "",
+    val parentProjectId: String? = null,
+    val requirements: List<ApiPlanRequirement> = emptyList(),
+    val architecture: String = "",
+    val scope: String = "",
+    val strategy: String = "",
+    val participants: List<ApiPlanParticipant> = emptyList(),
+    val budgetMinor: Long? = null,
+    val currency: String = "JPY",
+    val milestones: List<ApiPlanMilestone> = emptyList(),
+    val completionCriteria: List<String> = emptyList(),
+    val risks: List<ApiPlanRisk> = emptyList(),
+)
+
+/** Plan Revision (server `PlanRevisionJson`)。議論はここに固定されて初めて計画変更になる。 */
+@Serializable
+data class ApiPlanRevision(
+    val id: String,
+    val planId: String,
+    val revision: Long,
+    val definition: ApiPlanDefinition,
+    val rationale: String = "",
+    val createdBy: String,
+    val createdAt: String = "",
+)
+
+/** Project (server `PlanProjectJson`)。`currentRevisionId` が null は Plan を経ない既存行。 */
+@Serializable
+data class ApiPlanProject(
+    val id: String,
+    val parentId: String? = null,
+    val currentRevisionId: String? = null,
+    val status: String,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+/** Project Revision (server `PlanProjectRevisionJson`)。`sourcePlanRevisionId` と 1:1。 */
+@Serializable
+data class ApiPlanProjectRevision(
+    val id: String,
+    val projectId: String,
+    val sourcePlanId: String,
+    val sourcePlanRevisionId: String,
+    val previousRevisionId: String? = null,
+    val revision: Long,
+    val definition: ApiPlanDefinition,
+    val createdAt: String = "",
+)
+
+/** 適用の応答 (server `PlanApplyResponse`)。`created` が false なら既存の Project を返した (冪等)。 */
+@Serializable
+data class ApiPlanApplyReply(
+    val planId: String,
+    val projectId: String,
+    val projectRevisionId: String,
+    val revision: Long,
+    val created: Boolean,
+)

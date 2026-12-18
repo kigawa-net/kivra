@@ -1,0 +1,88 @@
+package net.kigawa.kivra.ui
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** docs/design/21 §2.3 の状態ごとの出し分けが、サーバの遷移表 (PlanRules.kt) と対であること。 */
+class PlanRulesTest {
+    @Test
+    fun actionsFollowTheServerTransitionTable() {
+        // CREATED / INVITING: まだ Planner がいない。招待と終端だけ。
+        assertEquals(listOf(PlanAction.INVITE, PlanAction.CANCEL, PlanAction.ARCHIVE), planActions("CREATED"))
+        assertEquals(listOf(PlanAction.INVITE, PlanAction.CANCEL, PlanAction.ARCHIVE), planActions("INVITING"))
+        // PLANNING: 提案の入口と評価へ。確定は出さない。
+        assertEquals(
+            listOf(PlanAction.INVITE, PlanAction.OPEN_REVIEW, PlanAction.SUSPEND, PlanAction.CANCEL, PlanAction.ARCHIVE),
+            planActions("PLANNING"),
+        )
+        // REVIEWING: 確定の対象。招待もできる (§7.2)。
+        assertEquals(
+            listOf(
+                PlanAction.INVITE, PlanAction.FINALIZE, PlanAction.BACK_TO_PLANNING,
+                PlanAction.SUSPEND, PlanAction.CANCEL,
+            ),
+            planActions("REVIEWING"),
+        )
+        // SUSPENDED: どちらへ戻すかを選ぶ。招待・提案は出さない。
+        assertEquals(
+            listOf(PlanAction.BACK_TO_PLANNING, PlanAction.RESUME_REVIEWING, PlanAction.CANCEL, PlanAction.ARCHIVE),
+            planActions("SUSPENDED"),
+        )
+        assertFalse(PlanAction.INVITE in planActions("SUSPENDED"))
+        // FINALIZED 以降は適用だけ (内容は変わらない)。
+        assertEquals(listOf(PlanAction.APPLY, PlanAction.ARCHIVE), planActions("FINALIZED"))
+        assertEquals(emptyList(), planActions("APPLYING"))
+        assertEquals(listOf(PlanAction.APPLY, PlanAction.CANCEL, PlanAction.ARCHIVE), planActions("APPLY_FAILED"))
+        assertEquals(listOf(PlanAction.ARCHIVE), planActions("APPLIED"))
+        assertEquals(listOf(PlanAction.ARCHIVE), planActions("CANCELLED"))
+        assertEquals(emptyList(), planActions("ARCHIVED"))
+        // 知らない状態は読み取りだけ (サーバが先に状態を増やした時も安全側)。
+        assertEquals(emptyList(), planActions("SOMETHING_NEW"))
+    }
+
+    @Test
+    fun invitationAndRevisionGatesMatchTheServer() {
+        for (status in listOf("CREATED", "INVITING", "PLANNING", "REVIEWING")) {
+            assertTrue(canInvitePlan(status), status)
+        }
+        for (status in listOf("SUSPENDED", "FINALIZED", "APPLYING", "APPLIED", "CANCELLED", "ARCHIVED")) {
+            assertFalse(canInvitePlan(status), status)
+        }
+        assertTrue(canProposeRevision("PLANNING"))
+        assertTrue(canProposeRevision("REVIEWING"))
+        for (status in listOf("CREATED", "INVITING", "SUSPENDED", "FINALIZED", "APPLYING", "APPLIED", "ARCHIVED")) {
+            assertFalse(canProposeRevision(status), status)
+        }
+    }
+
+    @Test
+    fun labelsCoverEveryKnownStatus() {
+        val statuses = listOf(
+            "CREATED", "INVITING", "PLANNING", "REVIEWING", "FINALIZED",
+            "APPLYING", "APPLIED", "APPLY_FAILED", "SUSPENDED", "CANCELLED", "ARCHIVED",
+        )
+        for (status in statuses) {
+            assertTrue(planStatusLabel(status) != status, "no label for $status")
+        }
+        // 不明な状態はそのまま出す (サーバが先に増やした状態の表示で壊さない)。
+        assertEquals("NEW_STATUS", planStatusLabel("NEW_STATUS"))
+        for (action in PlanAction.entries) {
+            assertTrue(planActionLabel(action).isNotBlank(), "no label for $action")
+        }
+        for (status in listOf("ACTIVE", "THINKING", "WAITING", "SUSPENDED", "LEFT", "REMOVED")) {
+            assertTrue(plannerStatusLabel(status) != status, "no label for $status")
+        }
+        for (status in listOf("PENDING", "ACCEPTED", "DECLINED", "REVOKED")) {
+            assertTrue(invitationStatusLabel(status) != status, "no label for $status")
+        }
+    }
+
+    @Test
+    fun projectStatusLabelCoversTheSixStates() {
+        for (status in listOf("CREATED", "ACTIVE", "SUSPENDED", "COMPLETED", "CANCELLED", "ARCHIVED")) {
+            assertTrue(projectStatusLabel(status) != status, "no label for $status")
+        }
+    }
+}

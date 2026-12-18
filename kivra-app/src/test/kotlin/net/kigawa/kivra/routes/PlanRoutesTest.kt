@@ -182,7 +182,10 @@ class PlanRoutesTest {
             val plan = client.get("/api/plans/$planId") {
                 header("X-Auth-Request-Email", PLAN_OPERATOR)
             }
-            assertEquals("APPLIED", json.parseToJsonElement(plan.bodyAsText()).jsonObject["status"]!!.jsonPrimitive.content)
+            val appliedPlanJson = json.parseToJsonElement(plan.bodyAsText()).jsonObject
+            assertEquals("APPLIED", appliedPlanJson["status"]!!.jsonPrimitive.content)
+            // 適用済みの Plan は、作られた Project を返す (UI の「作られた Project を開く」がこれを使う)。
+            assertEquals(projectId, appliedPlanJson["appliedProjectId"]!!.jsonPrimitive.content)
         }
     }
 

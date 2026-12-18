@@ -62,6 +62,9 @@ class RouteTest {
             Route.RunDetail("r/1"),
             Route.OrderDetail("o1"),
             Route.OrderCycles("o1"),
+            Route.Page(NavDestination.Plans),
+            Route.PlanNew,
+            Route.PlanDetail("p 1"),
         )
         for (route in routes) {
             assertEquals(route, parseRoute(route.toHash()), "round trip of $route")
@@ -97,6 +100,33 @@ class RouteTest {
     fun invalidHasNoCrumbsAndNoNav() {
         assertTrue(Route.Invalid("#/x/y/z/w").breadcrumbs().isEmpty())
         assertEquals(null, Route.Invalid("#/x").nav)
+    }
+
+    @Test
+    fun planRoutesAreTopLevelAndIndependentOfProjects() {
+        // Plan は親を持たない独立した計画空間 (docs/design/20 §1)。プロジェクトの下には置かない。
+        assertEquals(Route.Page(NavDestination.Plans), parseRoute("#/plans"))
+        assertEquals(Route.PlanNew, parseRoute("#/plans/new"))
+        assertEquals(Route.PlanDetail("p1"), parseRoute("#/plans/p1"))
+        assertEquals(Route.PlanDetail("a b"), parseRoute("#/plans/a%20b"))
+        assertEquals("#/plans/new", Route.PlanNew.toHash())
+        assertEquals("#/plans/p%201", Route.PlanDetail("p 1").toHash())
+        assertEquals(NavDestination.Plans, Route.PlanDetail("p1").nav)
+        assertEquals(NavDestination.Plans, Route.PlanNew.nav)
+        assertEquals(null, Route.PlanDetail("p1").projectIdOrNull)
+        // 一覧の外側の形は解釈できないリンク。
+        assertTrue(parseRoute("#/plans/%ZZ") is Route.Invalid)
+        assertTrue(parseRoute("#/plans/p1/extra") is Route.Invalid)
+        assertTrue(parseRoute("#/plans/new/extra") is Route.Invalid)
+        // パンくずは「計画 > …」。プロジェクトのパンくずは付けない。
+        val crumbs = Route.PlanDetail("p1").breadcrumbs()
+        assertEquals(listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("p1", null)), crumbs)
+        assertEquals(
+            listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("作成", null)),
+            Route.PlanNew.breadcrumbs(),
+        )
+        // サイドナビに「計画」が出る。
+        assertTrue(sidebarSections(Route.Page(NavDestination.Plans)).flatMap { it.items }.any { it.dest == NavDestination.Plans })
     }
 
     @Test

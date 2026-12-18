@@ -15,6 +15,8 @@ sealed class NavDestination(val route: String, val label: String) {
     object Budget : NavDestination("budget", "予算・FX")
     object Operations : NavDestination("operations", "Operation")
     object Activities : NavDestination("activities", "Activity")
+    /** 計画の一覧 (`#/plans`)。Plan は親を持たない独立した計画空間 (docs/design/20) なので全体の項目。 */
+    object Plans : NavDestination("plans", "計画")
     object Autopilot : NavDestination("autopilot", "自動化")
     object Assignees : NavDestination("assignees", "担当")
 
@@ -30,7 +32,7 @@ sealed class NavDestination(val route: String, val label: String) {
 
     companion object {
         /** 全体の項目(route が一意になる。`#/<route>` で開く)。 */
-        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Budget, Operations, Autopilot, Assignees) }
+        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Plans, Budget, Operations, Autopilot, Assignees) }
 
         /** プロジェクト配下の項目(`#/projects/<id>/<route>` で開く)。サイドナビの並び順でもある。 */
         val projectPages: List<NavDestination> by lazy {
@@ -65,7 +67,12 @@ data class NavSection(val title: String?, val items: List<NavItem>)
 fun sidebarSections(current: Route? = null): List<NavSection> {
     val top = NavSection(
         title = null,
-        items = listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities).map { NavItem(it, Route.Page(it)) },
+        items = listOf(
+            NavDestination.Home,
+            NavDestination.Projects,
+            NavDestination.Activities,
+            NavDestination.Plans,
+        ).map { NavItem(it, Route.Page(it)) },
     )
     return listOf(top)
 }

@@ -190,6 +190,27 @@ class RolesCoverageArchitectureTest {
         "POST /api/hierarchy/runs/{id}/finish" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/runs/{id}/artifacts" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/runs/{id}/artifacts" to Permission.READ,
+        // Plan / Planner / Project (V84, docs/design/20-plan-project.md). Plan の確定と適用は別の操作 (§12)。
+        "POST /api/plans" to Permission.ORDER_MANAGE,
+        "GET /api/plans" to Permission.READ,
+        "GET /api/plans/{id}" to Permission.READ,
+        "POST /api/plans/{id}/invitations" to Permission.ORDER_MANAGE,
+        "GET /api/plans/{id}/invitations" to Permission.READ,
+        "GET /api/plans/{id}/planners" to Permission.READ,
+        "POST /api/plans/{id}/invitations/{invitationId}/accept" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/invitations/{invitationId}/decline" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/planners/{plannerId}/leave" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/planners/{plannerId}/remove" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/revisions" to Permission.ORDER_MANAGE,
+        "GET /api/plans/{id}/revisions" to Permission.READ,
+        "POST /api/plans/{id}/review" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/finalize" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/apply" to Permission.ORDER_MANAGE,
+        "POST /api/plans/{id}/status" to Permission.ORDER_MANAGE,
+        "GET /api/plan-projects/{id}" to Permission.READ,
+        "GET /api/plan-projects/{id}/children" to Permission.READ,
+        "GET /api/plan-projects/{id}/revisions" to Permission.READ,
+        "POST /api/plan-projects/{id}/status" to Permission.ORDER_MANAGE,
     )
 
     /** Routes that need no permission, on purpose: public pages and probes, the agent's own API (its own token), and the dev-only routes. */
@@ -420,6 +441,8 @@ class RolesCoverageArchitectureTest {
         "routes/OperationApiRoutes.kt" to 1,
         // Issue #387: the Project API now resolves the caller's Task API identity once per handler.
         "routes/ProjectRoutes.kt" to 1,
+        // Plan / Planner / Project: one shared gate (`authorized`) resolves the Task API identity.
+        "routes/PlanRoutes.kt" to 1,
         "routes/RunViewRoutes.kt" to 3,
         "routes/SelfDevRoutes.kt" to 3,
         "routes/SelfDevAdminRoutes.kt" to 3,

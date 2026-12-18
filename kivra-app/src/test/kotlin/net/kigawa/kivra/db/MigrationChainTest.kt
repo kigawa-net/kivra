@@ -105,11 +105,12 @@ internal val MIGRATION_FILES = mapOf(
     81 to "V81__hierarchy_budgets.sql",
     82 to "V82__hierarchy_p4c_mirror.sql",
     83 to "V83__hierarchy_p4c_drop_orders.sql",
+    84 to "V84__plan_project.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..83)).map { it.toString() }
+    ((1..21) + (23..29) + (31..84)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
@@ -128,7 +129,14 @@ class MigrationChainTest {
     fun `V63 leaves existing projects unset and enforces the Claude account ID and project foreign key`() =
         TestDb { ds -> migrateOnly(ds, *MIGRATION_FILES.keys.filter { it < 63 }.toIntArray()) }.use { db ->
             val projects = ProjectRepository(db.database, db.clock)
-            val projectId = projects.create("Existing", null).projectId
+            // A row of the V38 shape. ProjectRepository maps the V84 columns too, so the pre-V84 schema cannot take it.
+            val projectId = "01J0000000000000000000000A"
+            transaction(db.database) {
+                execUpdate(
+                    "INSERT INTO projects (project_id, name, description, created_at, updated_at) VALUES (?, ?, ?, NOW(6), NOW(6))",
+                    projectId, "Existing", null,
+                )
+            }
             runMigrations(db.dataSource)
             assertEquals(EXPECTED_APPLIED_VERSIONS, appliedVersions(db.dataSource))
             assertNull(projects.claudeAccount(projectId))

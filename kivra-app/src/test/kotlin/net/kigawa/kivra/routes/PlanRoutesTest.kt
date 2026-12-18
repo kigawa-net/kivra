@@ -1,0 +1,202 @@
+package net.kigawa.kivra.routes
+
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import java.time.Clock
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.resolveTaskApiIdentity
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
+import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.db.DbActivityStore
+import net.kigawa.kivra.db.DbPlanInvitationStore
+import net.kigawa.kivra.db.DbPlanRevisionStore
+import net.kigawa.kivra.db.DbPlanStore
+import net.kigawa.kivra.db.DbPlannerStore
+import net.kigawa.kivra.db.DbProjectStore
+import net.kigawa.kivra.db.TestDb
+import net.kigawa.kivra.db.Ulid
+
+private val planIdentity: TaskApiIdentity = resolveTaskApiIdentity(
+    mapOf("KIVRA_AUTH_MODE" to "oauth2-proxy", "KIVRA_RUNTIME_ENV" to "development"),
+)!!
+
+private const val PLAN_OPERATOR = "operator@example.com"
+
+class PlanRoutesTest {
+    private val clock: Clock = Clock.systemUTC()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun ApplicationTestBuilder.setUp(db: TestDb) {
+        val activities = DbActivityStore(db.database, clock)
+        val projects = DbProjectStore(db.database)
+        val plans = PlanManager(
+            plans = DbPlanStore(db.database),
+            planners = DbPlannerStore(db.database),
+            invitations = DbPlanInvitationStore(db.database),
+            revisions = DbPlanRevisionStore(db.database),
+            projects = projects,
+            clock = clock,
+            newProjectId = { Ulid.generate(clock) },
+        )
+        for (id in listOf("act-creator", "act-backend", "act-security")) {
+            activities.put(
+                Activity(
+                    id = ActivityId(id),
+                    parentId = null,
+                    type = ActivityType.AI,
+                    name = id,
+                    description = "",
+                    operation = OperationDefinition(kind = "noop"),
+                    domainBindPerms = setOf(DomainBindPerm(emptySet())),
+                    scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+                    revision = 0,
+                    status = ActivityStatus.ACTIVE,
+                ),
+            )
+        }
+        application {
+            install(ContentNegotiation) { json() }
+            routing { configurePlanRoutes(plans, projects, activities, planIdentity) }
+        }
+    }
+
+    @Test
+    fun `create invite join revise finalize and apply over REST`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"SSO Platform","description":"OIDC"}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val planJson = json.parseToJsonElement(created.bodyAsText()).jsonObject
+            val planId = planJson["id"]!!.jsonPrimitive.content
+            assertEquals("CREATED", planJson["status"]!!.jsonPrimitive.content)
+            assertEquals("null", planJson["targetProjectId"]!!.jsonPrimitive.content)
+
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            assertEquals(HttpStatusCode.Created, invited.status)
+            val invitationId = json.parseToJsonElement(invited.bodyAsText())
+                .jsonObject["id"]!!.jsonPrimitive.content
+
+            val accepted = client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"role":"backend"}""")
+            }
+            assertEquals(HttpStatusCode.OK, accepted.status)
+
+            val planners = client.get("/api/plans/$planId/planners") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, planners.status)
+            val plannerId = json.parseToJsonElement(planners.bodyAsText())
+                .jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+
+            val revised = client.post("/api/plans/$planId/revisions") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """
+                    {"plannerId":"$plannerId","rationale":"初版","definition":{
+                      "name":"SSO Platform","description":"統合認証","requirements":[{"title":"OIDC"}],
+                      "strategy":"段階移行","completionCriteria":["ログインできる"],"budgetMinor":4000000000
+                    }}
+                    """.trimIndent(),
+                )
+            }
+            assertEquals(HttpStatusCode.Created, revised.status)
+            val planRevisionId = json.parseToJsonElement(revised.bodyAsText())
+                .jsonObject["id"]!!.jsonPrimitive.content
+
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/review") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/finalize") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"revisionId":"$planRevisionId"}""")
+                }.status,
+            )
+
+            val applied = client.post("/api/plans/$planId/apply") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.Created, applied.status)
+            val appliedJson = json.parseToJsonElement(applied.bodyAsText()).jsonObject
+            val projectId = appliedJson["projectId"]!!.jsonPrimitive.content
+            assertEquals("1", appliedJson["revision"]!!.jsonPrimitive.content)
+            assertTrue(appliedJson["created"]!!.jsonPrimitive.content.toBoolean())
+
+            // 同じ Plan の再適用は 200 で既存の Project を返す (§19 Idempotency)。
+            val again = client.post("/api/plans/$planId/apply") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, again.status)
+            assertEquals(
+                projectId,
+                json.parseToJsonElement(again.bodyAsText()).jsonObject["projectId"]!!.jsonPrimitive.content,
+            )
+
+            val revisions = client.get("/api/plan-projects/$projectId/revisions") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, revisions.status)
+            assertEquals(1, json.parseToJsonElement(revisions.bodyAsText()).jsonArray.size)
+
+            val plan = client.get("/api/plans/$planId") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals("APPLIED", json.parseToJsonElement(plan.bodyAsText()).jsonObject["status"]!!.jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `unauthorized and unknown plans are refused`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/api/plans").status)
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/plan-missing") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+        }
+    }
+}

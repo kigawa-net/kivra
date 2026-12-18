@@ -1,0 +1,242 @@
+# 20. Plan / Planner / Project (計画と活動の分離)
+
+- 対応: 全体設計仕様「Kivra Plan / Project 設計仕様」(2026-12-15) §1〜§21
+- 前提: `docs/design/18-activity-order-task-hierarchy.md` (Activity / Order / Task 階層) の実装
+- 状態: 実装済み (kivra-core のドメイン・Manager、V84、REST、テスト)。UI・MCP・Budget 連動・議論/提案の永続化は後続
+- 日付: 2026-12-18 (仕様は 2026-12-15)
+
+本書は、Plan を Activity / Project の階層から独立させ、確定した Plan だけが Project を
+作成・改変する構造の実装記録である。仕様の「案」「未確定」は実装で選んだ値を明記し、
+選ばなかった案は §11 に残す。
+
+## 1. 決定事項 (実装で固定したもの)
+
+| 項目 | 決定 | 根拠 |
+|---|---|---|
+| Plan の親 | 持たない。`plans` に parent 列は無い | 仕様 §5.1 (確定) |
+| Plan の作成主体 | Activity (`created_by_activity_id`)。所有関係ではない | 仕様 §5.3 |
+| Plan の可視範囲 | Plan 専用の API (`/api/plans`) のみ。Activity の子一覧や Project の子一覧には現れない | 独立した計画空間 |
+| Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1 | 仕様 §6.1 (案) |
+| Creator の自動参加 | しない。`createdBy` と Planner は独立 | 仕様 §5.3 |
+| 合意形成 | 明示しない。確定は「Review 済みの Active Revision + 1 人以上の ACTIVE Planner」 | 仕様 §20 未確定の暫定 |
+| Planner の権限 | Plan の Revision を提案できるのは ACTIVE / THINKING / WAITING の Planner だけ。LEFT / REMOVED は履歴のみ | 仕様 §7.2 |
+| Permission の合成 | しない。Plan への参加は Activity の権限・通信境界を変えない | 仕様 §12 |
+| 確定と適用 | 別操作。確定 (`finalize`) の後に適用 (`apply`) が必要 | 仕様 §12, §19 |
+| Project の同一性 | 既存 `projects` 表の行をそのまま Project とする (ID 空間を共有) | §2 |
+| Project の親 | `projects.parent_id`。Plan 自体は親にならない | 仕様 §9.1 |
+| Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
+
+## 2. Project の同一性 (既存 `projects` との統合)
+
+Kivra には既に V38 の `projects` 表があり、Run・Task・Memory・Chat・Budget が
+`project_id` でぶら下がっている。Plan が作る Project を別表にすると Project の木が
+二つになり、Activity の `projectId` (V78) とも食い違う。そこで **既存 `projects` を
+Project の正本とし、V84 で列を追加する**。
+
+- 追加列: `parent_id` (自己参照 FK)、`current_revision_id` (Project Revision への参照)、`status`。
+- Plan を経ずに作られた既存行: `parent_id = NULL`、`current_revision_id = NULL`、`status = 'ACTIVE'`。
+- Plan が作った行: `status = 'CREATED'`、Revision 1 から始まる。
+- `name` / `description` は従来画面との互換のため、適用時に確定 Definition から写す。
+
+`current_revision_id` には FK を張らない。`projects.current_revision_id → project_revisions.id` と
+`project_revisions.project_id → projects.project_id` は循環し、MariaDB の非遅延 FK では
+どちらの順でも挿入できないためである。Project と Revision は同じトランザクションで書き
+(`DbProjectStore.putWithRevision`)、Revision 側の FK が実在を保証する。
+
+既存 Project は Revision を持たないため、REPLAN の対象には選べない (`NO_BASE_REVISION`)。
+最初の REPLAN は Plan から作った Project、または何らかの Plan で Revision を得た Project に対して行う。
+
+## 3. ドメインモデル
+
+`kivra-core/src/main/kotlin/net/kigawa/kivra/core/plan/`
+
+| 型 | 内容 |
+|---|---|
+| `PlanId` / `PlannerId` / `PlanInvitationId` / `PlanRevisionId` / `ProjectId` / `ProjectRevisionId` | ID。`ProjectId` は `projects.project_id` と同じ 26 桁 ULID |
+| `PlanType` | `CREATE` / `REPLAN` |
+| `PlanStatus` | CREATED / INVITING / PLANNING / REVIEWING / FINALIZED / APPLYING / APPLIED / APPLY_FAILED / SUSPENDED / CANCELLED / ARCHIVED |
+| `Plan` | 仕様 §15 のとおり。`createdBy` と `targetProjectId` は参照のみ。CREATE は target を持たず、REPLAN は target と base revision を必須にする |
+| `Planner` | Plan 固有の意思決定インスタンス。`leftAt` は LEFT / REMOVED のときだけ非 null (init で検査) |
+| `PlanInvitation` | PENDING → ACCEPTED / DECLINED / REVOKED |
+| `PlanRevision` | revision は 1 以上。`definition` と `rationale` を持つ |
+| `ProjectStatus` | CREATED / ACTIVE / SUSPENDED / COMPLETED / CANCELLED / ARCHIVED |
+| `Project` | `parentId`、`currentRevisionId`、`status`。`currentRevisionId = null` は Plan を経ない既存行 |
+| `ProjectRevision` | `sourcePlanId` + `sourcePlanRevisionId`、`previousRevisionId`、revision、definition。revision 1 と previous の有無を init で対応付ける |
+| `ProjectDefinition` | name / description / parent / requirements / architecture / scope / strategy / participants / budget / milestones / completionCriteria / risks |
+
+状態遷移は `PlanRules.kt` の純粋関数 (`checkPlanStatusTransition` など) で固定する。
+遷移表にない変更は `WRONG_STATUS` で拒否する。仕様 §14 の状態はすべて定義した。
+
+- Plan: 確定 (`REVIEWING → FINALIZED`) の後は内容を変えられない。`FINALIZED → APPLYING → APPLIED / APPLY_FAILED`。
+  APPLY_FAILED から再適用できる。ARCHIVED は終端。
+- Planner: ACTIVE / THINKING / WAITING / SUSPENDED の間で遷移し、LEFT / REMOVED は終端。
+- Project: CREATED → ACTIVE → COMPLETED、SUSPENDED を挟める。COMPLETED / CANCELLED → ARCHIVED。
+
+## 4. ライフサイクルとフロー
+
+### 4.1 CREATE
+
+```text
+POST /api/plans {type: CREATE, createdBy}
+  → Plan(CREATED)
+invite (activityId)             → Plan(INVITING) + Invitation(PENDING)
+accept                          → Planner(ACTIVE) + Plan(PLANNING)
+addRevision (plannerId, definition, rationale) → PlanRevision + activeRevisionId
+review                          → Plan(REVIEWING)
+finalize (revisionId = active)  → Plan(FINALIZED)
+apply                           → Plan(APPLYING → APPLIED), Project(CREATED) + ProjectRevision(1)
+```
+
+`finalize` は「対象 Revision が現在の Active Revision と一致」「ACTIVE な Planner が 1 人以上」を
+要求する。確定後に Revision を追加することはできない (Plan の遷移表)。
+
+### 4.2 REPLAN
+
+`POST /api/plans {type: REPLAN, targetProjectId, baseProjectRevisionId}` で開始する。
+`baseProjectRevisionId` は対象 Project の `currentRevisionId` と一致しなければならず、
+一致しなければ `REVISION_MISMATCH` で作成を拒否する (競合検知)。
+
+適用時にもう一度基準 Revision を検査する。適用できた場合、Project の ID を維持したまま
+Revision を 1 つ追加し、`parentId`・`status`・Definition を更新する。以前の Revision は残す。
+
+### 4.3 参加と離脱
+
+- 招待は CREATED / INVITING / PLANNING / REVIEWING で可能。SUSPENDED 中は不可。
+- 承諾で Planner を作る。最初の承諾で Plan は PLANNING になる。
+- 離脱 (`leave`) と解除 (`remove`) は行を消さず `status` と `leftAt` を残す。発言・提案・判断の
+  履歴保持 (仕様 §7.2) の前提である。
+- 同じ Activity の二重招待・二重参加は `ALREADY_EXISTS`。
+
+### 4.4 承認と適用の分離
+
+REST では、すべての書き込みが `ORDER_MANAGE`、読み取りが `READ` である (既存の Control Plane と
+同じ運用。Planner ごとの操作権限は未確定のため、API 層では Plan の Planner 判定を
+Revision の提案にだけ適用している)。確定と適用は別エンドポイントで、Plan の Planner であることは
+確定の必須条件ではない。仕様 §12 の「計画によって既存の認可ルールを回避できない」は、
+適用が `ORDER_MANAGE` を要求することで満たす。
+
+## 5. 適用時の検証 (§19)
+
+| 検証 | 実装 |
+|---|---|
+| Finalization | `finalize` で Active Revision との一致を検査。`apply` は確定済み (FINALIZED / APPLY_FAILED) の Plan だけを受け付ける |
+| Revision | REPLAN の base と現在 Revision の一致を、作成時と適用時の両方で検査 |
+| Hierarchy | 親の存在を検査。自己・子孫を親にする変更は `checkProjectParent` が `CYCLIC_DEPENDENCY` で拒否 (提案時と適用時の両方) |
+| Idempotency | `project_revisions.source_plan_revision_id` の UNIQUE と `putWithRevision` の false で、同じ確定 Plan から Project を二重に作らない。再適用は既存を返す |
+| 失敗時 | 適用は Project と Revision を同一トランザクションで書く。失敗すると Plan は APPLY_FAILED、Project の Revision は変わらない |
+| Definition | 空の名前・長すぎる名前 (128) / 説明 (512)・空の requirement などを `validateProjectDefinition` で拒否 |
+| Permission / Budget / Audit | 未実装 (§11) |
+
+## 6. 永続化 (V84)
+
+`kivra-app/src/main/resources/db/migration/V84__plan_project.sql` (expand-only)。
+
+| テーブル / 列 | 内容 |
+|---|---|
+| `plans` | Plan。`created_by_activity_id` → `hierarchy_activities`、`target_project_id` → `projects`。`base_project_revision_id` → `project_revisions`、`active_revision_id` → `plan_revisions` |
+| `planners` | Plan ごとの Planner。`UNIQUE (plan_id, activity_id)` |
+| `plan_invitations` | 招待。`invited_by_kind` / `invited_by_id` は `EntityRef` |
+| `plan_revisions` | Plan の Revision。`UNIQUE (plan_id, revision)`、`definition` は JSON |
+| `project_revisions` | Project の Revision。`UNIQUE (source_plan_revision_id)` と `UNIQUE (project_id, revision)` |
+| `projects.parent_id` / `current_revision_id` / `status` | §2 のとおり |
+
+Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core のモデルは
+シリアライズに依存させない。Exposed の定義は `db/PlanTables.kt`、Store は `db/PlanStores.kt`。
+
+## 7. API
+
+認証は Task API と同じ (`KIVRA_AUTH_MODE` 設定時のみ登録)。読み取り `READ`、書き込み `ORDER_MANAGE`。
+
+| メソッド / パス | 内容 |
+|---|---|
+| `POST /api/plans` | Plan 作成 (`type`, `createdBy`, `name`, `description`, `targetProjectId`, `baseProjectRevisionId`) |
+| `GET /api/plans?createdBy=` | Plan 一覧 |
+| `GET /api/plans/{id}` | Plan |
+| `POST /api/plans/{id}/invitations` | 招待 (`activityId`, 任意の `invitedByActivityId`。省略時は作成者) |
+| `GET /api/plans/{id}/invitations` | 招待一覧 |
+| `POST /api/plans/{id}/invitations/{invitationId}/accept` / `decline` | 応答。承諾は Planner 生成 |
+| `GET /api/plans/{id}/planners` | Planner 一覧 |
+| `POST /api/plans/{id}/planners/{plannerId}/leave` / `remove` | 離脱・解除 |
+| `POST /api/plans/{id}/revisions` | Revision 追加 (`plannerId`, `definition`, `rationale`) |
+| `GET /api/plans/{id}/revisions` | Revision 一覧 |
+| `POST /api/plans/{id}/review` | 評価へ |
+| `POST /api/plans/{id}/finalize` | 確定 (`revisionId`) |
+| `POST /api/plans/{id}/apply` | 適用。作成は 201、再適用は 200 |
+| `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ |
+| `GET /api/plan-projects/{id}` / `children` / `revisions` | Project と履歴 |
+| `POST /api/plan-projects/{id}/status` | Project の状態変更 |
+
+Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよう `/api/plan-projects` に置く。
+既存 Project API との一本化は後続 (§11)。
+
+## 8. 実装場所とテスト
+
+| 場所 | 内容 |
+|---|---|
+| `kivra-core/.../core/plan/PlanIds.kt` | ID |
+| `.../plan/Plan.kt` | Plan / Planner / Invitation と状態 |
+| `.../plan/Project.kt` | PlanRevision / Project / ProjectRevision |
+| `.../plan/ProjectDefinition.kt` | Definition と検証 |
+| `.../plan/PlanRules.kt` | 遷移表・循環・基準 Revision の判定 |
+| `.../plan/PlanStores.kt` | Store 契約とインメモリ実装 |
+| `.../plan/PlanManagers.kt` | `PlanManager` (作成〜適用) |
+| `kivra-app/.../db/PlanTables.kt` / `PlanStores.kt` | V84 の Exposed 定義と DB Store |
+| `kivra-app/.../routes/PlanRoutes.kt` | REST |
+| `kivra-app/.../Application.kt` | 配線 (V84 の Store と `PlanManager`) |
+
+テスト:
+
+- `kivra-core/.../core/plan/PlanManagerTest.kt`: CREATE の一連、再適用の冪等性、Review 必須、
+  ACTIVE Planner 必須、古い Revision の確定拒否、REPLAN の Revision 追加と ID 維持、
+  基準 Revision の競合、循環拒否、離脱・解除後の提案拒否、停止・取消の遷移。
+- `kivra-app/.../db/PlanDbTest.kt`: V84 の round trip (Definition の全項目)、適用による
+  `projects` 行の生成、REPLAN の Revision 2、`putWithRevision` の二重書き拒否。
+- `kivra-app/.../routes/PlanRoutesTest.kt`: REST で作成 → 招待 → 承諾 → Revision → Review →
+  確定 → 適用 → 再適用 (200)、未認証 401、不明 Plan 404。
+- `MigrationChainTest` / `MigrationExpandOnlyTest`: V84 を追加。
+
+## 9. 仕様との照合
+
+### 一致 (確定仕様どおり)
+
+- Plan の作成主体は Activity、Plan に親は無い (§5.1, §5.3)。
+- Planner を招待して開始し、開始後も追加・離脱できる (§7)。
+- Planner は Plan ごとに独立し、対応する Activity を持つ (§6)。
+- 計画段階では Project / Order / Task を作らない (§8)。Project の生成は `apply` だけ。
+- Project の親は Plan 内の Definition で決め、Plan 自身は親にならない (§9.1)。
+- 既存 Project への Replan と Revision の追加 (§10)。
+- Project の ID を維持し、Revision を追加する (§10.3)。
+- Plan への参加で Activity の権限・通信境界は変わらない (§12)。
+- Activity の Budget は Plan 間で複製しない (§13)。Planner の費用計上は未実装 (§11)。
+
+### 設計案として実装したもの
+
+- Plan / Planner / Project の状態名と遷移表 (§14 の案)。
+- 招待 → 承諾 → Planner 生成のフロー (§7.1)。
+- `UNIQUE (plan_id, activity_id)` による同一 Plan 内 1:1 (§6.1 の案)。
+- 確定に Review を必須とする運用 (§8 の Review)。
+- Project の状態 `CREATED` で作り、`ACTIVE` への遷移を別操作にする (§14 の案)。
+- Definition の全項目 (§8 の表) を JSON で保持する。
+
+## 10. 未実装・後続
+
+- **UI**: Plan Workspace / Project Workspace (`docs/design/19` の UI 方針) は未実装。REST のみ。
+  画面遷移の設計は `docs/design/21-screen-transitions.md` にあり、§2 の画面は本書の API をまだ呼んでいない。
+- **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
+- **Discussion / Proposal / Review の永続化**: 仕様 §8 の議論・提案・評価は、現状は Plan Revision と
+  既存 `hierarchy_messages` で代替する。`plan_messages` / `plan_proposals` の表は作っていない。
+- **合意形成方式**: 全会一致・多数決・決定者方式は未確定。現状は「Review 済み + ACTIVE Planner 1 人以上」。
+  Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
+- **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目のうち、Role / Status / 参加時刻だけを実装。
+  Context・Memory・Messages・Proposals・Cost は未実装。
+- **Budget**: Project の独立予算、Planner の計画策定費用の Activity 予算からの消費、適用時の予算確保 (§19) は未実装。
+- **Permission**: Project 生成・改変の専用認可、Plan 確定の認可、Creator の特別権限 (§20) は未確定。
+  現状は REST の `ORDER_MANAGE` のみ。
+- **Audit**: 生成・改変理由の監査ログ (§19) は未実装。`rationale` は Revision に残る。
+- **Order / Task との関連付け**: Project と Order の関係 (§20) は未定義のまま。既存の Project スコープ
+  (`selfdev_*`) は `projects.project_id` を共有するため、Plan が作った Project でもそのまま使える。
+- **複数 Replan の競合**: base revision の一致で 1 つだけ勝つが、敗者の Plan を自動で止める処理は無い
+  (適用時に `REVISION_MISMATCH` で失敗し APPLY_FAILED になる)。
+- **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
+- **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
+  出すかは未確定。

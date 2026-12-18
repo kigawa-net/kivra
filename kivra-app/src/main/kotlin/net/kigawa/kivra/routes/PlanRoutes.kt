@@ -1,0 +1,596 @@
+package net.kigawa.kivra.routes
+
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import kotlinx.serialization.Serializable
+import net.kigawa.kivra.auth.Permission
+import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStore
+import net.kigawa.kivra.core.hierarchy.Decision
+import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.Money
+import net.kigawa.kivra.core.hierarchy.Refusal
+import net.kigawa.kivra.core.plan.Milestone
+import net.kigawa.kivra.core.plan.ParticipantPlan
+import net.kigawa.kivra.core.plan.Plan
+import net.kigawa.kivra.core.plan.PlanApplyResult
+import net.kigawa.kivra.core.plan.PlanCreationResult
+import net.kigawa.kivra.core.plan.PlanId
+import net.kigawa.kivra.core.plan.PlanInvitation
+import net.kigawa.kivra.core.plan.PlanInvitationId
+import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.PlanRevision
+import net.kigawa.kivra.core.plan.PlanRevisionId
+import net.kigawa.kivra.core.plan.PlanRevisionResult
+import net.kigawa.kivra.core.plan.PlanStatus
+import net.kigawa.kivra.core.plan.PlanType
+import net.kigawa.kivra.core.plan.Planner
+import net.kigawa.kivra.core.plan.PlannerId
+import net.kigawa.kivra.core.plan.Project
+import net.kigawa.kivra.core.plan.ProjectDefinition
+import net.kigawa.kivra.core.plan.ProjectId
+import net.kigawa.kivra.core.plan.ProjectRevision
+import net.kigawa.kivra.core.plan.ProjectRevisionId
+import net.kigawa.kivra.core.plan.ProjectStatus
+import net.kigawa.kivra.core.plan.ProjectStore
+import net.kigawa.kivra.core.plan.Requirement
+import net.kigawa.kivra.core.plan.Risk
+import net.kigawa.kivra.core.plan.changeStatus
+
+/**
+ * Plan / Planner / Project の REST API (docs/design/20-plan-project.md)。
+ *
+ * Task API と同じ条件 (KIVRA_AUTH_MODE 設定時) で登録する。読み取りは READ、
+ * 作成・招待・参加・Revision・確定・適用は ORDER_MANAGE。Plan の確定と
+ * Project への反映は別の操作であり、この API でも分けている (§12)。
+ * ID はサーバ採番。Plan は親を持たず、`/api/plans` の下だけに現れる。
+ */
+@Serializable
+data class PlanRequirementJson(val title: String, val detail: String = "")
+
+@Serializable
+data class PlanParticipantJson(val activityId: String, val role: String? = null)
+
+@Serializable
+data class PlanMilestoneJson(val name: String, val target: String? = null)
+
+@Serializable
+data class PlanRiskJson(val description: String, val mitigation: String? = null)
+
+@Serializable
+data class PlanDefinitionJson(
+    val name: String,
+    val description: String = "",
+    val parentProjectId: String? = null,
+    val requirements: List<PlanRequirementJson> = emptyList(),
+    val architecture: String = "",
+    val scope: String = "",
+    val strategy: String = "",
+    val participants: List<PlanParticipantJson> = emptyList(),
+    val budgetMinor: Long? = null,
+    val currency: String = "JPY",
+    val milestones: List<PlanMilestoneJson> = emptyList(),
+    val completionCriteria: List<String> = emptyList(),
+    val risks: List<PlanRiskJson> = emptyList(),
+)
+
+@Serializable
+data class PlanJson(
+    val id: String,
+    val createdBy: String,
+    val type: String,
+    val targetProjectId: String? = null,
+    val baseProjectRevisionId: String? = null,
+    val activeRevisionId: String? = null,
+    val name: String,
+    val description: String,
+    val status: String,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Serializable
+data class PlanPlannerJson(
+    val id: String,
+    val planId: String,
+    val activityId: String,
+    val role: String? = null,
+    val status: String,
+    val joinedAt: String,
+    val leftAt: String? = null,
+)
+
+@Serializable
+data class PlanInvitationJson(
+    val id: String,
+    val planId: String,
+    val activityId: String,
+    val invitedBy: EntityRefJson,
+    val status: String,
+    val createdAt: String,
+)
+
+@Serializable
+data class PlanRevisionJson(
+    val id: String,
+    val planId: String,
+    val revision: Long,
+    val definition: PlanDefinitionJson,
+    val rationale: String,
+    val createdBy: String,
+    val createdAt: String,
+)
+
+@Serializable
+data class PlanProjectJson(
+    val id: String,
+    val parentId: String? = null,
+    val currentRevisionId: String? = null,
+    val status: String,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Serializable
+data class PlanProjectRevisionJson(
+    val id: String,
+    val projectId: String,
+    val sourcePlanId: String,
+    val sourcePlanRevisionId: String,
+    val previousRevisionId: String? = null,
+    val revision: Long,
+    val definition: PlanDefinitionJson,
+    val createdAt: String,
+)
+
+@Serializable
+data class CreatePlanRequest(
+    val type: String,
+    val createdBy: String,
+    val name: String,
+    val description: String = "",
+    val targetProjectId: String? = null,
+    val baseProjectRevisionId: String? = null,
+)
+
+@Serializable
+data class InvitePlannerRequest(val activityId: String, val invitedByActivityId: String? = null)
+
+@Serializable
+data class AcceptInvitationRequest(val role: String? = null)
+
+@Serializable
+data class AddPlanRevisionRequest(
+    val plannerId: String,
+    val definition: PlanDefinitionJson,
+    val rationale: String = "",
+)
+
+@Serializable
+data class FinalizePlanRequest(val revisionId: String)
+
+@Serializable
+data class PlanStatusRequest(val status: String)
+
+@Serializable
+data class PlanDecisionJson(val status: String = "ok")
+
+@Serializable
+data class PlanApplyResponse(
+    val planId: String,
+    val projectId: String,
+    val projectRevisionId: String,
+    val revision: Long,
+    val created: Boolean,
+)
+
+@Serializable
+private data class PlanApiError(val error: String)
+
+private fun PlanDefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
+    name = name,
+    description = description,
+    parentProjectId = parentProjectId?.let(::ProjectId),
+    requirements = requirements.map { Requirement(it.title, it.detail) },
+    architecture = architecture,
+    scope = scope,
+    strategy = strategy,
+    participants = participants.map { ParticipantPlan(ActivityId(it.activityId), it.role) },
+    budget = budgetMinor?.let { Money(it, currency) },
+    milestones = milestones.map { Milestone(it.name, it.target) },
+    completionCriteria = completionCriteria,
+    risks = risks.map { Risk(it.description, it.mitigation) },
+)
+
+private fun ProjectDefinition.toJson(): PlanDefinitionJson = PlanDefinitionJson(
+    name = name,
+    description = description,
+    parentProjectId = parentProjectId?.value,
+    requirements = requirements.map { PlanRequirementJson(it.title, it.detail) },
+    architecture = architecture,
+    scope = scope,
+    strategy = strategy,
+    participants = participants.map { PlanParticipantJson(it.activityId.value, it.role) },
+    budgetMinor = budget?.amountMinor,
+    currency = budget?.currency ?: "JPY",
+    milestones = milestones.map { PlanMilestoneJson(it.name, it.target) },
+    completionCriteria = completionCriteria,
+    risks = risks.map { PlanRiskJson(it.description, it.mitigation) },
+)
+
+private fun Plan.toJson(): PlanJson = PlanJson(
+    id = id.value,
+    createdBy = createdBy.value,
+    type = type.name,
+    targetProjectId = targetProjectId?.value,
+    baseProjectRevisionId = baseProjectRevisionId?.value,
+    activeRevisionId = activeRevisionId?.value,
+    name = name,
+    description = description,
+    status = status.name,
+    createdAt = createdAt.toString(),
+    updatedAt = updatedAt.toString(),
+)
+
+private fun Planner.toJson(): PlanPlannerJson = PlanPlannerJson(
+    id = id.value,
+    planId = planId.value,
+    activityId = activityId.value,
+    role = role,
+    status = status.name,
+    joinedAt = joinedAt.toString(),
+    leftAt = leftAt?.toString(),
+)
+
+private fun PlanInvitation.toJson(): PlanInvitationJson {
+    val inviter = invitedBy
+    val inviterJson = when (inviter) {
+        is EntityRef.Activity -> EntityRefJson("ACTIVITY", inviter.id.value)
+        is EntityRef.Order -> EntityRefJson("ORDER", inviter.id.value)
+        is EntityRef.Task -> EntityRefJson("TASK", inviter.id.value)
+    }
+    return PlanInvitationJson(
+        id = id.value,
+        planId = planId.value,
+        activityId = activityId.value,
+        invitedBy = inviterJson,
+        status = status.name,
+        createdAt = createdAt.toString(),
+    )
+}
+
+private fun PlanRevision.toJson(): PlanRevisionJson = PlanRevisionJson(
+    id = id.value,
+    planId = planId.value,
+    revision = revision,
+    definition = definition.toJson(),
+    rationale = rationale,
+    createdBy = createdBy.value,
+    createdAt = createdAt.toString(),
+)
+
+private fun Project.toJson(): PlanProjectJson = PlanProjectJson(
+    id = id.value,
+    parentId = parentId?.value,
+    currentRevisionId = currentRevisionId?.value,
+    status = status.name,
+    createdAt = createdAt.toString(),
+    updatedAt = updatedAt.toString(),
+)
+
+private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevisionJson(
+    id = id.value,
+    projectId = projectId.value,
+    sourcePlanId = sourcePlanId.value,
+    sourcePlanRevisionId = sourcePlanRevisionId.value,
+    previousRevisionId = previousRevisionId?.value,
+    revision = revision,
+    definition = definition.toJson(),
+    createdAt = createdAt.toString(),
+)
+
+private fun Refusal.httpStatus(): HttpStatusCode = when (this) {
+    Refusal.NOT_FOUND -> HttpStatusCode.NotFound
+    Refusal.ALREADY_EXISTS, Refusal.REVISION_MISMATCH, Refusal.CYCLIC_DEPENDENCY,
+    Refusal.WRONG_STATUS, Refusal.INVALID_TARGET, Refusal.NO_ACTIVE_PLANNERS,
+    Refusal.NO_BASE_REVISION, Refusal.PROJECT_MISMATCH,
+    -> HttpStatusCode.Conflict
+    else -> HttpStatusCode.BadRequest
+}
+
+/** 認証と権限。false のときは応答済みなので、呼び出し側はそのまま return する。 */
+private suspend fun ApplicationCall.authorized(
+    identity: TaskApiIdentity,
+    guard: PermissionGuard,
+    permission: Permission,
+    route: String,
+): Boolean {
+    val principal = identity.principal(request.headers)
+    if (principal == null) {
+        respond(HttpStatusCode.Unauthorized, PlanApiError("unauthorized"))
+        return false
+    }
+    if (!guard.permits(principal, permission, route)) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden"))
+        return false
+    }
+    return true
+}
+
+private suspend fun ApplicationCall.refuse(reason: Refusal) {
+    respond(reason.httpStatus(), PlanApiError(reason.name))
+}
+
+private suspend fun ApplicationCall.respondDecision(decision: Decision) {
+    when (decision) {
+        is Decision.Allowed -> respond(HttpStatusCode.OK, PlanDecisionJson())
+        is Decision.Refused -> refuse(decision.reason)
+    }
+}
+
+private fun ApplicationCall.planId(): PlanId = PlanId(pathParam("id").orEmpty())
+
+private fun ApplicationCall.projectIdOrNull(): ProjectId? =
+    runCatching { ProjectId(pathParam("id").orEmpty()) }.getOrNull()
+
+internal fun Route.configurePlanRoutes(
+    plans: PlanManager,
+    projects: ProjectStore,
+    activities: ActivityStore,
+    identity: TaskApiIdentity,
+    guard: PermissionGuard = offPermissionGuard(),
+) {
+    post("/api/plans") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_create")) return@post
+        val body = call.receive<CreatePlanRequest>()
+        val type = runCatching { PlanType.valueOf(body.type.uppercase()) }.getOrNull()
+        if (type == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown plan type"))
+            return@post
+        }
+        val creatorId = runCatching { ActivityId(body.createdBy) }.getOrNull()
+        if (creatorId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid createdBy"))
+            return@post
+        }
+        if (activities.get(creatorId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val target = body.targetProjectId?.let { runCatching { ProjectId(it) }.getOrNull() }
+        if (body.targetProjectId != null && target == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid targetProjectId"))
+            return@post
+        }
+        val base = body.baseProjectRevisionId?.let(::ProjectRevisionId)
+        when (
+            val result = plans.createPlan(
+                createdBy = creatorId,
+                type = type,
+                name = body.name,
+                description = body.description,
+                targetProjectId = target,
+                baseProjectRevisionId = base,
+            )
+        ) {
+            is PlanCreationResult.Created -> call.respond(HttpStatusCode.Created, result.plan.toJson())
+            is PlanCreationResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    get("/api/plans") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_list")) return@get
+        val createdBy = call.request.queryParameters["createdBy"]
+        val list = if (createdBy.isNullOrBlank()) plans.all() else plans.createdBy(ActivityId(createdBy))
+        call.respond(list.map { it.toJson() })
+    }
+
+    get("/api/plans/{id}") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_get")) return@get
+        val plan = plans.get(call.planId())
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plan.toJson())
+    }
+
+    post("/api/plans/{id}/invitations") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invite")) return@post
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val body = call.receive<InvitePlannerRequest>()
+        val activityId = runCatching { ActivityId(body.activityId) }.getOrNull()
+        if (activityId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid activityId"))
+            return@post
+        }
+        if (activities.get(activityId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val invitedBy = body.invitedByActivityId?.let { runCatching { ActivityId(it) }.getOrNull() }
+            ?: plan.createdBy
+        when (val decision = plans.invite(planId, activityId, EntityRef.Activity(invitedBy))) {
+            is Decision.Allowed -> call.respond(
+                HttpStatusCode.Created,
+                plans.invitationsOf(planId).last().toJson(),
+            )
+            is Decision.Refused -> call.refuse(decision.reason)
+        }
+    }
+
+    get("/api/plans/{id}/invitations") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitations")) return@get
+        val planId = call.planId()
+        if (plans.get(planId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plans.invitationsOf(planId).map { it.toJson() })
+    }
+
+    get("/api/plans/{id}/planners") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_planners")) return@get
+        val planId = call.planId()
+        if (plans.get(planId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plans.plannersOf(planId).map { it.toJson() })
+    }
+
+    post("/api/plans/{id}/invitations/{invitationId}/accept") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_accept")) return@post
+        val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        val role = runCatching { call.receive<AcceptInvitationRequest>().role }.getOrNull()
+        call.respondDecision(plans.acceptInvitation(invitationId, role))
+    }
+
+    post("/api/plans/{id}/invitations/{invitationId}/decline") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_decline")) return@post
+        val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        call.respondDecision(plans.declineInvitation(invitationId))
+    }
+
+    post("/api/plans/{id}/planners/{plannerId}/leave") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_leave")) return@post
+        call.respondDecision(plans.leave(PlannerId(call.pathParam("plannerId").orEmpty())))
+    }
+
+    post("/api/plans/{id}/planners/{plannerId}/remove") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_remove")) return@post
+        call.respondDecision(plans.remove(PlannerId(call.pathParam("plannerId").orEmpty())))
+    }
+
+    post("/api/plans/{id}/revisions") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_revision_add")) return@post
+        val planId = call.planId()
+        val body = call.receive<AddPlanRevisionRequest>()
+        val result = plans.addRevision(
+            planId,
+            PlannerId(body.plannerId),
+            body.definition.toModel(),
+            body.rationale,
+        )
+        when (result) {
+            is PlanRevisionResult.Created -> call.respond(HttpStatusCode.Created, result.revision.toJson())
+            is PlanRevisionResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    get("/api/plans/{id}/revisions") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_revisions")) return@get
+        val planId = call.planId()
+        if (plans.get(planId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plans.revisionsOf(planId).map { it.toJson() })
+    }
+
+    post("/api/plans/{id}/review") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_review")) return@post
+        call.respondDecision(plans.openReview(call.planId()))
+    }
+
+    post("/api/plans/{id}/finalize") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_finalize")) return@post
+        val body = call.receive<FinalizePlanRequest>()
+        call.respondDecision(plans.finalize(call.planId(), PlanRevisionId(body.revisionId)))
+    }
+
+    post("/api/plans/{id}/apply") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_apply")) return@post
+        val planId = call.planId()
+        when (val result = plans.apply(planId)) {
+            is PlanApplyResult.Applied -> call.respond(
+                if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
+                PlanApplyResponse(
+                    planId = planId.value,
+                    projectId = result.project.id.value,
+                    projectRevisionId = result.revision.id.value,
+                    revision = result.revision.revision,
+                    created = result.created,
+                ),
+            )
+            is PlanApplyResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    post("/api/plans/{id}/status") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_status")) return@post
+        val body = call.receive<PlanStatusRequest>()
+        val status = runCatching { PlanStatus.valueOf(body.status.uppercase()) }.getOrNull()
+        if (status == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown status"))
+            return@post
+        }
+        call.respondDecision(plans.changeStatus(call.planId(), status))
+    }
+
+    get("/api/plan-projects/{id}") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_get")) return@get
+        val projectId = call.projectIdOrNull()
+        if (projectId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
+            return@get
+        }
+        val project = projects.get(projectId)
+        if (project == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(project.toJson())
+    }
+
+    get("/api/plan-projects/{id}/children") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_children")) return@get
+        val projectId = call.projectIdOrNull()
+        if (projectId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
+            return@get
+        }
+        call.respond(projects.childrenOf(projectId).map { it.toJson() })
+    }
+
+    get("/api/plan-projects/{id}/revisions") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_revisions")) return@get
+        val projectId = call.projectIdOrNull()
+        if (projectId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
+            return@get
+        }
+        if (projects.get(projectId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(projects.revisionsOf(projectId).map { it.toJson() })
+    }
+
+    post("/api/plan-projects/{id}/status") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_project_status")) return@post
+        val projectId = call.projectIdOrNull()
+        if (projectId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
+            return@post
+        }
+        val body = call.receive<PlanStatusRequest>()
+        val status = runCatching { ProjectStatus.valueOf(body.status.uppercase()) }.getOrNull()
+        if (status == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown status"))
+            return@post
+        }
+        call.respondDecision(projects.changeStatus(projectId, status))
+    }
+}

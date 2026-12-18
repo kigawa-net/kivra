@@ -33,6 +33,14 @@ enum class Refusal {
     PROJECT_MISMATCH,
     /** 予算不足 (P3)。上限・割当・予約・消費の検査で拒否する。 */
     INSUFFICIENT_BUDGET,
+    /** Plan / Planner / Project (2026-12-15 §5〜§10)。操作主体がその Plan の Planner でない。 */
+    NOT_PLANNER,
+    /** Plan の対象 (Target Project / 親 Project) が不正。 */
+    INVALID_TARGET,
+    /** 確定に必要な ACTIVE な Planner がいない (§10 未確定事項の暫定)。 */
+    NO_ACTIVE_PLANNERS,
+    /** REPLAN の対象 Project に現在 Revision がない (Plan を経ずに作られた Project)。 */
+    NO_BASE_REVISION,
 }
 
 /** プロジェクト ID の形 (ULID、サーバーの PROJECT_ID_SHAPE と同じ)。null は無所属。 */

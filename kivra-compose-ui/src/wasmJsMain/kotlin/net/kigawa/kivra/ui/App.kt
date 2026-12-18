@@ -434,6 +434,7 @@ private fun KivraAppContent(
                                 NavDestination.Budget -> BudgetScreen()
                                 NavDestination.Operations -> OperationsScreen(navigate)
                                 NavDestination.Activities -> ActivitiesScreen(navigate)
+                                NavDestination.Plans -> PlansScreen(navigate)
                                 NavDestination.Autopilot -> AutopilotScreen()
                                 NavDestination.Assignees -> AssigneesScreen(null)
                                 else -> Unit
@@ -463,6 +464,8 @@ private fun KivraAppContent(
                             is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
                             is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.orderId, r.taskId)
                             is Route.HierarchyModificationDetail -> HierarchyModificationScreen(r.requestId)
+                            is Route.PlanNew -> PlanNewScreen(navigate)
+                            is Route.PlanDetail -> PlanDetailScreen(r.planId, navigate)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,

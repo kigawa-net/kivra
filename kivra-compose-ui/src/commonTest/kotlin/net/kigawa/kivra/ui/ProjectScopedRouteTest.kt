@@ -176,12 +176,13 @@ class ProjectScopedRouteTest {
     }
 
     @Test
-    fun sidebarShowsOnlyHomeAndProjectsInOrder() {
+    fun sidebarShowsTheGlobalTopLevelItemsInOrder() {
         val sections = sidebarSections()
         assertEquals(1, sections.size)
         assertEquals(null, sections.single().title)
+        // 計画 (Plans) は親を持たない独立した計画空間なので、プロジェクト配下ではなく全体の項目 (docs/design/20 §1)。
         assertEquals(
-            listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities),
+            listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities, NavDestination.Plans),
             sections.single().items.map { it.dest },
         )
         assertTrue(sections.single().items.all { it.target == Route.Page(it.dest) })

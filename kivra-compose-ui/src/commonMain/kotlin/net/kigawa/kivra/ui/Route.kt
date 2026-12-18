@@ -105,6 +105,19 @@ sealed interface Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
 
+    /** 計画の作成 (`#/plans/new`)。Plan は Project の下に置かない (docs/design/20 §1)。 */
+    data object PlanNew : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
+    /**
+     * Plan ワークスペース (`#/plans/<planId>`)。
+     * Plan は親を持たず Activity / Project に所属しないため、projectIdOrNull は持たない。
+     */
+    data class PlanDetail(val planId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
     /** 改変要求の詳細。承認キューは一覧 API が無いため ID 指定で開く。 */
     data class HierarchyModificationDetail(val requestId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
@@ -133,6 +146,14 @@ fun parseRoute(hash: String): Route {
         NavDestination.globalPages.find { it.route == head }?.let { return Route.Page(it) }
         NavDestination.legacyProjectPages.find { it.route == head }?.let { return Route.Legacy(it) }
         return Route.Page(Home)
+    }
+    // 計画 (`#/plans` / `#/plans/new` / `#/plans/<planId>`)。Plan はプロジェクトの下に置かない。
+    if (segments[0] == "plans") {
+        if (segments.size != 2) return Route.Invalid(hash)
+        if (segments[1] == "new") return Route.PlanNew
+        val planId = percentDecode(segments[1])
+        if (planId.isNullOrBlank()) return Route.Invalid(hash)
+        return Route.PlanDetail(planId)
     }
     val id = percentDecode(segments[1])
     if (id.isNullOrBlank()) return Route.Invalid(hash)
@@ -216,6 +237,8 @@ fun Route.toHash(): String = when (this) {
     is Route.HierarchyOrderDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}"
     is Route.HierarchyTaskDetail ->
         "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
+    is Route.PlanNew -> "#/plans/new"
+    is Route.PlanDetail -> "#/plans/${percentEncode(planId)}"
     is Route.HierarchyModificationDetail -> "#/modifications/${percentEncode(requestId)}"
     is Route.Invalid -> "#/"
 }
@@ -330,6 +353,14 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
             Crumb(requestId, null),
+        )
+        is Route.PlanNew -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb("作成", null),
+        )
+        is Route.PlanDetail -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb(planId, null),
         )
     }
 }

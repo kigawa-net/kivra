@@ -1,0 +1,140 @@
+package net.kigawa.kivra.ui
+
+/**
+ * Plan の画面の出し分け (docs/design/21 §2.3)。
+ *
+ * [planActions] はサーバ `PlanRules.checkPlanStatusTransition` の遷移表と対にする。
+ * 画面のボタンはここで決め、最終判定はサーバが行う。招待 ([PlanAction.INVITE]) だけは
+ * 仕様 §7.2 (計画中に専門性を持つ Activity を追加招待できる) に従い、遷移表の外側で
+ * サーバの `isPlanning` (CREATED / INVITING / PLANNING / REVIEWING) に合わせる。
+ */
+enum class PlanAction {
+    /** Planner の招待 (§7.2)。遷移を起こさない。 */
+    INVITE,
+    /** 評価フェーズへ (PLANNING → REVIEWING)。 */
+    OPEN_REVIEW,
+    /** 計画へ戻す (REVIEWING → PLANNING、SUSPENDED → PLANNING)。 */
+    BACK_TO_PLANNING,
+    /** レビューへ戻す (SUSPENDED → REVIEWING)。 */
+    RESUME_REVIEWING,
+    /** 確定 (REVIEWING → FINALIZED)。Active Revision が必要。 */
+    FINALIZE,
+    /** 適用 (FINALIZED / APPLY_FAILED → APPLYING)。 */
+    APPLY,
+    /** 一時停止 (PLANNING / REVIEWING → SUSPENDED)。 */
+    SUSPEND,
+    /** 取り消し (終端の手前)。 */
+    CANCEL,
+    /** アーカイブ (終端)。 */
+    ARCHIVE,
+}
+
+private val PLAN_ACTIONS: Map<String, List<PlanAction>> = mapOf(
+    // CREATED / INVITING は終端操作だけ (招待は状態に応じて [planActions] が足す)。
+    "CREATED" to listOf(PlanAction.CANCEL, PlanAction.ARCHIVE),
+    "INVITING" to listOf(PlanAction.CANCEL, PlanAction.ARCHIVE),
+    "PLANNING" to listOf(
+        PlanAction.OPEN_REVIEW, PlanAction.SUSPEND, PlanAction.CANCEL, PlanAction.ARCHIVE,
+    ),
+    "REVIEWING" to listOf(
+        PlanAction.FINALIZE, PlanAction.BACK_TO_PLANNING, PlanAction.SUSPEND, PlanAction.CANCEL,
+    ),
+    "SUSPENDED" to listOf(
+        PlanAction.BACK_TO_PLANNING, PlanAction.RESUME_REVIEWING, PlanAction.CANCEL, PlanAction.ARCHIVE,
+    ),
+    "FINALIZED" to listOf(PlanAction.APPLY, PlanAction.ARCHIVE),
+    "APPLYING" to emptyList(),
+    "APPLY_FAILED" to listOf(PlanAction.APPLY, PlanAction.CANCEL, PlanAction.ARCHIVE),
+    "APPLIED" to listOf(PlanAction.ARCHIVE),
+    "CANCELLED" to listOf(PlanAction.ARCHIVE),
+    "ARCHIVED" to emptyList(),
+)
+
+/** 招待できる状態 (サーバ `PlanRules.isPlanning` と同じ)。SUSPENDED 中は不可。 */
+fun canInvitePlan(status: String): Boolean =
+    status == "CREATED" || status == "INVITING" || status == "PLANNING" || status == "REVIEWING"
+
+/** この状態で画面に出す操作 (招待は状態に応じて追加)。空なら読み取りだけ。 */
+fun planActions(status: String): List<PlanAction> {
+    val base = PLAN_ACTIONS[status] ?: return emptyList()
+    return if (canInvitePlan(status)) listOf(PlanAction.INVITE) + base else base
+}
+
+/** Revision の提案フォームを出せるか (サーバ `PlanManager.addRevision` と同じ)。 */
+fun canProposeRevision(status: String): Boolean = status == "PLANNING" || status == "REVIEWING"
+
+/** まだ Planner がいない状態 (Planners タブの案内と、確定の失敗予防に使う)。 */
+fun hasNoPlannersYet(status: String): Boolean = status == "CREATED"
+
+fun planActionLabel(action: PlanAction): String = when (action) {
+    PlanAction.INVITE -> "招待する"
+    PlanAction.OPEN_REVIEW -> "レビューへ"
+    PlanAction.BACK_TO_PLANNING -> "計画へ戻す"
+    PlanAction.RESUME_REVIEWING -> "レビューへ戻す"
+    PlanAction.FINALIZE -> "確定する"
+    PlanAction.APPLY -> "適用する"
+    PlanAction.SUSPEND -> "一時停止"
+    PlanAction.CANCEL -> "取り消す"
+    PlanAction.ARCHIVE -> "アーカイブ"
+}
+
+/** Plan の状態の表示名 (不明な状態はそのまま出す。サーバが先に増やした状態に備える)。 */
+fun planStatusLabel(status: String): String = when (status) {
+    "CREATED" -> "作成済み"
+    "INVITING" -> "招待中"
+    "PLANNING" -> "計画策定中"
+    "REVIEWING" -> "評価中"
+    "FINALIZED" -> "確定済み"
+    "APPLYING" -> "反映中"
+    "APPLIED" -> "反映完了"
+    "APPLY_FAILED" -> "反映失敗"
+    "SUSPENDED" -> "一時停止"
+    "CANCELLED" -> "取り消し"
+    "ARCHIVED" -> "アーカイブ"
+    else -> status
+}
+
+/** 状態の補足 (確認の促しと、失敗の読み方に使う)。 */
+fun planStatusNote(status: String): String? = when (status) {
+    "APPLYING" -> "反映中です。完了するまで再適用はしません (再適用は結果を返すだけの冪等な操作です)。"
+    "APPLY_FAILED" -> "反映に失敗しました。既存 Project の Revision はそのままです。再適用できます。"
+    "APPLIED" -> "反映が完了しました。この Plan から作られた Project を開けます。"
+    "FINALIZED" -> "確定済みです。内容は変わりません。適用すると Project が作られます。"
+    "ARCHIVED" -> "履歴として保存されています。操作はありません。"
+    else -> null
+}
+
+fun planTypeLabel(type: String): String = when (type) {
+    "CREATE" -> "新規作成"
+    "REPLAN" -> "再計画"
+    else -> type
+}
+
+fun plannerStatusLabel(status: String): String = when (status) {
+    "ACTIVE" -> "参加中"
+    "THINKING" -> "検討中"
+    "WAITING" -> "応答待ち"
+    "SUSPENDED" -> "待機"
+    "LEFT" -> "離脱"
+    "REMOVED" -> "参加解除"
+    else -> status
+}
+
+fun invitationStatusLabel(status: String): String = when (status) {
+    "PENDING" -> "承諾待ち"
+    "ACCEPTED" -> "承諾"
+    "DECLINED" -> "辞退"
+    "REVOKED" -> "取消"
+    else -> status
+}
+
+/** Project の状態の表示名 (docs/design/20 §3)。 */
+fun projectStatusLabel(status: String): String = when (status) {
+    "CREATED" -> "生成済み"
+    "ACTIVE" -> "活動中"
+    "SUSPENDED" -> "一時停止"
+    "COMPLETED" -> "完了"
+    "CANCELLED" -> "中止"
+    "ARCHIVED" -> "アーカイブ"
+    else -> status
+}

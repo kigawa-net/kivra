@@ -1402,6 +1402,112 @@ private class HierarchyCreateTaskBody(
         return replyJson.decodeFromString(ApiChatActionResult.serializer(), text)
     }
 
+    // ---- Plan / Planner / Project (docs/design/20-plan-project.md, docs/design/21 §2) ----
+
+    /** 計画の一覧。`GET /api/plans`。全件 (読み取り READ)。 */
+    suspend fun getPlans(): List<ApiPlan> = getJson("/api/plans")
+
+    /** 計画の詳細。`GET /api/plans/{id}`。404 は無い計画。 */
+    suspend fun getPlan(planId: String): ApiPlan = getJson("/api/plans/${percentEncode(planId)}")
+
+    /** Plan の Planner。`GET /api/plans/{id}/planners`。離脱者も履歴として残る。 */
+    suspend fun getPlanPlanners(planId: String): List<ApiPlanPlanner> =
+        getJson("/api/plans/${percentEncode(planId)}/planners")
+
+    /** Plan の招待。`GET /api/plans/{id}/invitations`。 */
+    suspend fun getPlanInvitations(planId: String): List<ApiPlanInvitation> =
+        getJson("/api/plans/${percentEncode(planId)}/invitations")
+
+    /** Plan の Revision (提案の履歴)。`GET /api/plans/{id}/revisions`。番号順。 */
+    suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
+        getJson("/api/plans/${percentEncode(planId)}/revisions")
+
+    /**
+     * 計画の作成。`POST /api/plans` (201)。[type] は "CREATE" / "REPLAN"。
+     * REPLAN は対象 Project と基準 Revision が必須 (409 は競合・404 は無い Project)。
+     * [createdBy] は作成する Activity (存在しないと 404)。
+     */
+    suspend fun createPlan(
+        type: String,
+        createdBy: String,
+        name: String,
+        description: String = "",
+        targetProjectId: String? = null,
+        baseProjectRevisionId: String? = null,
+    ): ApiPlan = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans",
+            CreatePlanBody(type, createdBy, name, description, targetProjectId, baseProjectRevisionId),
+        ),
+    )
+
+    /** 招待。`POST /api/plans/{id}/invitations` (201)。409 は二重招待。 */
+    suspend fun invitePlanPlanner(planId: String, activityId: String): ApiPlanInvitation = replyJson.decodeFromString(
+        postWriteText("/api/plans/${percentEncode(planId)}/invitations", InvitePlanBody(activityId)),
+    )
+
+    /** 招待の承諾。`POST /api/plans/{id}/invitations/{invitationId}/accept`。承諾すると Planner が作られる。 */
+    suspend fun acceptPlanInvitation(planId: String, invitationId: String, role: String? = null) =
+        postWrite("/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/accept", AcceptPlanBody(role))
+
+    /** 招待の辞退。`POST .../decline`。 */
+    suspend fun declinePlanInvitation(planId: String, invitationId: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/decline", EmptyJsonBody())
+
+    /** Planner の離脱 (自発)。`POST /api/plans/{id}/planners/{plannerId}/leave`。履歴は残る。 */
+    suspend fun leavePlanPlanner(planId: String, plannerId: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/leave", EmptyJsonBody())
+
+    /** Planner の参加解除 (運用者)。`POST .../remove`。履歴は残る。 */
+    suspend fun removePlanPlanner(planId: String, plannerId: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/remove", EmptyJsonBody())
+
+    /** Project Definition の提案を Revision として固定する。`POST /api/plans/{id}/revisions` (201)。 */
+    suspend fun addPlanRevision(
+        planId: String,
+        plannerId: String,
+        definition: ApiPlanDefinition,
+        rationale: String = "",
+    ): ApiPlanRevision = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans/${percentEncode(planId)}/revisions",
+            AddPlanRevisionBody(plannerId, definition, rationale),
+        ),
+    )
+
+    /** 評価フェーズへ (PLANNING → REVIEWING)。`POST /api/plans/{id}/review`。 */
+    suspend fun openPlanReview(planId: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/review", EmptyJsonBody())
+
+    /** 計画の確定 (REVIEWING → FINALIZED)。`POST /api/plans/{id}/finalize`。409 は Active Revision が違う・ACTIVE Planner がいない。 */
+    suspend fun finalizePlan(planId: String, revisionId: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/finalize", FinalizePlanBody(revisionId))
+
+    /** 確定した計画を Project へ反映する。`POST /api/plans/{id}/apply` (作成は 201、再適用は 200)。冪等。 */
+    suspend fun applyPlan(planId: String): ApiPlanApplyReply = replyJson.decodeFromString(
+        postWriteText("/api/plans/${percentEncode(planId)}/apply", EmptyJsonBody()),
+    )
+
+    /** Plan の状態変更 (一時停止・取り消し・アーカイブ・再開)。`POST /api/plans/{id}/status`。遷移表に無ければ 409。 */
+    suspend fun changePlanStatus(planId: String, status: String) =
+        postWrite("/api/plans/${percentEncode(planId)}/status", PlanStatusBody(status))
+
+    /** Plan から作られた Project。`GET /api/plan-projects/{id}`。404 は無い Project。 */
+    suspend fun getPlanProject(projectId: String): ApiPlanProject =
+        getJson("/api/plan-projects/${percentEncode(projectId)}")
+
+    /** 子 Project。`GET /api/plan-projects/{id}/children`。 */
+    suspend fun getPlanProjectChildren(projectId: String): List<ApiPlanProject> =
+        getJson("/api/plan-projects/${percentEncode(projectId)}/children")
+
+    /** Project の Revision 履歴 (由来の Plan と Plan Revision を含む)。`GET /api/plan-projects/{id}/revisions`。 */
+    suspend fun getPlanProjectRevisions(projectId: String): List<ApiPlanProjectRevision> =
+        getJson("/api/plan-projects/${percentEncode(projectId)}/revisions")
+
+    /** Project の状態変更。`POST /api/plan-projects/{id}/status`。 */
+    suspend fun changePlanProjectStatus(projectId: String, status: String) =
+        postWrite("/api/plan-projects/${percentEncode(projectId)}/status", PlanStatusBody(status))
+
     private val replyJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val ERROR_FIELD = Regex("\"error\"\\s*:\\s*\"([^\"]{0,200})\"")
@@ -1441,6 +1547,32 @@ private class HierarchyCreateTaskBody(
 @Serializable private class ExtendOrderBody(val version: Long, val addCycles: Int? = null, val extendDays: Int? = null)
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
+/** 計画の作成の本文 (server `CreatePlanRequest`)。REPLAN は targetProjectId と baseProjectRevisionId が必須。 */
+@Serializable
+private class CreatePlanBody(
+    val type: String,
+    val createdBy: String,
+    val name: String,
+    val description: String = "",
+    val targetProjectId: String? = null,
+    val baseProjectRevisionId: String? = null,
+)
+
+/** 招待の本文 (server `InvitePlannerRequest`)。invitedByActivityId は省略すると作成者。 */
+@Serializable private class InvitePlanBody(val activityId: String, val invitedByActivityId: String? = null)
+
+/** 招待の承諾の本文 (server `AcceptInvitationRequest`)。role は計画内での役割。 */
+@Serializable private class AcceptPlanBody(val role: String? = null)
+
+/** Revision の提案の本文 (server `AddPlanRevisionRequest`)。 */
+@Serializable private class AddPlanRevisionBody(val plannerId: String, val definition: ApiPlanDefinition, val rationale: String = "")
+
+/** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
+@Serializable private class FinalizePlanBody(val revisionId: String)
+
+/** 状態変更の本文 (server `PlanStatusRequest` / `PlanStatusRequest`)。 */
+@Serializable private class PlanStatusBody(val status: String)
+
 @Serializable private class EmptyJsonBody
 
 /** 依頼の作成の本文(server `SubmitRequestRequest`)。フィールドは厳密に検査されるので、path の projectId は送らない。 */

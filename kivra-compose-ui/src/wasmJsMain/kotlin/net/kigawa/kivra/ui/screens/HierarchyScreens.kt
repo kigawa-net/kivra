@@ -579,7 +579,7 @@ internal fun PermsView(
             )
         }
         SelectableText(
-            "割当は作成時に付与されます。変更は失効のみです（新規の割当 API はありません）。",
+            "親からの割当は表示のみ。付与は子への Domain/Scoped と Order 直下の Exec、失効は記録から行える。最終判定はサーバー。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -622,6 +622,14 @@ private fun BindingsSection(bindingsKind: String, targetKind: String, targetId: 
             SelectableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         error?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
+        if (canRevoke) {
+            CreateToggle("権限を付与", canRevoke) {
+                GrantForm(granterKind = targetKind, granterId = targetId) {
+                    reload++
+                    result = "一覧を更新しました。"
+                }
+            }
+        }
         LoadedList(bindings, emptyText = "割当記録がありません。") { rows ->
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(rows, key = { it.granter.kind + "/" + it.granter.id + "/" + it.assignment }) { b ->

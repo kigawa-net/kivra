@@ -448,6 +448,22 @@ private class HierarchyCreateTaskBody(
 /** Entity 参照の本文(server `EntityRefJson`)。 */
 @Serializable private class HierarchyEntityRefBody(val kind: String, val id: String)
 
+/** 付与の本文(server `HierarchyGrantRequest`)。 */
+@Serializable private class HierarchyGrantBody(
+    val granter: HierarchyEntityRefBody,
+    val target: HierarchyEntityRefBody,
+    val assignment: String,
+    val execPerms: List<HierarchyPermBody>,
+    val expectedRevision: Long,
+)
+
+/** 権限の本文(server `HierarchyPermJson`)。 */
+@Serializable private class HierarchyPermBody(
+    val resource: String,
+    val actions: List<String>,
+    val constraints: List<String> = emptyList(),
+)
+
 /** 割当失効の本文(server `HierarchyRevokeRequest`)。 */
 @Serializable private class HierarchyRevokeBody(val granter: HierarchyEntityRefBody, val target: HierarchyEntityRefBody)
 
@@ -677,6 +693,28 @@ private class HierarchyCreateTaskBody(
             HttpMethod.Delete,
         ).text
         return replyJson.decodeFromString<ApiHierarchyRevokeResult>(text)
+    }
+
+    /** 割当の付与。範囲検証と CAS はサーバー (grant は ORDER_MANAGE)。 */
+    suspend fun grantHierarchyBinding(
+        granterKind: String,
+        granterId: String,
+        targetKind: String,
+        targetId: String,
+        assignment: String,
+        execPerms: List<ApiHierarchyPerm>,
+        expectedRevision: Long,
+    ) {
+        postWriteReply(
+            "/api/hierarchy/bindings",
+            HierarchyGrantBody(
+                HierarchyEntityRefBody(granterKind, granterId),
+                HierarchyEntityRefBody(targetKind, targetId),
+                assignment,
+                execPerms.map { HierarchyPermBody(it.resource, it.actions, it.constraints) },
+                expectedRevision,
+            ),
+        )
     }
 
     /** 対象の改変履歴 (byTarget)。両方省略時は全件。Order/Activity 詳細の History タブ用。 */

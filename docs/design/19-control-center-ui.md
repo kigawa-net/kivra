@@ -3,6 +3,7 @@
 - 対応: ユーザー提案「Kivra UI設計」(2026-12-08) の修正版
 - 状態: ドラフト (docs/design/16-site-structure.md 改訂2 + docs/design/18-activity-order-task-hierarchy.md 実装中を前提)
 - 日付: 2026-12-08
+- 画面の遷移は [21-screen-transitions.md](21-screen-transitions.md) にまとめた（実装済み UI と Plan / Project の設計案）。
 
 本書は提案書のコンセプト (Activity Graph 中心・チャットを主軸にしない・権限/承認の可視化) を維持し、
 技術・API・ナビゲーションの記述を現行実装に合わせて修正する。

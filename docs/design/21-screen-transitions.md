@@ -1,0 +1,359 @@
+# 21. 画面遷移図（既存 Control Center UI + Plan / Project 新機能）
+
+- 日付: 2026-12-15（2026-12-19 に実装状況を更新）
+- 対象: `/ui/compose`（Compose Wasm）と、`kivra-core` の Plan / Project（設計仕様 2026-12-15 §5〜§10。コードのコメントは `docs/design/20-plan-project.md` を参照している）
+- 状態:
+  - §1 は**実装済み**。正は `kivra-compose-ui`（`Route.kt` / `Navigation.kt` / `App.kt`）と `kivra-compose-ui/src/wasmJsMain/.../screens/`。
+  - §2 の**画面は設計案（UI 未実装）**。ドメイン（`kivra-core/.../core/plan/`）、HTTP API（`kivra-app/.../routes/PlanRoutes.kt`）、DB（`V84__plan_project.sql`）は main にマージ済み（2026-12-19、CI 緑・dev デプロイ済み）。UI はまだ API を呼んでいない。
+
+## 0. 読み方
+
+- 実線 = ハッシュ URL が変わる画面遷移。点線 = ダイアログ・メニュー・タブなど、URL を変えない操作。
+- 遷移はすべて `navigate(Route)` → `location.hash` → `parseRoute` の一方通行。ブラウザの戻る/進む・URL 直打ちは `hashchange` から同じ `parseRoute` に入る。
+- 詳細（Run・Operation・Activity など）を開くと、`withProjectOf` が今のプロジェクトを URL に引き継ぐ（一覧から開いた詳細は、その一覧のプロジェクトの中に残る）。
+- 「※URL のみ」= 画面内にリンクが無く、URL 直打ちでしか開けない（サイドナビにも出ない）。
+- 画面内のタブはローカル状態（`remember`）で、URL を変えない。タブを共有したいときは URL を足す（本書 §2.5 の提案は Revision だけ URL を持つ）。
+- 旧形式の一覧 URL（`#/tasks` など）は `resolveLegacy` で `#/projects/<id>/tasks` へ**置き換える**（履歴に残さない）。行き先が決まらないときはプロジェクト一覧＋案内（`Route.ProjectChooser`）になる。
+
+## 1. 既存 UI（実装済み）
+
+### 1.1 シェル
+
+常設の部品は 2 つ。
+
+| 部品 | 内容 |
+|---|---|
+| サイドナビ | `Kivra`、プロジェクトの一覧（押すと今の画面種別をそのプロジェクトで開く）、未分類、ホーム / プロジェクト / Activity の 3 項目 |
+| ヘッダー | パンくず、プロジェクト切替（同じ画面種別で切替・一覧へ）、検索、承認待ちの件数、役割、更新 |
+
+サイドナビの 3 項目以外の全体画面（予算・FX、Operation、自動化、担当）は**URL のみ**で開く。プロジェクト配下の画面は、ダッシュボードのカードと、未分類のときだけ出るリンクの列から開く。
+
+### 1.2 全体 → プロジェクト → プロジェクト配下
+
+図は画面のつながりだけを示す（ハッシュは §1.5）。「※URL のみ」は画面内に入口が無い画面。
+
+```mermaid
+flowchart TD
+  Entry(["ブラウザ /ui/compose"])
+
+  subgraph Shell["常設シェル"]
+    Sidebar["サイドナビ"]
+    Header["ヘッダー"]
+  end
+
+  subgraph Global["全体（プロジェクトを持たない）"]
+    Home["ホーム"]
+    Projects["プロジェクト一覧"]
+    Activities["Activity"]
+    BudgetG["予算・FX<br/>※URL のみ"]
+    OperationsG["Operation<br/>※URL のみ"]
+    Autopilot["自動化<br/>※URL のみ"]
+    AssigneesG["担当（全体）<br/>※URL のみ"]
+  end
+
+  subgraph ProjectPages["プロジェクト配下"]
+    Dashboard["ダッシュボード"]
+    Tasks["タスク（Run 一覧）"]
+    Memory["記憶<br/>※URL のみ"]
+    AssigneesP["担当<br/>※URL のみ"]
+    BudgetP["予算"]
+    Settings["設定"]
+    OpsP["Operation<br/>※URL のみ"]
+    OrdersP["order<br/>（P4c 後は空白）"]
+    ApprovalsP["承認<br/>（P4c 後は空白）"]
+  end
+
+  subgraph Details["詳細"]
+    RunDetail["Run 詳細"]
+    OpDetail["Operation 詳細"]
+    OpChildren["子 Operation 一覧"]
+  end
+
+  Entry --> Home
+  Sidebar --> Home & Projects & Activities
+  Sidebar -->|"プロジェクトの行"| Dashboard
+  Header -->|"一覧へ"| Projects
+  Header -.->|"プロジェクト切替"| Dashboard
+  Header -->|"承認待ち"| ApprovalsP
+  Header -->|"承認待ち（全体）"| Home
+
+  Projects -->|"行"| Dashboard
+  Projects -->|"未分類"| Tasks
+
+  Home -->|"失敗・実行中"| Tasks
+  Home -->|"予算"| BudgetP
+  Home -->|"開く"| Dashboard
+
+  Dashboard -->|"最近の Run"| RunDetail
+  Dashboard -->|"設定"| Settings
+  Dashboard -->|"予算"| BudgetP
+  Dashboard -.->|"Activity（不整合: §4.2）"| Activities
+
+  Tasks -->|"Run"| RunDetail
+  OperationsG -->|"Operation"| OpDetail
+  OpsP -->|"Operation"| OpDetail
+  OpDetail -->|"子"| OpChildren
+  OpChildren -->|"Operation"| OpDetail
+
+  Legacy["旧い一覧 URL<br/>#/tasks など"] -->|"resolveLegacy"| Tasks
+  Legacy -->|"行き先が決まらない"| Projects
+  Invalid["不正な URL<br/>（その場にエラー表示）"]
+```
+
+補足:
+
+- 未分類（`#/projects/unassigned/...`）はタスク・order・承認・記憶の 4 画面だけ。ダッシュボード・担当・予算は解釈できないリンクになる。`#/projects/unassigned` はタスク（`landingPageOf`）。
+- 実プロジェクトでは、記憶・担当・Operation への画面内リンクが無い（URL で開く）。タスクはホームの件数ボタンから開ける。
+- プロジェクト切替は「今の画面と同じ種類」を開く。全体の画面（ホームなど）から選ぶと、そのプロジェクトのダッシュボードになる。
+
+### 1.3 Activity 階層と詳細
+
+```mermaid
+flowchart TD
+  Activities["Activity<br/>#/activities"]
+  ActivityDetail["Activity 詳細<br/>#/activities/&lt;aid&gt;"]
+  HOrder["Hierarchy Order 詳細<br/>#/activities/&lt;aid&gt;/orders/&lt;oid&gt;"]
+  HTask["Hierarchy Task 詳細<br/>#/activities/&lt;aid&gt;/orders/&lt;oid&gt;/tasks/&lt;tid&gt;"]
+  Mod["改変要求 詳細<br/>#/modifications/&lt;requestId&gt;"]
+
+  Activities -->|"ノードを選んで「詳細を開く」"| ActivityDetail
+  Activities -->|"承認待ちキューの行"| Mod
+  ActivityDetail -->|"Children / Orders タブの行"| HOrder
+  ActivityDetail -->|"History タブの改変要求"| Mod
+  HOrder -->|"Tasks タブの行"| HTask
+  HOrder -->|"History タブの改変要求"| Mod
+
+  ActivityDetail -->|"パンくず: Activity"| Activities
+  HOrder -->|"パンくず: Activity 詳細"| ActivityDetail
+  HTask -->|"パンくず: Order 詳細"| HOrder
+  Mod -->|"パンくず: Activity"| Activities
+```
+
+Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execution / Budget）は同じ画面の `FilterChip` で、URL を変えない。グラフのノード選択もローカル状態で、`詳細を開く` を押したときだけ `#/activities/<aid>` へ遷移する。
+
+### 1.4 画面内のタブ・ダイアログ
+
+| 画面 | タブ / 主要セクション | URL |
+|---|---|---|
+| Activities | Hierarchy / Messages / Permissions / Execution / Budget、承認待ちキュー、Activity の作成 | 変えない |
+| Activity 詳細 | Overview / Children / Orders / Messages / Perms / Budget / History / Operation | 変えない |
+| Hierarchy Order 詳細 | Overview / Children / Tasks / Messages / Perms / History / Deps | 変えない |
+| Hierarchy Task 詳細 | Overview / Runs / Tasks / Messages / Perms / Deps | 変えない |
+| 改変要求 詳細 | 承認 / 却下 / 適用、Revision 履歴、差分 | 変えない |
+| ダッシュボード | Run 状態別件数 / 最近の Run / 費用 / 最近の活動 / Activity / リポジトリの対応 / チャット | 変えない |
+| タスク | Run の絞り込み（状態）、Run の投入 | 変えない |
+| Run 詳細 | 解放（運用者）、PR、実行の経過、状態の経過 | 変えない |
+| 検索ダイアログ | Run / order を検索して詳細へ | 変えない（選ぶと遷移） |
+| 作成フォーム | Activity / Order / Task / Message / 改変要求 | 変えない（投稿後に同じ画面を読み直す） |
+
+ダイアログ・フォームの送信は「同じ画面を読み直す」だけで、遷移しない。改変要求の作成後に `#/modifications/<id>` へ行くのは、承認待ちキューや履歴の行を押したときだけ。
+
+### 1.5 ルート一覧（実装済み）
+
+| 画面 | ハッシュ |
+|---|---|
+| ホーム | `#/` |
+| プロジェクト一覧 | `#/projects` |
+| Activity（全体） | `#/activities` |
+| 全体の予算・FX | `#/budget` ※URL のみ |
+| Operation（全体） | `#/operations` ※URL のみ |
+| 自動化 | `#/autopilot` ※URL のみ |
+| 担当（全体） | `#/assignees` ※URL のみ |
+| プロジェクト（ダッシュボード） | `#/projects/<id>` / `#/projects/<id>/dashboard` |
+| プロジェクト配下のページ | `#/projects/<id>/{tasks,orders,approvals,memory,assignees,budget,settings,operations}` |
+| Run 詳細 | `#/projects/<id>/runs/<runId>`、`#/runs/<runId>` |
+| Operation 詳細 | `#/projects/<id>/operations/<opId>`、`#/operations/<opId>` |
+| 子 Operation 一覧 | `#/operations/<opId>/operations` |
+| Activity 詳細 | `#/activities/<aid>` |
+| Hierarchy Order 詳細 | `#/activities/<aid>/orders/<oid>` |
+| Hierarchy Task 詳細 | `#/activities/<aid>/orders/<oid>/tasks/<tid>` |
+| 改変要求 詳細 | `#/modifications/<requestId>` |
+| 旧い一覧（互換） | `#/tasks` `#/orders` `#/approvals` `#/memory` `#/runs` |
+| 未分類 | `#/projects/unassigned/{tasks,orders,approvals,memory}`（ほかは不正なリンク） |
+
+## 2. Plan / Project 新機能（画面は設計案・API/DB は実装済み）
+
+### 2.1 設計方針
+
+- Plan は Project の子ではなく、**親を持たない独立した計画空間**（設計仕様 §5）。したがって `#/plans/...` をトップレベルに置き、Project の下には置かない。
+- Project は Plan の確定 Revision を適用してできる（CREATE）、または既存 Project を改変する（REPLAN）。画面は「Plan を進める」と「Project の Revision を見る／再計画する」の 2 系統。
+- 画面の操作可否は `PlanStatus` / `PlannerStatus` から決める。遷移表に無い操作はボタンを出さない（最終判定はサーバー）。
+- 操作主体は Activity（`createdBy` / `Planner.activityId`）。既存の Identity Selector は表示専用なので、Plan 画面では「今どの Activity として操作しているか」の選択を操作に使えるようにする（未実装）。
+- API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
+- Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。
+
+### 2.2 Plan の画面マップ
+
+```mermaid
+flowchart TD
+  Plans["計画一覧<br/>#/plans<br/>招待待ち / 参加中 / 作成した / 完了"]
+  PlansNew["計画の作成<br/>#/plans/new"]
+  Plan["Plan ワークスペース<br/>#/plans/&lt;planId&gt;"]
+  Revision["Revision 詳細<br/>#/plans/&lt;planId&gt;/revisions/&lt;revisionId&gt;"]
+  Invitation["招待の応答<br/>#/invitations/&lt;invitationId&gt;"]
+  ProjectDetail["Project 詳細（既存）<br/>#/projects/&lt;id&gt;"]
+  ProjectRevision["Project Revision 詳細<br/>#/projects/&lt;id&gt;/revisions/&lt;revisionId&gt;"]
+
+  Plans -->|"新規作成"| PlansNew
+  Plans -->|"行を選択"| Plan
+  Plans -->|"招待待ちの行"| Invitation
+
+  PlansNew -->|"CREATE: 作成"| Plan
+  PlansNew -->|"REPLAN: 対象 Project と基準 Revision を固定して作成"| Plan
+
+  Plan -->|"タブの切替（URL は変えない）"| Plan
+  Plan -->|"Revisions タブの行"| Revision
+  Plan -->|"招待の応答（自分宛）"| Invitation
+  Plan -->|"適用完了: 作成・更新された Project を開く"| ProjectDetail
+
+  Invitation -->|"承諾"| Plan
+  Invitation -->|"辞退"| Plans
+
+  ProjectDetail -->|"Revision タブ"| ProjectRevision
+  ProjectDetail -->|"再計画を開始"| PlansNew
+  ProjectRevision -->|"由来の Plan Revision"| Revision
+```
+
+Plan ワークスペースのタブ:
+
+| タブ | 内容 | 主な操作 |
+|---|---|---|
+| Overview | 種別（CREATE / REPLAN）、状態、対象 Project（REPLAN）、Active Revision、Planner の要約、状態の履歴 | 状態に応じた次の 1 操作（招待 / レビューへ / 確定 / 適用） |
+| Planners | Planner の一覧（Activity、role、状態、参加日時） | 招待、離脱、解除 |
+| Invitations | 招待の一覧（PENDING / ACCEPTED / DECLINED / REVOKED） | 取消（API 追加待ち）、自分宛の承諾・辞退 |
+| Discussion | Plan の議論 | 送信（会話スコープは未決） |
+| Revisions | Revision の一覧（番号、作成者、根拠、日時）と提案フォーム | 提案、詳細を開く |
+| Review | Active Revision の内容と差分、確定の対象 | レビューへ、確定 |
+| Apply | 適用の進行と結果（作成 / 更新 / 失敗理由） | 適用、再適用 |
+
+Review / Apply は状態に応じてだけ出す（§2.3）。FINALIZED 以降は Revision の提案フォームを読み取り専用にする。
+
+### 2.3 Plan のライフサイクル（状態と画面）
+
+`PlanRules.checkPlanStatusTransition` の遷移表をそのまま図にする。画面のボタンはこの表に従う。
+
+```mermaid
+stateDiagram-v2
+  [*] --> CREATED
+  CREATED --> INVITING: 招待する
+  CREATED --> CANCELLED: 取り消す
+  CREATED --> ARCHIVED: アーカイブ
+
+  INVITING --> PLANNING: 最初の招待を承諾
+  INVITING --> CANCELLED: 取り消す
+  INVITING --> ARCHIVED: アーカイブ
+
+  PLANNING --> REVIEWING: レビューへ
+  PLANNING --> SUSPENDED: 一時停止
+  PLANNING --> CANCELLED: 取り消す
+  PLANNING --> ARCHIVED: アーカイブ
+
+  REVIEWING --> PLANNING: 計画に戻す
+  REVIEWING --> FINALIZED: 確定
+  REVIEWING --> SUSPENDED: 一時停止
+  REVIEWING --> CANCELLED: 取り消す
+
+  SUSPENDED --> PLANNING: 再開
+  SUSPENDED --> REVIEWING: 再開
+  SUSPENDED --> CANCELLED: 取り消す
+  SUSPENDED --> ARCHIVED: アーカイブ
+
+  FINALIZED --> APPLYING: 適用
+  FINALIZED --> ARCHIVED: アーカイブ
+
+  APPLYING --> APPLIED: 成功
+  APPLYING --> APPLY_FAILED: 適用に失敗
+
+  APPLY_FAILED --> APPLYING: 再適用する
+  APPLY_FAILED --> CANCELLED: 取り消す
+  APPLY_FAILED --> ARCHIVED: アーカイブ
+
+  APPLIED --> ARCHIVED: アーカイブ
+  CANCELLED --> ARCHIVED: アーカイブ
+  ARCHIVED --> [*]
+```
+
+状態ごとの画面の出し分け:
+
+| 状態 | 画面に出す主操作 | 遷移先 | 注意 |
+|---|---|---|---|
+| CREATED | 招待、取り消し、アーカイブ | INVITING / CANCELLED / ARCHIVED | まだ Planner がいない |
+| INVITING | 招待の追加・取消、承諾待ちの表示、取り消し | PLANNING（承諾）/ CANCELLED | PLANNING へ直接移すボタンは出さない（承諾で移る） |
+| PLANNING | Revision の提案、レビューへ、一時停止、取り消し、アーカイブ | REVIEWING / SUSPENDED / CANCELLED / ARCHIVED | 一時停止中は提案不可 |
+| REVIEWING | 確定、計画に戻す、一時停止、取り消し | FINALIZED / PLANNING / SUSPENDED / CANCELLED | 確定は Active Revision の指定が必要 |
+| SUSPENDED | 再開（PLANNING / REVIEWING のどちらへ戻すか）、取り消し、アーカイブ | PLANNING / REVIEWING / CANCELLED / ARCHIVED | 招待・提案は不可 |
+| FINALIZED | 適用、アーカイブ | APPLYING / ARCHIVED | 内容は読み取り専用 |
+| APPLYING | 進行表示のみ | APPLIED / APPLY_FAILED | 二重適用はしない（冪等） |
+| APPLY_FAILED | 再適用、取り消し、アーカイブ | APPLYING / CANCELLED / ARCHIVED | 失敗理由を出す |
+| APPLIED | 作成・更新された Project を開く、アーカイブ | Project 詳細 / ARCHIVED | Revision は動かさない |
+| CANCELLED | アーカイブ | ARCHIVED | 内容は読める |
+| ARCHIVED | なし（読み取りのみ） | — | 終端 |
+
+Planner の状態（`PlannerStatus`）は画面の操作可否にだけ効かせる。
+
+| 状態 | 画面での扱い |
+|---|---|
+| ACTIVE / THINKING / WAITING | 参加中。発言・提案・判断ができる |
+| SUSPENDED | 待機。発言はできるが提案はできない |
+| LEFT / REMOVED | 履歴のみ。Plan は読めるが操作できない（終端） |
+
+Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、既存 `projects` の画面にはまだ状態の変更操作が無い。
+
+### 2.4 画面と操作・判定の対応
+
+| 画面 | 主操作 | HTTP API | ドメインの処理 | 主な拒否理由 |
+|---|---|---|---|---|
+| 計画の作成 | 作成 | `POST /api/plans` | `PlanManager.createPlan` | `INVALID_TARGET`（REPLAN の対象・基準 Revision）、`REVISION_MISMATCH`（基準が現在 Revision と違う）、`NOT_FOUND` |
+| 計画一覧 | 開く、招待待ちを開く | `GET /api/plans`、`GET /api/plans/{id}` | `all` / `createdBy` | — |
+| Overview | 招待 | `POST /api/plans/{id}/invitations` | `invite` | `WRONG_STATUS`（SUSPENDED・確定後）、`ALREADY_EXISTS` |
+| Planners | 一覧、離脱 / 解除 | `GET /api/plans/{id}/planners`、`POST .../planners/{plannerId}/leave` / `remove` | `plannersOf` / `leave` / `remove` | `WRONG_STATUS`（終端からの変更） |
+| Invitations | 一覧、承諾、辞退、取消 | `GET /api/plans/{id}/invitations`、`POST .../invitations/{invitationId}/accept` / `decline` | `acceptInvitation` / `declineInvitation` / `revokeInvitation` | `WRONG_STATUS`（PENDING 以外、SUSPENDED・確定後）、`ALREADY_EXISTS` |
+| Revisions | 一覧、提案 | `GET /api/plans/{id}/revisions`、`POST /api/plans/{id}/revisions` | `revisionsOf` / `addRevision` | `WRONG_STATUS`（PLANNING / REVIEWING 以外）、`NOT_PLANNER`、`INVALID_MODIFICATION`（定義の検証）、`CYCLIC_DEPENDENCY`（親 Project） |
+| Review | レビューへ | `POST /api/plans/{id}/review` | `openReview` | `WRONG_STATUS`（Active Revision が無い、遷移不可） |
+| Review | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS` |
+| Apply | 適用 / 再適用 | `POST /api/plans/{id}/apply` | `apply` | `WRONG_STATUS`、`REVISION_MISMATCH`、`NO_BASE_REVISION`、`NOT_FOUND`、`CYCLIC_DEPENDENCY`（親） |
+| 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
+| Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeStatus` | `WRONG_STATUS` |
+
+招待の取消（`revokeInvitation`）はドメインにあるが、HTTP API にはまだ無い（`decline` だけ）。承認・却下と同じく、必要になったら足す。
+
+### 2.5 追加するルート（提案）
+
+| 画面 | ハッシュ | 備考 |
+|---|---|---|
+| 計画一覧 | `#/plans` | サイドナビに「計画」を追加。招待待ちはバッジ |
+| 計画の作成 | `#/plans/new` | `?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
+| Plan ワークスペース | `#/plans/<planId>` | 既定は Overview。タブはローカル状態 |
+| Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | 共有・パンくず用に URL を持つ |
+| 招待の応答 | `#/invitations/<invitationId>` | メールや通知からの入口。承諾すると Plan へ |
+| Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | 既存 Project 詳細に Revision タブを追加 |
+
+`parseRoute` / `toHash` / `breadcrumbs` / `documentTitleOf` / `sidebarSections` に追加する。Plan は Project の子ではないので、パンくずは「計画 › Plan 名 › タブ」で、Project の下には入れない。
+
+## 3. 実装状況と前提
+
+| 範囲 | 状態 |
+|---|---|
+| 既存 UI（§1） | 実装済み。`Route.kt` の全ルートと `App.kt` の描画分岐に対応 |
+| Plan / Project のドメイン | 実装中（この作業ブランチの `kivra-core` の `plan/`。`PlanManager` は Store 経由。未コミット） |
+| Plan / Project の HTTP API | 実装中（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。未コミット） |
+| Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
+| Plan / Project の画面（§2） | 未実装。設計案 |
+
+実装時に決めること:
+
+1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行は `current_revision_id = null` のまま REPLAN の対象にできない（`NO_BASE_REVISION`）。
+2. Plan の議論の会話スコープ（Message の受信先に Plan を足すか、Planner の Activity 宛にするか）。
+3. 操作主体の Activity の決め方（Identity Selector を操作可能にする範囲）。
+4. 計画一覧の「参加中」「招待待ち」を引く API が無い。`GET /api/plans` は全件か `createdBy` だけで、招待一覧は Plan 単位。一覧画面のために Activity から Plan / 招待を引く API を足すか、全件を走査するかを決める。
+5. 承諾・辞退・離脱の本人確認。API の認可はトークンの `READ` / `ORDER_MANAGE` だけで、招待された Activity と操作主体の一致を見ていない。画面の Identity Selector とサーバーの主体を結び付ける。
+6. 招待の取消（`revokeInvitation`）の HTTP API が無い（`decline` だけ）。
+7. Plan 経由で作った Project の状態を変える導線（`POST /api/plan-projects/{id}/status`）を、既存の Project 画面のどこに出すか。
+
+## 4. 実装との食い違い（画面遷移に関係する既知の点）
+
+1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。検索ダイアログは今も order を `Route.OrderDetail` へ送る。実プロジェクトのリンク列は未分類だけなので、実害は限定的だが、リンクを外すか Hierarchy Order へ読み替えるべき。
+2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。`ProjectDashboardScreen` は `Route.ProjectPage(projectId, NavDestination.Activities)` を作るが、`Route.ProjectPage` は `dest in projectPages` を要求し、`Activities` は `projectPages` に無い。クリック時に `IllegalArgumentException` になる。`Route.Page(Activities)` にするか、`#/projects/<id>/activities` を新設する。
+3. **`#/messages` は未実装**。`docs/design/19` は `#/messages` を挙げているが、`Route` に messages は無く、`MessagesScreen` は定義だけ。メッセージは Activities の Messages タブと、各詳細の Messages タブで見る。
+4. **サイドナビは 3 項目だけ**。全体の予算・Operation・自動化・担当は URL のみ。`docs/design/16` のサイトマップ（全体の節を並べる）とは現状が違う。
+5. **実プロジェクトの記憶・担当・Operation に画面内リンクが無い**。URL 直打ちで開く。ダッシュボードに入口を足すか、プロジェクトのリンク列を実プロジェクトにも出すかを決める。

@@ -74,6 +74,7 @@ import net.kigawa.kivra.routes.configureHierarchyBudgetRoutes
 import net.kigawa.kivra.routes.configureHierarchyCommsRoutes
 import net.kigawa.kivra.routes.configureHierarchyRoutes
 import net.kigawa.kivra.routes.configureHierarchyRunRoutes
+import net.kigawa.kivra.routes.configurePlanRoutes
 import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
@@ -410,6 +411,17 @@ internal fun Application.appModule(env: Map<String, String>) {
         bindings = hierarchyBindings,
         runManager = hierarchyRunManager,
         dependencies = hierarchyDependencies,
+    )
+    // Plan / Planner / Project (docs/design/20-plan-project.md, V84)。
+    // Plan は独立した計画空間であり、Project は確定した Plan からだけ作られる。
+    val planProjects = net.kigawa.kivra.db.DbProjectStore(database)
+    val planManager = net.kigawa.kivra.core.plan.PlanManager(
+        plans = net.kigawa.kivra.db.DbPlanStore(database),
+        planners = net.kigawa.kivra.db.DbPlannerStore(database),
+        invitations = net.kigawa.kivra.db.DbPlanInvitationStore(database),
+        revisions = net.kigawa.kivra.db.DbPlanRevisionStore(database),
+        projects = planProjects,
+        newProjectId = { net.kigawa.kivra.db.Ulid.generate(java.time.Clock.systemUTC()) },
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
@@ -900,6 +912,13 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureHierarchyRunRoutes(
                 hierarchyTasks,
                 hierarchyRunManager,
+                taskApiIdentityWithSession,
+                permissionGuard,
+            )
+            configurePlanRoutes(
+                planManager,
+                planProjects,
+                hierarchyActivities,
                 taskApiIdentityWithSession,
                 permissionGuard,
             )

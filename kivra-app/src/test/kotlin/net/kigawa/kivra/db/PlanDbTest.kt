@@ -1,0 +1,238 @@
+package net.kigawa.kivra.db
+
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.Money
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
+import net.kigawa.kivra.core.plan.Milestone
+import net.kigawa.kivra.core.plan.ParticipantPlan
+import net.kigawa.kivra.core.plan.PlanApplyResult
+import net.kigawa.kivra.core.plan.PlanCreationResult
+import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.PlanRevisionResult
+import net.kigawa.kivra.core.plan.PlanStatus
+import net.kigawa.kivra.core.plan.PlanType
+import net.kigawa.kivra.core.plan.PlannerStatus
+import net.kigawa.kivra.core.plan.ProjectDefinition
+import net.kigawa.kivra.core.plan.ProjectId
+import net.kigawa.kivra.core.plan.ProjectRevision
+import net.kigawa.kivra.core.plan.ProjectRevisionId
+import net.kigawa.kivra.core.plan.ProjectStatus
+import net.kigawa.kivra.core.plan.Requirement
+import net.kigawa.kivra.core.plan.Risk
+
+class PlanDbTest {
+    private val clock = Clock.fixed(Instant.parse("2026-12-15T00:00:00Z"), ZoneOffset.UTC)
+    private fun ulid(suffix: Char): String = "01J" + "0".repeat(22) + suffix
+    private val projectIds = ArrayDeque(listOf(ulid('A'), ulid('B')))
+
+    private fun manager(db: TestDb) = PlanManager(
+        plans = DbPlanStore(db.database),
+        planners = DbPlannerStore(db.database),
+        invitations = DbPlanInvitationStore(db.database),
+        revisions = DbPlanRevisionStore(db.database),
+        projects = DbProjectStore(db.database),
+        clock = clock,
+        newProjectId = { projectIds.removeFirst() },
+    )
+
+    private fun activity(id: String): Activity = Activity(
+        id = ActivityId(id),
+        parentId = null,
+        type = ActivityType.AI,
+        name = id,
+        description = "desc $id",
+        operation = OperationDefinition(kind = "noop"),
+        domainBindPerms = setOf(DomainBindPerm(emptySet())),
+        scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+        revision = 0,
+        status = ActivityStatus.ACTIVE,
+    )
+
+    private fun definition(name: String = "SSO Platform", parent: ProjectId? = null) = ProjectDefinition(
+        name = name,
+        description = "統合認証基盤",
+        parentProjectId = parent,
+        requirements = listOf(Requirement("OIDC", "認証")),
+        architecture = "OIDC + RBAC",
+        scope = "全社",
+        strategy = "段階移行",
+        participants = listOf(ParticipantPlan(ActivityId("act-backend"), "backend")),
+        budget = Money(4_000_000_000, "JPY"),
+        milestones = listOf(Milestone("M1", "2027-03-31")),
+        completionCriteria = listOf("全サービスが SSO でログインできる"),
+        risks = listOf(Risk("移行遅延", "段階移行")),
+    )
+
+    @Test
+    fun `plan stores round trip through the V84 tables`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        val created = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", "OIDC 基盤"),
+        ).plan
+        assertEquals(PlanStatus.CREATED, plans.get(created.id)?.status)
+
+        assertEquals(
+            net.kigawa.kivra.core.hierarchy.Decision.Allowed,
+            plans.invite(created.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator"))),
+        )
+        val invitation = assertNotNull(plans.invitationsOf(created.id).singleOrNull())
+        assertEquals(EntityRef.Activity(ActivityId("act-creator")), invitation.invitedBy)
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.acceptInvitation(invitation.id, "backend"))
+        val planner = assertNotNull(plans.plannersOf(created.id).singleOrNull())
+        assertEquals(PlannerStatus.ACTIVE, planner.status)
+        assertEquals(PlanStatus.PLANNING, plans.get(created.id)?.status)
+
+        val revision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(created.id, planner.id, definition(), "初版の合意"),
+        ).revision
+        val loaded = assertNotNull(DbPlanRevisionStore(db.database).get(revision.id))
+        assertEquals(definition(), loaded.definition)
+        assertEquals("初版の合意", loaded.rationale)
+        assertEquals(planner.id, loaded.createdBy)
+        assertEquals(revision.id, plans.get(created.id)?.activeRevisionId)
+    }
+
+    @Test
+    fun `apply creates a project row and replan appends a revision`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+        activities.put(activity("act-security"))
+
+        val plans = manager(db)
+        val create = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", ""),
+        ).plan
+        plans.invite(create.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        val invitation = plans.invitationsOf(create.id).single()
+        plans.acceptInvitation(invitation.id)
+        val planner = plans.plannersOf(create.id).single()
+        val revision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(create.id, planner.id, definition(), "初版"),
+        ).revision
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.openReview(create.id))
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.finalize(create.id, revision.id))
+
+        val applied = assertIs<PlanApplyResult.Applied>(plans.apply(create.id))
+        assertTrue(applied.created)
+        val row = assertNotNull(ProjectRepository(db.database, db.clock).get(applied.project.id.value))
+        assertEquals("SSO Platform", row.name)
+        assertEquals("統合認証基盤", row.description)
+        assertEquals(ProjectStatus.CREATED, applied.project.status)
+        assertNull(applied.project.parentId)
+        assertEquals(1L, applied.revision.revision)
+
+        // 同じ確定 Plan の再適用では Project を作り直さない (§19 Idempotency)。
+        val again = assertIs<PlanApplyResult.Applied>(plans.apply(create.id))
+        assertFalse(again.created)
+        assertEquals(applied.project.id, again.project.id)
+        assertTrue(DbProjectStore(db.database).revisionsOf(applied.project.id).size == 1)
+
+        // REPLAN: 同じ Project の Revision 2 を作り、名前と親を更新する。
+        val replan = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(
+                ActivityId("act-creator"), PlanType.REPLAN, "SSO Platform 改訂", "",
+                targetProjectId = applied.project.id,
+                baseProjectRevisionId = applied.revision.id,
+            ),
+        ).plan
+        plans.invite(replan.id, ActivityId("act-security"), EntityRef.Activity(ActivityId("act-creator")))
+        val replanInvitation = plans.invitationsOf(replan.id).single()
+        plans.acceptInvitation(replanInvitation.id)
+        val replanPlanner = plans.plannersOf(replan.id).single()
+        val replanRevision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(replan.id, replanPlanner.id, definition("SSO Platform v2"), "機能拡張"),
+        ).revision
+        plans.openReview(replan.id)
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.finalize(replan.id, replanRevision.id))
+        val replanned = assertIs<PlanApplyResult.Applied>(plans.apply(replan.id))
+        assertFalse(replanned.created)
+        assertEquals(applied.project.id, replanned.project.id)
+        assertEquals(2L, replanned.revision.revision)
+        assertEquals(applied.revision.id, replanned.revision.previousRevisionId)
+        assertEquals("SSO Platform v2", ProjectRepository(db.database, db.clock).get(applied.project.id.value)?.name)
+        assertEquals(PlanStatus.APPLIED, plans.get(replan.id)?.status)
+        assertEquals(
+            listOf(1L, 2L),
+            DbProjectStore(db.database).revisionsOf(applied.project.id).map { it.revision },
+        )
+    }
+
+    @Test
+    fun `putWithRevision refuses a second revision for the same plan revision`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        val store = DbProjectStore(db.database)
+        val projectId = ProjectId(ulid('C'))
+        val project = net.kigawa.kivra.core.plan.Project(
+            id = projectId,
+            parentId = null,
+            currentRevisionId = null,
+            status = ProjectStatus.CREATED,
+            createdAt = clock.instant(),
+            updatedAt = clock.instant(),
+        )
+        fun revision(planId: net.kigawa.kivra.core.plan.PlanId, id: String, source: String, number: Long, previous: String?) = ProjectRevision(
+            id = ProjectRevisionId(id),
+            projectId = projectId,
+            sourcePlanId = planId,
+            sourcePlanRevisionId = net.kigawa.kivra.core.plan.PlanRevisionId(source),
+            previousRevisionId = previous?.let(::ProjectRevisionId),
+            revision = number,
+            definition = definition(),
+            createdAt = clock.instant(),
+        )
+        // plan / planners / plan_revisions の FK を満たす行を先に作る。
+        val plans = manager(db)
+        val plan = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "P", ""),
+        ).plan
+        plans.invite(plan.id, ActivityId("act-creator"), EntityRef.Activity(ActivityId("act-creator")))
+        val invitation = plans.invitationsOf(plan.id).single()
+        plans.acceptInvitation(invitation.id)
+        val planner = plans.plannersOf(plan.id).single()
+        val planRevision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(plan.id, planner.id, definition(), "r"),
+        ).revision
+        val planRevision2 = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(plan.id, planner.id, definition(), "r2"),
+        ).revision
+
+        val first = project.copy(currentRevisionId = ProjectRevisionId("pr-1"))
+        assertTrue(store.putWithRevision(first, revision(plan.id, "pr-1", planRevision.id.value, 1, null)))
+        // 同じ Plan Revision の再適用は Project を二重に作らない。
+        assertFalse(
+            store.putWithRevision(
+                first.copy(currentRevisionId = ProjectRevisionId("pr-2")),
+                revision(plan.id, "pr-2", planRevision.id.value, 2, "pr-1"),
+            ),
+        )
+        assertEquals(ProjectRevisionId("pr-1"), store.get(projectId)?.currentRevisionId)
+        assertTrue(
+            store.putWithRevision(
+                first.copy(currentRevisionId = ProjectRevisionId("pr-2")),
+                revision(plan.id, "pr-2", planRevision2.id.value, 2, "pr-1"),
+            ),
+        )
+    }
+}

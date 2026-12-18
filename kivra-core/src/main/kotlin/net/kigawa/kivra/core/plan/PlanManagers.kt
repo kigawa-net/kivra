@@ -1,0 +1,432 @@
+package net.kigawa.kivra.core.plan
+
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
+import kotlin.random.Random
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.Decision
+import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.Refusal
+import net.kigawa.kivra.core.hierarchy.allowed
+import net.kigawa.kivra.core.hierarchy.refused
+
+/** 作成の結果。ID はサーバー側で採番するため、成功時だけ値を返す。 */
+sealed interface PlanCreationResult {
+    data class Created(val plan: Plan) : PlanCreationResult
+    data class Refused(val reason: Refusal) : PlanCreationResult
+}
+
+sealed interface PlanRevisionResult {
+    data class Created(val revision: PlanRevision) : PlanRevisionResult
+    data class Refused(val reason: Refusal) : PlanRevisionResult
+}
+
+/** 適用の結果。同じ確定 Revision の再適用は [Applied.created] = false で既存を返す (§19 Idempotency)。 */
+sealed interface PlanApplyResult {
+    data class Applied(
+        val project: Project,
+        val revision: ProjectRevision,
+        val created: Boolean,
+    ) : PlanApplyResult
+
+    data class Refused(val reason: Refusal) : PlanApplyResult
+}
+
+/**
+ * Plan の作成・招待・参加・離脱・Revision・確定を担う (§5〜§8, §14)。
+ *
+ * 認可は「その Plan の Planner か」だけをここで判定する。Activity が保持する
+ * 権限の合成は行わず (§12)、確定と Project への反映の認可は呼び出し側
+ * (REST / Control Plane) が別に検査する。
+ */
+class PlanManager(
+    private val plans: PlanStore,
+    private val planners: PlannerStore,
+    private val invitations: PlanInvitationStore,
+    private val revisions: PlanRevisionStore,
+    private val projects: ProjectStore,
+    private val clock: Clock = Clock.systemUTC(),
+    private val newPlanId: () -> String = { UUID.randomUUID().toString() },
+    private val newPlannerId: () -> String = { UUID.randomUUID().toString() },
+    private val newInvitationId: () -> String = { UUID.randomUUID().toString() },
+    private val newRevisionId: () -> String = { UUID.randomUUID().toString() },
+    private val newProjectRevisionId: () -> String = { UUID.randomUUID().toString() },
+    private val newProjectId: () -> String = { newUlid(clock.instant()) },
+) {
+    fun get(planId: PlanId): Plan? = plans.get(planId)
+
+    fun all(): List<Plan> = plans.all()
+
+    fun createdBy(activityId: ActivityId): List<Plan> = plans.createdBy(activityId)
+
+    fun plannersOf(planId: PlanId): List<Planner> = planners.ofPlan(planId)
+
+    fun planner(plannerId: PlannerId): Planner? = planners.get(plannerId)
+
+    fun invitationsOf(planId: PlanId): List<PlanInvitation> = invitations.ofPlan(planId)
+
+    fun revisionsOf(planId: PlanId): List<PlanRevision> = revisions.ofPlan(planId)
+
+    /**
+     * Plan の作成 (§5.1)。Plan は親を持たず、Activity / Project に所属しない。
+     * REPLAN は対象 Project の現在 Revision を基準として固定する。
+     */
+    fun createPlan(
+        createdBy: ActivityId,
+        type: PlanType,
+        name: String,
+        description: String,
+        targetProjectId: ProjectId? = null,
+        baseProjectRevisionId: ProjectRevisionId? = null,
+    ): PlanCreationResult {
+        if (name.isBlank() || name.length > 256) return PlanCreationResult.Refused(Refusal.INVALID_MODIFICATION)
+        when (type) {
+            PlanType.CREATE -> {
+                if (targetProjectId != null || baseProjectRevisionId != null) {
+                    return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                }
+            }
+            PlanType.REPLAN -> {
+                val target = targetProjectId ?: return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                if (baseProjectRevisionId == null) return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                val project = projects.get(target) ?: return PlanCreationResult.Refused(Refusal.NOT_FOUND)
+                val base = projects.revision(baseProjectRevisionId) ?: return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                if (base.projectId != target) return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                if (project.currentRevisionId != baseProjectRevisionId) {
+                    return PlanCreationResult.Refused(Refusal.REVISION_MISMATCH)
+                }
+            }
+        }
+        val now = clock.instant()
+        val plan = Plan(
+            id = PlanId(newPlanId()),
+            createdBy = createdBy,
+            type = type,
+            targetProjectId = targetProjectId,
+            baseProjectRevisionId = baseProjectRevisionId,
+            activeRevisionId = null,
+            name = name,
+            description = description,
+            status = PlanStatus.CREATED,
+            createdAt = now,
+            updatedAt = now,
+        )
+        plans.put(plan)
+        return PlanCreationResult.Created(plan)
+    }
+
+    /** Planner の招待 (§7.1)。開始後も追加できる (§7.2)。 */
+    fun invite(planId: PlanId, activityId: ActivityId, invitedBy: EntityRef): Decision {
+        val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
+        if (!isPlanning(plan.status) || plan.status == PlanStatus.SUSPENDED) return refused(Refusal.WRONG_STATUS)
+        if (planners.ofPlan(planId).any { it.activityId == activityId }) return refused(Refusal.ALREADY_EXISTS)
+        if (invitations.ofPlan(planId).any { it.activityId == activityId && it.status == InvitationStatus.PENDING }) {
+            return refused(Refusal.ALREADY_EXISTS)
+        }
+        val now = clock.instant()
+        invitations.put(
+            PlanInvitation(
+                id = PlanInvitationId(newInvitationId()),
+                planId = planId,
+                activityId = activityId,
+                invitedBy = invitedBy,
+                status = InvitationStatus.PENDING,
+                createdAt = now,
+            ),
+        )
+        if (plan.status == PlanStatus.CREATED) {
+            plans.put(plan.copy(status = PlanStatus.INVITING, updatedAt = now))
+        }
+        return allowed()
+    }
+
+    /**
+     * 招待の承諾 (§7.1)。承諾時に Plan 専用の Planner を生成し、最初の参加で計画を開始する。
+     * 同一 Plan 内の Activity と Planner は 1:1 とする (§6.1 案)。
+     */
+    fun acceptInvitation(invitationId: PlanInvitationId, role: String? = null): Decision {
+        val invitation = invitations.get(invitationId) ?: return refused(Refusal.NOT_FOUND)
+        val response = checkInvitationResponse(invitation.status)
+        if (response is Decision.Refused) return response
+        val plan = plans.get(invitation.planId) ?: return refused(Refusal.NOT_FOUND)
+        if (!isPlanning(plan.status) || plan.status == PlanStatus.SUSPENDED) return refused(Refusal.WRONG_STATUS)
+        val now = clock.instant()
+        if (planners.ofPlan(plan.id).any { it.activityId == invitation.activityId }) {
+            invitations.put(invitation.copy(status = InvitationStatus.ACCEPTED))
+            return refused(Refusal.ALREADY_EXISTS)
+        }
+        planners.put(
+            Planner(
+                id = PlannerId(newPlannerId()),
+                planId = plan.id,
+                activityId = invitation.activityId,
+                role = role,
+                status = PlannerStatus.ACTIVE,
+                joinedAt = now,
+                leftAt = null,
+            ),
+        )
+        invitations.put(invitation.copy(status = InvitationStatus.ACCEPTED))
+        if (plan.status == PlanStatus.CREATED || plan.status == PlanStatus.INVITING) {
+            plans.put(plan.copy(status = PlanStatus.PLANNING, updatedAt = now))
+        }
+        return allowed()
+    }
+
+    fun declineInvitation(invitationId: PlanInvitationId): Decision {
+        val invitation = invitations.get(invitationId) ?: return refused(Refusal.NOT_FOUND)
+        val response = checkInvitationResponse(invitation.status)
+        if (response is Decision.Refused) return response
+        invitations.put(invitation.copy(status = InvitationStatus.DECLINED))
+        return allowed()
+    }
+
+    fun revokeInvitation(invitationId: PlanInvitationId): Decision {
+        val invitation = invitations.get(invitationId) ?: return refused(Refusal.NOT_FOUND)
+        val response = checkInvitationResponse(invitation.status)
+        if (response is Decision.Refused) return response
+        invitations.put(invitation.copy(status = InvitationStatus.REVOKED))
+        return allowed()
+    }
+
+    /** Planner の状態変更 (§14)。LEFT / REMOVED への変更では leftAt を記録する。 */
+    fun changePlannerStatus(plannerId: PlannerId, to: PlannerStatus): Decision {
+        val planner = planners.get(plannerId) ?: return refused(Refusal.NOT_FOUND)
+        val transition = checkPlannerStatusTransition(planner.status, to)
+        if (transition is Decision.Refused) return transition
+        val now = clock.instant()
+        val leftAt = if (to == PlannerStatus.LEFT || to == PlannerStatus.REMOVED) (planner.leftAt ?: now) else null
+        planners.put(planner.copy(status = to, leftAt = leftAt))
+        return allowed()
+    }
+
+    /** 自主的な離脱 (§7.2)。発言・提案・判断・変更履歴は保持する (行は消さない)。 */
+    fun leave(plannerId: PlannerId): Decision = changePlannerStatus(plannerId, PlannerStatus.LEFT)
+
+    /** 参加解除 (運用者による)。離脱と同じく履歴は保持する。 */
+    fun remove(plannerId: PlannerId): Decision = changePlannerStatus(plannerId, PlannerStatus.REMOVED)
+
+    /**
+     * 計画内容 (Project Definition) の提案を Revision として固定する (§8)。
+     * Message の議論はそのままでは計画変更にならない。
+     */
+    fun addRevision(
+        planId: PlanId,
+        authorPlannerId: PlannerId,
+        definition: ProjectDefinition,
+        rationale: String,
+    ): PlanRevisionResult {
+        val plan = plans.get(planId) ?: return PlanRevisionResult.Refused(Refusal.NOT_FOUND)
+        if (plan.status != PlanStatus.PLANNING && plan.status != PlanStatus.REVIEWING) {
+            return PlanRevisionResult.Refused(Refusal.WRONG_STATUS)
+        }
+        val author = planners.get(authorPlannerId)
+            ?: return PlanRevisionResult.Refused(Refusal.NOT_PLANNER)
+        if (author.planId != planId || !canAuthorRevision(author.status)) {
+            return PlanRevisionResult.Refused(Refusal.NOT_PLANNER)
+        }
+        val validation = validateProjectDefinition(definition)
+        if (validation is Decision.Refused) return PlanRevisionResult.Refused(validation.reason)
+        val parentCheck = checkDefinitionParent(plan, definition)
+        if (parentCheck is Decision.Refused) return PlanRevisionResult.Refused(parentCheck.reason)
+        val now = clock.instant()
+        val revisionNo = (revisions.ofPlan(planId).maxOfOrNull { it.revision } ?: 0L) + 1
+        val revision = PlanRevision(
+            id = PlanRevisionId(newRevisionId()),
+            planId = planId,
+            revision = revisionNo,
+            definition = definition,
+            rationale = rationale,
+            createdBy = authorPlannerId,
+            createdAt = now,
+        )
+        revisions.put(revision)
+        plans.put(plan.copy(activeRevisionId = revision.id, updatedAt = now))
+        return PlanRevisionResult.Created(revision)
+    }
+
+    /** 評価フェーズへ移す (§8 Review)。確定の前に Review を必須とする。 */
+    fun openReview(planId: PlanId): Decision {
+        val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
+        if (plan.activeRevisionId == null) return refused(Refusal.WRONG_STATUS)
+        val transition = checkPlanStatusTransition(plan.status, PlanStatus.REVIEWING)
+        if (transition is Decision.Refused) return transition
+        plans.put(plan.copy(status = PlanStatus.REVIEWING, updatedAt = clock.instant()))
+        return allowed()
+    }
+
+    /**
+     * 計画の確定 (§8 Finalization)。確定する Revision を明示し、現在の Active Revision と
+     * 一致することを要求する (§19 Finalization)。確定後は内容を変えられない。
+     */
+    fun finalize(planId: PlanId, revisionId: PlanRevisionId): Decision {
+        val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
+        val transition = checkPlanStatusTransition(plan.status, PlanStatus.FINALIZED)
+        if (transition is Decision.Refused) return transition
+        val match = checkFinalizedRevision(plan, revisionId)
+        if (match is Decision.Refused) return match
+        val revision = revisions.get(revisionId) ?: return refused(Refusal.NOT_FOUND)
+        if (revision.planId != planId) return refused(Refusal.INVALID_TARGET)
+        if (planners.ofPlan(planId).none { isActivePlanner(it.status) }) {
+            return refused(Refusal.NO_ACTIVE_PLANNERS)
+        }
+        plans.put(plan.copy(status = PlanStatus.FINALIZED, updatedAt = clock.instant()))
+        return allowed()
+    }
+
+    /** 一時停止・取り消し・アーカイブなど (§14)。遷移表にない変更は拒否する。 */
+    fun changeStatus(planId: PlanId, to: PlanStatus): Decision {
+        val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
+        val transition = checkPlanStatusTransition(plan.status, to)
+        if (transition is Decision.Refused) return transition
+        plans.put(plan.copy(status = to, updatedAt = clock.instant()))
+        return allowed()
+    }
+
+    /**
+     * 確定した Plan を Project へ反映する (§9, §10, §19)。
+     *
+     * - CREATE: Project を新規作成し、Revision 1 を書く。
+     * - REPLAN: 基準 Revision が現在 Revision と一致するときだけ Revision を追加し、
+     *   親・状態を更新する。失敗した場合は既存 Project の Revision を維持する。
+     * - 同じ Plan Revision の再適用は既存の Project Revision を返す (Idempotency)。
+     */
+    fun apply(planId: PlanId): PlanApplyResult {
+        val plan = plans.get(planId) ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
+        val revisionId = plan.activeRevisionId ?: return PlanApplyResult.Refused(Refusal.WRONG_STATUS)
+        val planRevision = revisions.get(revisionId) ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
+        if (planRevision.planId != planId) return PlanApplyResult.Refused(Refusal.INVALID_TARGET)
+        projects.revisionBySourcePlanRevision(planRevision.id)?.let { existing ->
+            val project = projects.get(existing.projectId)
+                ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
+            if (plan.status != PlanStatus.APPLIED) {
+                plans.put(plan.copy(status = PlanStatus.APPLIED, updatedAt = clock.instant()))
+            }
+            return PlanApplyResult.Applied(project, existing, created = false)
+        }
+        if (plan.status != PlanStatus.FINALIZED && plan.status != PlanStatus.APPLY_FAILED) {
+            return PlanApplyResult.Refused(Refusal.WRONG_STATUS)
+        }
+        val applying = checkPlanStatusTransition(plan.status, PlanStatus.APPLYING)
+        if (applying is Decision.Refused) return PlanApplyResult.Refused(applying.reason)
+        plans.put(plan.copy(status = PlanStatus.APPLYING, updatedAt = clock.instant()))
+        val prepared = try {
+            prepareProject(plan, planRevision)
+        } catch (e: IllegalArgumentException) {
+            Prepared.Failed(Refusal.INVALID_TARGET)
+        }
+        if (prepared is Prepared.Failed) {
+            plans.put(plans.get(planId)?.copy(status = PlanStatus.APPLY_FAILED, updatedAt = clock.instant()) ?: plan)
+            return PlanApplyResult.Refused(prepared.reason)
+        }
+        val (project, projectRevision) = prepared as Prepared.Ready
+        if (!projects.putWithRevision(project, projectRevision)) {
+            val existing = projects.revisionBySourcePlanRevision(planRevision.id)
+                ?: return PlanApplyResult.Refused(Refusal.ALREADY_EXISTS)
+            val stored = projects.get(existing.projectId) ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
+            plans.put(plans.get(planId)?.copy(status = PlanStatus.APPLIED, updatedAt = clock.instant()) ?: plan)
+            return PlanApplyResult.Applied(stored, existing, created = false)
+        }
+        plans.put(plans.get(planId)?.copy(status = PlanStatus.APPLIED, updatedAt = clock.instant()) ?: plan)
+        return PlanApplyResult.Applied(project, projectRevision, created = plan.type == PlanType.CREATE)
+    }
+
+    private sealed interface Prepared {
+        data class Ready(val project: Project, val revision: ProjectRevision) : Prepared
+        data class Failed(val reason: Refusal) : Prepared
+    }
+
+    private fun prepareProject(plan: Plan, planRevision: PlanRevision): Prepared {
+        val definition = planRevision.definition
+        val now = clock.instant()
+        return when (plan.type) {
+            PlanType.CREATE -> {
+                val parentId = definition.parentProjectId
+                if (parentId != null && projects.get(parentId) == null) return Prepared.Failed(Refusal.NOT_FOUND)
+                val projectId = try {
+                    ProjectId(newProjectId())
+                } catch (e: IllegalArgumentException) {
+                    return Prepared.Failed(Refusal.INVALID_TARGET)
+                }
+                val projectRevision = ProjectRevision(
+                    id = ProjectRevisionId(newProjectRevisionId()),
+                    projectId = projectId,
+                    sourcePlanId = plan.id,
+                    sourcePlanRevisionId = planRevision.id,
+                    previousRevisionId = null,
+                    revision = 1,
+                    definition = definition,
+                    createdAt = now,
+                )
+                val project = Project(
+                    id = projectId,
+                    parentId = parentId,
+                    currentRevisionId = projectRevision.id,
+                    status = ProjectStatus.CREATED,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                Prepared.Ready(project, projectRevision)
+            }
+            PlanType.REPLAN -> {
+                val targetId = plan.targetProjectId ?: return Prepared.Failed(Refusal.INVALID_TARGET)
+                val current = projects.get(targetId) ?: return Prepared.Failed(Refusal.NOT_FOUND)
+                val baseCheck = checkReplanBase(plan, current.currentRevisionId)
+                if (baseCheck is Decision.Refused) return Prepared.Failed(baseCheck.reason)
+                val parentCheck = checkProjectParent(targetId, definition.parentProjectId, projects::get)
+                if (parentCheck is Decision.Refused) return Prepared.Failed(parentCheck.reason)
+                val previousId = current.currentRevisionId ?: return Prepared.Failed(Refusal.NO_BASE_REVISION)
+                val nextNo = (projects.revisionsOf(targetId).maxOfOrNull { it.revision } ?: 0L) + 1
+                val projectRevision = ProjectRevision(
+                    id = ProjectRevisionId(newProjectRevisionId()),
+                    projectId = targetId,
+                    sourcePlanId = plan.id,
+                    sourcePlanRevisionId = planRevision.id,
+                    previousRevisionId = previousId,
+                    revision = nextNo,
+                    definition = definition,
+                    createdAt = now,
+                )
+                val project = current.copy(
+                    parentId = definition.parentProjectId,
+                    currentRevisionId = projectRevision.id,
+                    updatedAt = now,
+                )
+                Prepared.Ready(project, projectRevision)
+            }
+        }
+    }
+
+    private fun checkDefinitionParent(plan: Plan, definition: ProjectDefinition): Decision {
+        val parentId = definition.parentProjectId ?: return allowed()
+        if (plan.type == PlanType.CREATE) {
+            return if (projects.get(parentId) == null) refused(Refusal.NOT_FOUND) else allowed()
+        }
+        val targetId = plan.targetProjectId ?: return refused(Refusal.INVALID_TARGET)
+        return checkProjectParent(targetId, parentId, projects::get)
+    }
+}
+
+/** Project の状態変更 (§14)。Revision は増やさない。 */
+fun ProjectStore.changeStatus(projectId: ProjectId, to: ProjectStatus, clock: Clock = Clock.systemUTC()): Decision {
+    val project = get(projectId) ?: return refused(Refusal.NOT_FOUND)
+    val transition = checkProjectStatusTransition(project.status, to)
+    if (transition is Decision.Refused) return transition
+    put(project.copy(status = to, updatedAt = clock.instant()))
+    return allowed()
+}
+
+private const val CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+/** 追加依存を避けるための最小 ULID (48bit 時刻 + 80bit 乱数)。 */
+internal fun newUlid(instant: Instant, random: Random = Random.Default): String {
+    val chars = CharArray(26)
+    var time = instant.toEpochMilli()
+    for (i in 9 downTo 0) {
+        chars[i] = CROCKFORD[(time and 31L).toInt()]
+        time = time ushr 5
+    }
+    for (i in 10..25) chars[i] = CROCKFORD[random.nextInt(32)]
+    return String(chars)
+}

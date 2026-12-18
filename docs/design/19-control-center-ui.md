@@ -147,8 +147,11 @@ URL 追加案 (hash、16 §3 の流儀):
 | 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
 | 7 Customization | レイアウト・タブの端末保存/復元、コマンドパレット、Ctrl+B/J/P/K | `WorkspaceShellRules.kt`（永続化部）、`BrowserBridge.kt` |
 
-バックエンドの制約で UI だけではできないもの: grant 用 POST（割当は作成時付与・失効のみ）、
-受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、Budget レイヤー、Canvas ノードの直接操作。
+バックエンドの制約で UI だけではできないもの: 受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、
+Canvas ノードの直接操作。
+grant 用 POST は接続済み (2026-12-15)。Perms タブの「権限を付与」から、Activity→子 Activity /
+Activity→自 Order / Order→子 Order / Order→自 Task の割当種別を選び、対象の現在 Revision で CAS する
+(範囲検証はサーバー)。Budget レイヤーは `#/activities` の Budget モードに接続済み。
 複数 Workspace の名前管理は範囲外（単一 Workspace の復元のみ）。
 `wasmJsBrowserTest` は当該マシンでは karma が Chrome を捕捉できず失敗する（環境要因。jvmTest は緑）。
 

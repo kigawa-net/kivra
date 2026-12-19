@@ -178,14 +178,8 @@ class GrantServiceTest {
         )
         assertEquals(GrantDecision.Refused(Refusal.INVALID_MODIFICATION), wrongKind)
 
-        val delegation = f.grants.grant(
-            EntityRef.Task(TaskId("t1")),
-            EntityRef.Task(TaskId("t2")),
-            BindAssignment.TASK_TO_CHILD_EXEC,
-            setOf(read),
-            expectedRevision = 0,
-        )
-        assertEquals(GrantDecision.Refused(Refusal.INVALID_MODIFICATION), delegation, "task delegation stays creation-only")
+        // TASK_TO_CHILD_EXEC は 2026-12-19 に廃止 (子 Task の付与は Order が ORDER_TO_OWN_TASK_EXEC で行う)。
+        // Task を付与者とする割当はもはや型にも存在しない。
 
         val bootstrap = f.grants.grant(
             EntityRef.Activity(ActivityId("root")),

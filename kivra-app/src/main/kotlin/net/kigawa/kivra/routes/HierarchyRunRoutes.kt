@@ -87,6 +87,29 @@ internal fun Route.configureHierarchyRunRoutes(
         call.respond(HttpStatusCode.OK, runs.runsOf(TaskId(id)).map { it.toJson() })
     }
 
+    // 停止要求 (2026-12-19 確定)。RUNNING → CANCELLING に遷移させるだけ。
+    // 停止完了 (CANCELLED) は exkes の停止確認後 ([finish] 経由) に確定する。
+    post("/api/hierarchy/runs/{id}/stop") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyRunError("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_run_stop")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
+            return@post
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!HIERARCHY_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
+            return@post
+        }
+        when (val decision = runs.requestStop(TaskRunId(id))) {
+            is Decision.Allowed -> call.respond(HttpStatusCode.OK, runs.get(TaskRunId(id))!!.toJson())
+            is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyRunError(decision.reason.name.lowercase()))
+        }
+    }
+
     post("/api/hierarchy/runs/{id}/finish") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {

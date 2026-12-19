@@ -6,8 +6,9 @@ package net.kigawa.kivra.core.hierarchy
  * [PermissionManager] は割り当て記録の削除だけを行い、エンティティが保持する
  * 権限集合は残る。このサービスは消した割り当てごとに、対象エンティティの
  * 集合から該当の Exec Perm を取り除いて書き戻す。Task の巻き戻しで権限が
- * 減った場合、その Task の実行中 (RUNNING) の Run は CANCELLED で閉じる
- * (2026-12-09 に確定。失効した権限での実行継続を防ぐ (§19 権限失効))。
+ * 減った場合、その Task の実行中 (RUNNING) の Run には停止要求を出す
+ * (RUNNING → CANCELLING。2026-12-19 に確定。停止完了は exkes の停止確認後に
+ * CANCELLED となる。失効した権限での実行継続を防ぐ (§19 権限失効))。
  * 終端済みの Run には触れない。[runs] 未配線時は巻き戻しのみ行う。
  *
  * 巻き戻しと Run の終了は Control Plane の安全動作であり、対象の自己改変ではない。
@@ -24,8 +25,8 @@ class RevocationService(
     data class Result(
         val revoked: List<PermissionBinding>,
         val stripped: List<EntityRef>,
-        /** 巻き戻しで権限を失った Task の、今回 CANCELLED で閉じた RUNNING の Run。 */
-        val cancelledRuns: List<TaskRunId> = emptyList(),
+        /** 巻き戻しで権限を失った Task の、今回停止要求を出した (CANCELLING に移した) RUNNING の Run。 */
+        val stoppedRuns: List<TaskRunId> = emptyList(),
     )
 
     fun revoke(granterRef: EntityRef, targetRef: EntityRef): Result {
@@ -34,28 +35,30 @@ class RevocationService(
         for (binding in revoked) {
             if (strip(binding)) stripped.add(binding.target)
         }
-        return Result(revoked, stripped, cancelRunningRuns(stripped))
+        return Result(revoked, stripped, requestStopRuns(stripped))
     }
 
     /**
-     * 巻き戻しで権限を失った Task の実行中 Run を CANCELLED で閉じる。
-     * 終端済みの Run には触れない (二重完了防止は [TaskRunManager.finish] が担う)。
+     * 巻き戻しで権限を失った Task の実行中 Run に停止要求を出す (RUNNING → CANCELLING)。
+     * 停止完了 (CANCELLED) は exkes の停止確認後 ([TaskRunManager.finish] 経由) に確定する
+     * (2026-12-19: 停止要求と停止完了を区別)。終端済みの Run には触れない。
+     * 剥がした権限での実行継続は、拒否された新規の権限使用とともに防ぐ (§19 権限失効)。
      */
-    private fun cancelRunningRuns(stripped: List<EntityRef>): List<TaskRunId> {
+    private fun requestStopRuns(stripped: List<EntityRef>): List<TaskRunId> {
         val runMgr = runs ?: return emptyList()
-        val cancelled = mutableListOf<TaskRunId>()
+        val stopped = mutableListOf<TaskRunId>()
         for (target in stripped) {
             if (target is EntityRef.Task) {
                 for (run in runMgr.runsOf(target.id)) {
                     if (run.status == TaskRunStatus.RUNNING &&
-                        runMgr.finish(run.id, TaskRunStatus.CANCELLED) is Decision.Allowed
+                        runMgr.requestStop(run.id) is Decision.Allowed
                     ) {
-                        cancelled.add(run.id)
+                        stopped.add(run.id)
                     }
                 }
             }
         }
-        return cancelled
+        return stopped
     }
 
     private fun strip(binding: PermissionBinding): Boolean {

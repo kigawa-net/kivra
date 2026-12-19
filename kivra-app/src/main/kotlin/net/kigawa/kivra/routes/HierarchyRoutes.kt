@@ -194,7 +194,7 @@ data class HierarchyGrantRequest(
 data class HierarchyRevokeRequest(val granter: EntityRefJson, val target: EntityRefJson)
 
 @Serializable
-data class HierarchyRevokeResponse(val revoked: Int, val stripped: List<EntityRefJson>, val cancelledRuns: List<String> = emptyList())
+data class HierarchyRevokeResponse(val revoked: Int, val stripped: List<EntityRefJson>, val stoppedRuns: List<String> = emptyList())
 
 @Serializable
 data class HierarchyBindingJson(val granter: EntityRefJson, val assignment: String, val execPerms: List<HierarchyPermJson>)
@@ -1416,7 +1416,7 @@ internal fun Route.configureHierarchyRoutes(
                         is EntityRef.Task -> EntityRefJson("TASK", it.id.value)
                     }
                 },
-                cancelledRuns = result.cancelledRuns.map { it.value },
+                stoppedRuns = result.stoppedRuns.map { it.value },
             ),
         )
     }

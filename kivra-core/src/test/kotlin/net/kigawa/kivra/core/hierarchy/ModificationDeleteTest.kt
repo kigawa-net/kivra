@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * 基本設計仕様 §8: 承認済み DELETE 改変の適用 (自己削除)。
- * CREATE_CHILD は未確定 (payload 形式) のため適用しない。
+ * CREATE_CHILD の適用は [ModificationCreateChildTest]。
  */
 class ModificationDeleteTest {
     private val read = ExecPerm(ResourceRef("repo"), setOf("read"))
@@ -183,20 +183,4 @@ class ModificationDeleteTest {
         )
     }
 
-    @Test
-    fun `create-child is still refused`() {
-        val e = Env()
-        e.activities.put(activity("root"))
-        e.activities.put(activity("child", parent = "root"))
-        val req = e.mods.request(
-            target = EntityRef.Activity(ActivityId("root")),
-            requester = EntityRef.Activity(ActivityId("child")),
-            approver = EntityRef.Activity(ActivityId("root")),
-            expectedRevision = 0,
-            modification = Modification(ModificationKind.CREATE_CHILD, "", ""),
-            reason = "split",
-        )
-        e.approve(req.id, EntityRef.Activity(ActivityId("root")))
-        assertEquals(refused(Refusal.INVALID_MODIFICATION), e.applier.apply(req.id))
-    }
 }

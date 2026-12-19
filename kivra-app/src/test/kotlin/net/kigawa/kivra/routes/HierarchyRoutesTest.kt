@@ -427,7 +427,7 @@ class HierarchyRoutesTest {
             assertEquals(HttpStatusCode.OK, revoked.status)
             assertEquals(1, revoked.json().getValue("revoked").jsonPrimitive.content.toInt())
             assertTrue(
-                revoked.json().getValue("cancelledRuns").jsonArray.isEmpty(),
+                revoked.json().getValue("stoppedRuns").jsonArray.isEmpty(),
                 "no runs were started in this setup",
             )
 

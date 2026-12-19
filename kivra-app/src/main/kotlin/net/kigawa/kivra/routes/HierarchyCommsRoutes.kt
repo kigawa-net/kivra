@@ -38,8 +38,8 @@ import net.kigawa.kivra.core.hierarchy.resolveRequestApprover
  * Task API と同じ条件 (KIVRA_AUTH_MODE 設定時) で登録する。読み取りは READ、
  * 送信・申請・決定・適用は ORDER_MANAGE。Message の送信可否 (§6.2) と改変の
  * 承認者 (§8.3) はサーバ側で親子・所属関係から解決する。要求者は対象自身
- * (自己改変) とする。適用は承認済み・Revision 一致の UPDATE のみ
- * ([ModificationApplier] の閉じたパス集合)。
+ * (自己改変) とする。適用は承認済み・Revision 一致の UPDATE・DELETE・CREATE_CHILD
+ * ([ModificationApplier] の閉じたパス集合と親種別ごとの子定義スキーマ)。
  */
 @Serializable
 data class EntityRefJson(val kind: String, val id: String)

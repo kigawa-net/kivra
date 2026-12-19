@@ -983,7 +983,7 @@ class McpHierarchyToolsTest {
             )
             assertFalse(revoked.isError(), revoked.toString())
             assertEquals(1, revoked.structured()["revoked"]!!.jsonPrimitive.content.toInt())
-            assertEquals(0, revoked.structured()["cancelled_runs"]!!.jsonPrimitive.content.toInt())
+            assertEquals(0, revoked.structured()["stopped_runs"]!!.jsonPrimitive.content.toInt())
 
             val listed = callTool("kivra_hierarchy_task_binding_list", """{"id":"$taskId"}""", readToken)
             assertTrue(listed.structured()["bindings"]!!.jsonArray.isEmpty(), "the edge is gone")

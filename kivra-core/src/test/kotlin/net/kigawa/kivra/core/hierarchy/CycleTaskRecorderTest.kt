@@ -46,7 +46,7 @@ class CycleTaskRecorderTest {
     }
 
     @Test
-    fun `abandon closes running runs as cancelled`() {
+    fun `abandon requests a stop of running runs`() {
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val tasks = InMemoryTaskStore()
@@ -57,7 +57,8 @@ class CycleTaskRecorderTest {
         val taskId = assertNotNull(r.ensureCycleTask("o1", null, "order one"))
         val run = assertNotNull(mgr.start(taskId))
         r.cycleAbandoned("o1")
-        assertEquals(TaskRunStatus.CANCELLED, mgr.get(run.id)?.status)
+        // 停止要求だけを出す。停止完了 (CANCELLED) は exkes の停止確認後 (2026-12-19)。
+        assertEquals(TaskRunStatus.CANCELLING, mgr.get(run.id)?.status)
     }
 
     @Test

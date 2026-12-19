@@ -11,13 +11,12 @@ package net.kigawa.kivra.core.hierarchy
  * 暫定運用則 (fail-closed):
  * - granter は割り当て表の付与者種別 (Activity / Order) の実体でなければならない。
  * - target は割り当て表の付与先種別であり、granter と階層関係にあること
- *   (子の Activity / 直下の Order / 子の Order / 直下の Task)。無関係な組は拒否し、
+ *   (子の Activity / 直下の Order / 子の Order / 直下 Task・子 Task)。無関係な組は拒否し、
  *   親子・所属の付け替えはこの経路では行わない。
- * - [BindAssignment.TASK_TO_CHILD_EXEC] は親 Task からの委譲であり、作成時の
- *   `createChild` 検証に閉じる。[BindAssignment.ROOT_BOOTSTRAP] は Root 起動時の
- *   自己辺であり、起動経路に閉じる。standalone 付与ではどちらも拒否する。
+ * - [BindAssignment.ROOT_BOOTSTRAP] は Root 起動時の自己辺であり、起動経路に閉じる。
+ *   standalone 付与では拒否する (`TASK_TO_CHILD_EXEC` は 2026-12-19 に廃止)。
  * - 範囲は [checkBindAssignment] で検証し、超過は拒否して何も書かない。
- * - 書き戻し後の Activity / Order は [checkBindConsistency] を満たすこと。
+ *   Domain Bind と Scoped Bind は独立 (2026-12-19) のため holder 一貫性の検証は無い。
  *
  * 失効は [PermissionManager.revokeDetailed] + [RevocationService] の既存経路で
  * 辿れる (記録の assignment を残すため)。
@@ -36,9 +35,6 @@ class GrantService(
         expectedRevision: Long,
     ): GrantDecision {
         if (requested.isEmpty()) return GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
-        if (assignment == BindAssignment.TASK_TO_CHILD_EXEC) {
-            return GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
-        }
         val granterHolder: BindPermHolder = when (assignment) {
             BindAssignment.ACTIVITY_TO_CHILD_DOMAIN,
             BindAssignment.ACTIVITY_TO_CHILD_SCOPED,
@@ -55,7 +51,6 @@ class GrantService(
                 if (granterRef !is EntityRef.Order) return GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
                 orders.get(granterRef.id) ?: return GrantDecision.Refused(Refusal.NOT_FOUND)
             }
-            BindAssignment.TASK_TO_CHILD_EXEC,
             BindAssignment.ROOT_BOOTSTRAP,
             -> return GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
         }
@@ -73,7 +68,6 @@ class GrantService(
             -> grantToChildOrder(granterRef as EntityRef.Order, targetRef, assignment, requested, expectedRevision)
             BindAssignment.ORDER_TO_OWN_TASK_EXEC ->
                 grantToOwnTask(granterRef as EntityRef.Order, targetRef, assignment, requested, expectedRevision)
-            BindAssignment.TASK_TO_CHILD_EXEC,
             BindAssignment.ROOT_BOOTSTRAP,
             -> GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
         }
@@ -105,8 +99,6 @@ class GrantService(
             else ->
                 current.copy(scopedBindPerms = current.scopedBindPerms + ScopedBindPerm(requested))
         }
-        val consistent = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (consistent is Decision.Refused) return GrantDecision.Refused(consistent.reason)
         activities.put(updated.copy(revision = current.revision + 1))
         return record(granterRef, targetRef, assignment, requested)
     }
@@ -131,8 +123,6 @@ class GrantService(
             else ->
                 current.copy(scopedBindPerms = current.scopedBindPerms + ScopedBindPerm(requested))
         }
-        val consistent = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (consistent is Decision.Refused) return GrantDecision.Refused(consistent.reason)
         orders.put(updated.copy(revision = current.revision + 1))
         return record(granterRef, targetRef, assignment, requested)
     }
@@ -155,8 +145,6 @@ class GrantService(
             else ->
                 current.copy(scopedBindPerms = current.scopedBindPerms + ScopedBindPerm(requested))
         }
-        val consistent = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (consistent is Decision.Refused) return GrantDecision.Refused(consistent.reason)
         orders.put(updated.copy(revision = current.revision + 1))
         return record(granterRef, targetRef, assignment, requested)
     }
@@ -170,7 +158,8 @@ class GrantService(
     ): GrantDecision {
         if (targetRef !is EntityRef.Task) return GrantDecision.Refused(Refusal.INVALID_MODIFICATION)
         val current = tasks.get(targetRef.id) ?: return GrantDecision.Refused(Refusal.NOT_FOUND)
-        if (current.orderId != granterRef.id || current.parentId != null) {
+        // 直下 Task・子 Task とも Order が付与する (2026-12-19。TASK_TO_CHILD_EXEC 廃止)。
+        if (current.orderId != granterRef.id) {
             return GrantDecision.Refused(Refusal.NOT_PARENT_CHILD)
         }
         val revision = checkModificationRevision(current.revision, expectedRevision)

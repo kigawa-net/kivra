@@ -103,12 +103,13 @@ class BindingRecordTest {
         assertEquals(setOf(read), taskBinds[0].perms)
         assertEquals(EntityRef.Order(OrderId("o1")), taskBinds[0].granter)
 
+        // 子 Task の付与も Order が行う (2026-12-19: TASK_TO_CHILD_EXEC 廃止)。
         assertEquals(allowed(), taskMgr.createChild(tasks.get(TaskId("t1"))!!, task("t2", "o1", parent = "t1")))
         val childTaskBinds = bindings.byTarget(EntityRef.Task(TaskId("t2")))
         assertEquals(1, childTaskBinds.size)
-        assertEquals(BindAssignment.TASK_TO_CHILD_EXEC, childTaskBinds[0].assignment)
+        assertEquals(BindAssignment.ORDER_TO_OWN_TASK_EXEC, childTaskBinds[0].assignment)
         assertEquals(setOf(read), childTaskBinds[0].perms)
-        assertEquals(EntityRef.Task(TaskId("t1")), childTaskBinds[0].granter)
+        assertEquals(EntityRef.Order(OrderId("o1")), childTaskBinds[0].granter)
     }
 
     @Test

@@ -66,8 +66,19 @@ class RunsTest {
         assertEquals(allowed(), mgr.finish(second.id, TaskRunStatus.FAILED))
         assertEquals(TaskStatus.FAILED, tasks.get(TaskId("t1"))?.status)
 
+        // 停止要求 → 停止確認の順に進む (2026-12-19: 停止要求と停止完了を区別)
         val third = assertNotNull(mgr.start(TaskId("t1")))
-        assertEquals(allowed(), mgr.finish(third.id, TaskRunStatus.CANCELLED))
+        assertEquals(
+            refused(Refusal.WRONG_STATUS),
+            mgr.finish(third.id, TaskRunStatus.CANCELLED),
+            "stop confirmation without a stop request is refused",
+        )
+        assertEquals(allowed(), mgr.requestStop(third.id))
+        assertEquals(TaskRunStatus.CANCELLING, mgr.get(third.id)?.status)
+        assertEquals(TaskStatus.RUNNING, tasks.get(TaskId("t1"))?.status, "cancelling is not terminal")
+        assertEquals(refused(Refusal.WRONG_STATUS), mgr.requestStop(third.id), "already stopping")
+        assertEquals(allowed(), mgr.finish(third.id, TaskRunStatus.CANCELLED), "executor confirms the stop")
         assertEquals(TaskStatus.CANCELLED, tasks.get(TaskId("t1"))?.status)
+        assertEquals(refused(Refusal.WRONG_STATUS), mgr.finish(third.id, TaskRunStatus.CANCELLED), "no double finish")
     }
 }

@@ -3,7 +3,30 @@
 - 対応: 基本設計仕様 §1〜§11 (Activity・Order・Task・Run・Artifact・Message・Perm・Modification・管理層・動作例・永続化。§13 未確定事項は暫定値で対応)
 - 上位仕様: Kivra 全体設計仕様 (2026-12-09) §1〜§11・§20 を正本とし、本書はその実装記録。全体仕様で確定とされた階層構造・改変権限・通信範囲・Perm名称分類に準拠する
 - 状態: 実装中 (kivra-core の純粋ドメインモデル + kivra-app の永続化・REST・MCP・poller)
-- 日付: 2026-12-08 (2026-12-09 に全体仕様との照合を追記)
+- 日付: 2026-12-08 (2026-12-09 に全体仕様との照合、2026-12-19 に仕様判断7件を確定)
+
+## 仕様判断の確定 (2026-12-19)
+
+| # | 項目 | 判断 |
+|---|---|---|
+| 1 | CREATE_CHILD | JSON形式を採用。`parentId` / `activityId` / `orderId` は改変対象からサーバー側で導出し、要求には含めない。親種別ごとの固定スキーマ。子の生成と検証は通常の作成処理と共通化。子 Task への Exec 付与は Order のみ (親 Task は行わない) |
+| 2 | manual / reactive | 未登録のハンドラは拒否 (fail-closed)。振る舞い本体は後続 |
+| 3 | Domain / Scoped Bind | 独立した権限集合。Scoped ⊆ Domain の制約なし。自身の Domain と Scoped の相互変換も不可。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する |
+| 4 | Task への Bind Perm | 付与しない (Exec のみ) |
+| 5 | 予算上限 | Activity 単位のみ。Order・Task は消費額の集計のみ可、上限は持たない |
+| 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。連携実装は別途 |
+| 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
+
+- `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
+  子 Task の Exec 付与は Order (`ORDER_TO_OWN_TASK_EXEC`) のみが行う。
+- 変更対象 (コード、2026-12-19 に実施済み):
+  - `BindAssignment.TASK_TO_CHILD_EXEC` の廃止と `checkBindAssignment` の該当分岐・`checkTaskChildExecAssignment` の削除。
+    `TaskManager.createChild` の記録を `ORDER_TO_OWN_TASK_EXEC` (granter は Order) に統一し、`GrantService` / `RevocationService` の連鎖からも除外。
+    既存データは dev 未適用 (V70+ 未デプロイ) のため影響なし。
+  - `checkBindConsistency` (Scoped ⊆ Domain) の廃止: Activity/Order の作成・改変・standalone 付与の検証から外す。
+  - `TaskRunStatus` に `CANCELLING` を追加し、`TaskRunManager` に停止要求 (`RUNNING → CANCELLING`) と停止確認 (`CANCELLING → CANCELLED`) を追加。
+    `finish(CANCELLED)` を RUNNING から直接不可にし、`RevocationService` は停止要求を出して `CANCELLING` にする。停止確認は exkes 連携 (別途) のポートを待つ。
+  - `ModificationApplier` の `CREATE_CHILD` 適用 (JSON payload、サーバー側 ID 導出、通常作成との検証共通化)。
 
 ## 実装場所
 
@@ -22,7 +45,7 @@
 | `Stores.kt` | Store 契約 + インメモリ実装 (永続化は後続) | §9 |
 | `Managers.kt` | ActivityManager / OrderManager / TaskManager / MessageService / ModificationManager | §9 |
 | `PermissionManager.kt` | Binding 記録・失効カスケード (`revokeDetailed`) | §7.6 |
-| `Grants.kt` | 作成後 standalone 付与 (`GrantService`: 範囲検証・書き戻し・記録。TASK_TO_CHILD_EXEC/ROOT_BOOTSTRAP は拒否) | §7 |
+| `Grants.kt` | 作成後 standalone 付与 (`GrantService`: 範囲検証・書き戻し・記録。ROOT_BOOTSTRAP は拒否。TASK_TO_CHILD_EXEC は 2026-12-19 に廃止) | §7 |
 | `Runs.kt` | `TaskRunStore` / `ArtifactStore` + `TaskRunManager` (start/finish/attachArtifact。Task 状態は最新の実行イベントを反映) | §1 |
 | `Revocation.kt` | `RevocationService`: 失効時の巻き戻し (revision 進行) と実行中 Run の CANCELLED 化 | §7.6 |
 | `Operations.kt` | `OperationKind` (noop/manual/polling/reactive/custom)・`OperationController` | §3.2 |
@@ -66,33 +89,35 @@
   範囲超過は拒否し、何も記録しない。
 - 作成成功時の記録: `ActivityManager` / `OrderManager` / `TaskManager` は `BindingStore?` (既定 null) を受け、配線時は作成成功ごとに
   割り当てを残す (record-only)。対応は `ACTIVITY_TO_CHILD_*` (子 Activity) / `ACTIVITY_TO_OWN_ORDER_*` (直下 Order) /
-  `ORDER_TO_CHILD_*` (子 Order) / `ORDER_TO_OWN_TASK_EXEC` (直下 Task、granter は Order) /
-  `TASK_TO_CHILD_EXEC` (子 Task、granter は親 Task。2026-12-09 に確定)。空集合は何も残さない。本番配線 (`Application.kt`) では
-  `DbBindingStore` を渡す。検証は holder の一貫性 (Scoped ⊆ Domain、`checkBindConsistency` で作成・改変時に検証。
-  2026-12-09 に確定) に加え、Task の Exec は親の部分集合かつ Order の Domain 範囲内。
+  `ORDER_TO_CHILD_*` (子 Order) / `ORDER_TO_OWN_TASK_EXEC` (直下 Task と子 Task、granter は Order)。空集合は何も残さない。本番配線 (`Application.kt`) では
+  `DbBindingStore` を渡す。`TASK_TO_CHILD_EXEC` は 2026-12-19 に完全廃止 (子 Task の付与は Order のみ)。
+  Domain Bind と Scoped Bind は独立した権限集合 (2026-12-19 確定)。Scoped ⊆ Domain の制約は設けない (`checkBindConsistency` 廃止)。
   Order / Activity の Bind は operator 指定を verbatim 保存。
   Root の初期権限は検証対象 (親) がないため、作成を許可された運営者 (ORDER_MANAGE) の主張を
   `ROOT_BOOTSTRAP` の自己辺として記録する (発行元は最初のブートストラップ操作。2026-12-09 に確定)。
-  範囲検証の拡大は §13 確定後に判断する)。
 - 読み出し: 記録した割り当ては `GET /api/hierarchy/activities|orders|tasks/{id}/bindings` (REST) /
   `kivra_hierarchy_activity|order|task_binding_list` (MCP) で列挙する (READ)。由来監査用。exec 権限は機械値として常時返す。
 - 失効: `DELETE /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_revoke` (MCP、ORDER_MANAGE + write) が
   granter -> target の割り当てを消し、派生を連鎖失効させ、対象エンティティの権限集合を巻き戻す (`RevocationService`)。
-  巻き戻しで権限を失った Task の実行中 (RUNNING) の Run は CANCELLED で閉じ、応答の `cancelledRuns` / `cancelled_runs` に返す。
+  巻き戻しで権限を失った Task の実行中 (RUNNING) の Run には停止要求を出し `CANCELLING` にする (2026-12-19)。
+  停止完了 (`CANCELLED`) は exkes の停止確認後 (連携は別途)。応答の `stoppedRuns` / `stopped_runs` に返す。
   Control Plane の安全動作であり対象の自己改変ではないため親の承認は要さない。対応する割り当てが無ければ 404。
 - `revoke` は失効カスケード (§7.6): granter -> target の直接割り当てを消し、target が付与者となった割り当てを再帰的に消す。返値は消した件数。
-  子 Task の委譲 (`TASK_TO_CHILD_EXEC`、granter は親 Task) も辿るため、Order の失効は親 Task を経て子 Task まで連鎖する。
+  Task は付与者にならない (2026-12-19) のため、Order の失効は Order→Task の直接エッジに留まる (親 Task を経る連鎖は無い)。
   `revokeDetailed` は消した割り当ての一覧を返し、巻き戻しに使う。明示失効は REST `DELETE /api/hierarchy/bindings` と
   MCP `kivra_hierarchy_binding_revoke` で配線済み。更新・削除に伴う自動巻き戻しは未配線 (削除は `purgeEntity` で記録を消すのみ)。
   `DbBindingStore` (kivra-app): `hierarchy_permission_bindings` への永続化 (AUTO_INCREMENT の id 採番)。
 - standalone 付与: `POST /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_grant` (MCP、ORDER_MANAGE + write) が
   `GrantService` (core) で作成後の後付け付与を行う (暫定運用則: 付与者は割り当て表の種別実体、対象は階層関係にある子・直下・own のみ。
-  `TASK_TO_CHILD_EXEC` / `ROOT_BOOTSTRAP` は作成・起動経路に閉じるため拒否)。
-  範囲は `checkBindAssignment` で検証し、書き戻し後に `checkBindConsistency` を満たすこと。revision は CAS 付きで +1 し、記録の id を返す。
+  `ROOT_BOOTSTRAP` は作成・起動経路に閉じるため拒否。`TASK_TO_CHILD_EXEC` は 2026-12-19 に廃止済み)。
+  範囲は `checkBindAssignment` で検証する。Domain/Scoped は独立 (2026-12-19) のため holder 一貫性の検証は無い。
+  revision は CAS 付きで +1 し、記録の id を返す。
   失効は既存の revoke 経路で辿れる。
 - `RevocationService` (core): 失効カスケードで消した割り当てごとに、対象エンティティの権限集合から該当 Exec Perm を除去して書き戻す。
   空になった Bind 項目は除去する。revision を進める。巻き戻しで権限を失った Task について、`TaskRunManager` 配線時は
-  実行中の Run を CANCELLED で閉じる (終端済みは不変)。Control Plane の安全動作であり対象の自己改変ではないため、
+  実行中の Run に停止要求を出して `CANCELLING` に遷移させる (2026-12-19。exkes の停止確認を経てから CANCELLED にする。
+  停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する。
+  Control Plane の安全動作であり対象の自己改変ではないため、
   親の承認は要さない (設計判断。§8.1 の自己改変とは別経路)。
 
 ## Operation の種類
@@ -113,16 +138,16 @@
   `run_list` / `artifact_list` / `activity_children` / `order_children` / `task_children` /
   `activity_binding_list` / `order_binding_list` / `task_binding_list` (READ + `kivra.hierarchy.read`)。
   書き込みは `{activity,order,task}_create` / `message_send` / `message_acknowledge` / `modification_request` /
-  `modification_decide` / `modification_apply` / `{order,task}_dependency_add` / `run_start` / `run_finish` / `artifact_attach` /
+  `modification_decide` / `modification_apply` / `{order,task}_dependency_add` / `run_start` / `run_stop` / `run_finish` / `artifact_attach` /
   `binding_grant`
   (ORDER_MANAGE + `kivra.hierarchy.write`、MCP write switch が on のときのみ登録)。
 - 作成 ID はサーバ採番 UUID。`order_create` / `activity_create` は `domain_binds` / `scoped_binds` を受け、Task の Exec は
-  親 Task の部分集合かつ Order の Domain 範囲で検証する (直下 Task は Order の Domain 範囲。§7.3 + `TASK_TO_CHILD_EXEC`)。
+  Order の Domain 範囲で検証する (直下 Task・子 Task とも granter は Order。§7.3。親 Task の部分集合検証は 2026-12-19 に廃止)。
 - 親→子の直接更新 tool は `kivra_hierarchy_activity|order|task_update` (ORDER_MANAGE + write)。
   同種の親を持つ子だけが対象で、Root・トップレベルは改変フローを案内して拒否する。閉じた集合のみ (上記 REST と同じ)。
 - 名称・説明・本文・理由・成果物名のテキストは `KIVRA_MCP_HIERARCHY_TEXT_ENABLED=true` のときだけ運用者に返し、AI には返さない (`kivra_task_list` の title 則と同一)。
   get 系・message_list・artifact_list には `untrusted` 注意書きを付与する。run の id/status 等の機械値は常時返す。
-  `modification_apply` は承認済み・Revision 一致の UPDATE のみ適用し、対象を更新する。
+  `modification_apply` は承認済み・Revision 一致の UPDATE・DELETE・CREATE_CHILD を適用し、対象を更新する (2026-12-19)。
 - 配線: `KIVRA_MCP_HIERARCHY_ENABLED=true` で `buildMcpRouteDeps(hierarchy=...)` に登録。Application.kt で Db store + Manager を組み立てる
   (`MessageService` には `DbMessageDeliveryStore`、`ModificationManager` には `DbModificationRevisionStore` を渡す)。
 - 子の削除の tool は `kivra_hierarchy_activity|order|task_delete` (ORDER_MANAGE + write) で提供する。
@@ -151,7 +176,9 @@
   granter・target・assignment・execPerms・expectedRevision を受け、`GrantService` で範囲検証・書き戻し・記録する。記録の id を 201 で返す。
 - Message 送信・改変承認の route は `HierarchyCommsRoutes` にあり (下記)。run 記録の route は `HierarchyRunRoutes` にある:
   `POST /api/hierarchy/tasks/{id}/runs` (開始、ORDER_MANAGE) / `GET .../runs` (一覧、READ) /
-  `POST /api/hierarchy/runs/{id}/finish` (終端化、ORDER_MANAGE。RUNNING からのみ) /
+  `POST /api/hierarchy/runs/{id}/stop` (停止要求、ORDER_MANAGE。RUNNING → CANCELLING) /
+  `POST /api/hierarchy/runs/{id}/finish` (終端化、ORDER_MANAGE。SUCCEEDED/FAILED は RUNNING からのみ、
+  CANCELLED は停止確認として CANCELLING からのみ。確認前に CANCELLED にしない。2026-12-19) /
   `POST /api/hierarchy/runs/{id}/artifacts` (添付、ORDER_MANAGE) / `GET .../artifacts` (一覧、READ)。
 
 ## 外部公開 (REST, 通信・改変)
@@ -162,12 +189,16 @@
   - `POST /api/hierarchy/modifications` (ORDER_MANAGE): 承認者をサーバ側で解決 (`resolveRequestApprover`)。自己改変要求のみ (要求者 = 対象)。
     Root Activity は承認不要のため要求不可 (400)。
   - `GET /api/hierarchy/modifications/{id}` (READ)、`POST .../{id}/decide` (ORDER_MANAGE、承認者本人のみ、他は 403)、
-    `POST .../{id}/apply` (ORDER_MANAGE、承認済み・Revision 一致の UPDATE/DELETE を適用)。
+    `POST .../{id}/apply` (ORDER_MANAGE、承認済み・Revision 一致の UPDATE/DELETE/CREATE_CHILD を適用)。
   - `POST /api/hierarchy/messages/{id}/acknowledge` (ORDER_MANAGE): 受信側の受領記録。未知の Message は 404、再受領は冪等に 200 (`DELIVERED`)。
 - `ModificationApplier` (core): UPDATE は閉じたパス集合 (Activity: name/description/status、Order/Task: title/description/status) のみ適用。
   DELETE は自己削除として適用する (2026-12-11。承認済み要求との紐付けで親の承認を検証。Root 削除不可・leaf のみ・他種の参照残存は拒否。
-  割り当て記録は掃除し、Message・改変要求は履歴として残す)。CREATE_CHILD・未知パスは拒否
-  (CREATE_CHILD の子定義 payload 形式が未確定のため)。適用後に revision を進め (UPDATE のみ) 要求を APPLIED 化する。
+  割り当て記録は掃除し、Message・改変要求は履歴として残す)。
+  CREATE_CHILD は子定義を JSON で newValue に格納して適用する (2026-12-19 確定):
+  `parentId` / `activityId` / `orderId` は改変対象からサーバー側で導出し、要求には含めない。親種別ごとの固定スキーマ
+  (Activity: name/type/operation、Order: title、Task: title/execPerms)。子の生成と検証は通常の作成処理と共通化し、
+  通常作成と同じ検証を通す (子 Task の Exec 付与は Order が行う)。未知パスは拒否。
+  適用後に revision を進め (UPDATE/CREATE_CHILD は改変対象の親、DELETE は行消滅) 要求を APPLIED 化する。
 - MCP の対応 tool は `message_send` / `message_list` / `message_acknowledge`、`modification_request` / `modification_get` /
   `modification_list` / `modification_decide` / `modification_apply` / `modification_revisions` (上記「外部公開 (MCP)」の権限則)。
 - 名称・説明・本文・理由のテキストは TEXT flag 時のみ運用者に返し、AI には返さない。
@@ -183,7 +214,8 @@
 - 再送は at-least-once で確定 (2026-12-10、§19 の一部)。同一 `MessageId` の二重送信は `send` が `ALREADY_EXISTS` で拒否し、
   何も書かない (内容の一致は問わない)。未受領 (QUEUED) の再読出しは `pendingFor` (受信者別・配送順) と `redeliver` (単一可否:
   未知は `NOT_FOUND`、受領済みは `WRONG_STATUS`)、確定は冪等な `acknowledge`。REST (`GET .../messages/pending`、
-  `POST .../messages/{id}/redeliver`) と MCP (`message_pending`、`message_redeliver`) に公開する。gapless seq は未確定のまま。
+  `POST .../messages/{id}/redeliver`) と MCP (`message_pending`、`message_redeliver`) に公開する。gapless seq は不要と確定 (2026-12-19)。
+  配送確認・再配送・重複排除は必要で、いずれも実装済み。
 - `ModificationManager` に履歴記録を追加 (任意の `ModificationRevisionStore`): `decide` / `markApplied` の遷移を (from, to, seq) で追記する。
 - REST: `POST /api/hierarchy/orders|tasks/{id}/dependencies` (追加) + `DELETE .../dependencies` (除去、ORDER_MANAGE) +
   `GET .../dependencies` (依存先・被依存の一覧)、`GET /api/hierarchy/modifications/{id}/revisions`。
@@ -233,11 +265,13 @@
 - Task の改変権限は確定済み (2026-12-09。Activity/Order と同型): 子は親 Task が `updateChild` で改変 (CAS 付き、付け替え不可)、
   自己改変は `updateSelf` で親の承認が必須。承認者は親 Task、トップレベル Task は所属 Order。
   適用は `ModificationApplier` の閉じたパス集合 (title/description/status)。永続化は V79 (`revision` 列)。
-- Task の子への Exec 委譲は確定済み (2026-12-09): 子の Exec は親の部分集合 (`checkTaskChildExecAssignment`) かつ Order の Domain 範囲内。
-  割り当て元は親 Task (`TASK_TO_CHILD_EXEC`) として記録し、失効は親子関係を辿って連鎖する。Task が Bind Perm (Domain/Scoped) を
-  持つことはない (Activity/Order のみ)。`createChild` の検証はこの Exec 範囲に留める。
+- Task の子への Exec 委譲: 廃止 (2026-12-19)。子 Task への Exec 付与は Order のみが行い (`ORDER_TO_OWN_TASK_EXEC`)、
+  親 Task は付与しない。子の Exec は Order の Domain 範囲内であることを検証する (`checkTaskChildExecAssignment` は廃止)。
+  Task が Bind Perm (Domain/Scoped) を持つことはない (Activity/Order のみ)。
 - `covers` は確定済み (2026-12-11): 同一 resource かつ actions 部分集合かつ付与側制約 ⊆ 要求側制約で判定する。
-  Domain / Scoped の包含関係の詳細 (割り当て規則の細部) は未確定のまま。以下「乖離・暫定」の `covers` 項に同じ。
+  Domain Bind と Scoped Bind は独立した権限集合 (2026-12-19 確定): Scoped ⊆ Domain の制約は設けず、
+  自身の Domain と Scoped の相互変換も許可しない。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する。
+  (`checkBindConsistency` は 2026-12-19 に廃止)。
 - Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V73・V74) を実装済み。
   未確定なのは値域 (status 等の暫定値) と振る舞い本体であり、永続化の仕組み自体は後続ではない。
 - Operation の種類は定義済み (`noop` / `manual` / `polling` / `reactive` / `Custom`)。`polling` は内部ポーラで駆動する。
@@ -313,7 +347,7 @@
     - 永続化は `budgets` / `budget_periods` / `budget_allocations` / `budget_reservations` /
       `cost_entries` / `budget_requests` / `budget_revisions` の7テーブル。子の消費は親に集約するが二重控除しない。
     - `Activity` に `budgetIds` を追加する。制約は Hierarchy/Permission/Budget の3本立て。
-    - Order・Task への個別予算上限の要否は未確定。
+    - Order・Task への個別予算上限は持たない (2026-12-19 確定。上限は Activity のみ)。Order・Task 単位の消費額の集計は可能とする。
     - UI は Activity 詳細の Budget タブ・Budget Graph レイヤー・コスト分析 (後続スライス)。
   - 実装スライス:
     - S1 (済): コアの値モデルと検証則 (`Budget.kt`: Money/Period/Policy/CostType、利用可能額・割当可否の純粋関数 + 試験)。
@@ -396,29 +430,31 @@
 - Bind ルール案 (§8.3): `checkBindAssignment` の分岐 (`ACTIVITY_TO_CHILD_*` / `ACTIVITY_TO_OWN_ORDER_*` / `ORDER_TO_CHILD_*` / `ORDER_TO_OWN_TASK_EXEC`) は
   全体仕様表と一致。比較演算子 `covers` (同一 resource・actions 部分集合・付与側制約 ⊆ 要求側制約) は確定ルールとして採用し、
   全検証経路 (作成・改変・委譲・standalone 付与) で強制する。
-  `TASK_TO_CHILD_EXEC` (親 Task の部分集合委譲) と `ROOT_BOOTSTRAP` (創世記録) は確定仕様として追加し、作成外の付与経路では拒否する。
-- Bind holder の一貫性 (§19): 確定・実装済み (2026-12-09)。同一ホルダーの Scoped は Domain の部分集合でなければならず、
-  Activity/Order の作成・改変時に `checkBindConsistency` で検証する。違反は `INVALID_MODIFICATION` で拒否し、何も書かない。
+  `TASK_TO_CHILD_EXEC` (親 Task の部分集合委譲) は 2026-12-19 に完全廃止 (子 Task の付与は Order のみ)。
+  `ROOT_BOOTSTRAP` (創世記録) は確定仕様として追加し、作成外の付与経路では拒否する。
+- Bind holder の一貫性 (§19): 廃止 (2026-12-19)。Domain Bind と Scoped Bind は独立した権限集合であり、
+  Scoped ⊆ Domain の制約は設けない (`checkBindConsistency` は検証から外す)。相互変換も不可。
 - 失効カスケード・上限突破不可 (§8.6): `PermissionManager.revokeDetailed` + `RevocationService` で派生連鎖失効と巻き戻し。Message・自己改変による上限突破は検証層で拒否。
 - 自己改変フロー・Revision 紐付け (§9.2〜§9.4): `ModificationRequest(expectedRevision)` + `checkModificationRevision` + `ModificationApplier`
   (閉じたパス集合のみ適用: Activity name/description/status、Order/Task title/description/status) で実装。
 
 ### 乖離・暫定 (全体仕様 §19 に対応)
 
-- Task の改変権限・Revision・子への Exec 委譲: 確定・実装済み (2026-12-09、V79、`TASK_TO_CHILD_EXEC`)。
-  残る未確定は Domain/Scoped 間の割り当て規則の詳細と、Task への Bind Perm 付与の要否 (現方針は付与しない) のみ。
+- Task の改変権限・Revision: 確定・実装済み (2026-12-09、V79)。子への Exec 委譲 (`TASK_TO_CHILD_EXEC`) は 2026-12-19 に廃止し、
+  子 Task の付与は Order のみ (Domain/Scoped の割り当て規則詳細も 2026-12-19 に独立として確定。Task への Bind Perm は付与しない)。
 - ライフサイクル: Task は確定・実装済み (2026-12-09。最新の実行イベントを反映、再実行で再開)。
   Activity / Order も確定・実装済み (2026-12-10。状態遷移表を `checkActivityStatusTransition` / `checkOrderStatusTransition` で強制)。
   Activity: ACTIVE↔SUSPENDED・→ARCHIVED (ARCHIVED は終端)。Order: OPEN→IN_PROGRESS→COMPLETED/CANCELLED・OPEN→CANCELLED (終端あり、スキップ不可)。
 - `covers`: 確定・実装済み (2026-12-11)。同一 resource・actions 部分集合・付与側制約 ⊆ 要求側制約で判定する。
-  残る未確定は Domain/Scoped 間の割り当て規則の詳細のみ。
-  加えて holder の一貫性 (Scoped ⊆ Domain) を `checkBindConsistency` で作成・改変時に強制する (2026-12-09 に確定)。
+  Domain/Scoped 間の関係は 2026-12-19 に確定: 独立した権限集合 (Scoped ⊆ Domain 制約なし、相互変換不可)。
+  holder の一貫性 (`checkBindConsistency`) は 2026-12-19 に廃止。
 - Root の初期権限の発行元: 確定・実装済み (2026-12-09)。Root に親はいないため検証対象がなく、
   作成を許可された運営者 (ORDER_MANAGE) の主張を `ROOT_BOOTSTRAP` の自己辺 (granter = target = Root) として記録する。
   発行元は最初のブートストラップ操作であり、単一 Root 制約 (§2) により後から差し替えはできない。
   自己辺の失効はカスケード均一適用により全体に及ぶ。`grant` 経路での付与は不可。
-- 権限失効の実行中 Run への反映: 確定・実装済み (2026-12-09)。巻き戻しで権限を失った Task の RUNNING の Run を CANCELLED で閉じる。
-  残る未確定は実行基盤 (exkes) 側の強制停止連携のみ (hierarchy Run は状態遷移のみで、外部プロセスの kill は行わない)。
+- 権限失効の実行中 Run への反映: 状態遷移は 2026-12-19 に確定。RUNNING は停止要求で `CANCELLING` に遷移し、
+  exkes の停止確認を経てから `CANCELLED` にする (停止確認前に CANCELLED にしない)。停止失敗は再試行と通知。
+  権限失効後は新規の権限利用を拒否する。exkes との連携実装は別途 (hierarchy Run は状態遷移のみで、外部プロセスの kill は行わない)。
 - 技術スタック: 全体仕様案の Spring Boot / React / NATS JetStream に対し、実装は Ktor / Compose Multiplatform Wasm / ai-scheduler 駆動。
   MariaDB + Flyway・OIDC・Kubernetes・OpenBao/Qorynth 方針は一致。テーブル名は `hierarchy_*` prefix 付きで §15 案を具体化 (V73・V74・V78)。
 - UI: 全体仕様 §13 の Control Center 構想に対し、現状は最小 UI + API 先行。対応付け・差分は `19-control-center-ui.md` に維持し、本書では重複させない。
@@ -427,4 +463,4 @@
   実行方式は確定・実装済み (2026-12-11。定期=poller tick、イベント=到着 push + pending pull、手動=明示実行口、常駐=なし)。
   scheduler callback 配送も確定・実装済み (2026-12-13 に確認。callback 受け口 + `SchedulePollLoop` の二経路、
   `(jobId, scheduledAt)` の永続重複排除、時間窓 (未来 5 分・遅延 24 時間) の外は拒否、シークレット未設定は 503)。
-  残る未確定は `manual` / `reactive` の振る舞い本体 (登録ハンドラの中身) のみ。
+  `manual` / `reactive` の未登録ハンドラ拒否は 2026-12-19 に確定。残る未確定は振る舞い本体 (登録ハンドラの中身) のみ。

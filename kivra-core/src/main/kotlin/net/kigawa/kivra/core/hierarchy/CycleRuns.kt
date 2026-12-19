@@ -13,7 +13,8 @@ import java.util.UUID
  * (範囲検証は空集合で通る) で、記録に失敗しても現行の cycle 動作は壊さない
  * (fail-open。呼び出し側が warn ログに留める)。
  *
- * 終了の対応: cycle の成功・失敗は Run の SUCCEEDED/FAILED、破棄は CANCELLED。
+ * 終了の対応: cycle の成功・失敗は Run の SUCCEEDED/FAILED、破棄は停止要求 (CANCELLING)。
+ * 停止完了 (CANCELLED) は exkes の停止確認後 (2026-12-19)。
  */
 interface CycleTaskLinkStore {
     fun findTaskId(currentOrderId: String): String?
@@ -100,11 +101,11 @@ class CycleTaskRecorder(
         }
     }
 
-    /** cycle 破棄の記録。集約タスクの RUNNING の Run を CANCELLED で閉じる。 */
+    /** cycle 破棄の記録。集約タスクの RUNNING の Run に停止要求を出す (RUNNING → CANCELLING)。 */
     fun cycleAbandoned(currentOrderId: String) {
         try {
             val taskId = links.findTaskId(currentOrderId)?.let(::TaskId) ?: return
-            runManager.runsOf(taskId).filter { it.status == TaskRunStatus.RUNNING }.forEach { runManager.finish(it.id, TaskRunStatus.CANCELLED) }
+            runManager.runsOf(taskId).filter { it.status == TaskRunStatus.RUNNING }.forEach { runManager.requestStop(it.id) }
         } catch (e: Exception) {
             // 記録の失敗は cycle 動作に影響させない。
         }

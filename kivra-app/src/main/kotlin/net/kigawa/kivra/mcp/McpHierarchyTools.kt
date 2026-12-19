@@ -131,7 +131,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) + if (writeEnabled) listOf(
         activityCreate(), orderCreate(), taskCreate(), messageSend(), messageAcknowledge(), messageRedeliver(),
         modificationRequest(), modificationDecide(), modificationApply(), orderDependencyAdd(), taskDependencyAdd(),
-        runStart(), runFinish(), artifactAttach(), activityOperationUpdate(), activityExecute(),
+        runStart(), runStop(), runFinish(), artifactAttach(), activityOperationUpdate(), activityExecute(),
         activityUpdate(), orderUpdate(), taskUpdate(),
         activityDelete(), orderDelete(), taskDelete(),
         orderDependencyRemove(), taskDependencyRemove(), bindingGrant(), bindingRevoke(),
@@ -1019,7 +1019,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             "from the target are removed recursively, and the affected entities lose the Exec Perms. " +
             "RUNNING runs of tasks that lose perms are closed as CANCELLED. " +
             "A Control Plane safety action, not the target's self-modification, so no parent approval is needed. " +
-            "Refuses unknown edges. Returns the revoked, stripped and cancelled_runs counts.",
+            "Refuses unknown edges. Returns the revoked, stripped and stopped_runs counts.",
         inputSchema = objectSchema(
             "granter" to entitySchema(),
             "target" to entitySchema(),
@@ -1043,7 +1043,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ToolOutcome(false, "binding revoked", buildJsonObject {
             put("revoked", result.revoked.size)
             put("stripped", result.stripped.size)
-            put("cancelled_runs", result.cancelledRuns.size)
+            put("stopped_runs", result.stoppedRuns.size)
         }, "OK")
     }
 
@@ -1235,10 +1235,35 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         }, "OK")
     }
 
+    private fun runStop() = McpTool(
+        name = "kivra_hierarchy_run_stop",
+        description = "Request a stop of a running hierarchy run. The run moves RUNNING -> CANCELLING and stays " +
+            "there until the executor confirms the stop (kivra_hierarchy_run_finish with status CANCELLED). " +
+            "Stop failure is retried and notified by the executor side.",
+        inputSchema = objectSchema(
+            "id" to buildJsonObject {
+                put("type", "string")
+                put("pattern", "^[A-Za-z0-9_\\-.]{1,64}$")
+            },
+            required = listOf("id"),
+        ),
+        scope = SCOPE_HIERARCHY_WRITE,
+        permission = Permission.ORDER_MANAGE,
+        write = true,
+    ) { _, args ->
+        args.requireOnly("id")
+        val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        when (val decision = deps.runManager.requestStop(TaskRunId(id))) {
+            is Decision.Allowed -> ToolOutcome(false, "stop requested", buildJsonObject { put("id", id) }, "OK")
+            is Decision.Refused -> ToolOutcome(true, "stop request refused", reasonCode(decision.reason.name), decision.reason.name)
+        }
+    }
+
     private fun runFinish() = McpTool(
         name = "kivra_hierarchy_run_finish",
         description = "Close a hierarchy run in a terminal status (SUCCEEDED, FAILED or CANCELLED). " +
-            "Only RUNNING runs move; closing twice is refused.",
+            "SUCCEEDED/FAILED move only from RUNNING; CANCELLED is the executor's stop confirmation and only " +
+            "moves from CANCELLING (issue kivra_hierarchy_run_stop first). Closing twice is refused.",
         inputSchema = objectSchema(
             "id" to buildJsonObject {
                 put("type", "string")

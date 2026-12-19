@@ -35,9 +35,6 @@ class ActivityManager(private val store: ActivityStore, private val bindings: Bi
             val p = checkChildProject(parent, activity.projectId)
             if (p is Decision.Refused) return p
         }
-        // holder 一貫性 (Scoped ⊆ Domain) は Root・子とも作成時に検証する (§19 Bind Perm の詳細)。
-        val c = checkBindConsistency(activity.domainExecPerms(), activity.scopedExecPerms())
-        if (c is Decision.Refused) return c
         // 実行設定の検証 (polling の intervalSeconds は 5〜3600 の整数。§19 Operation の種類)。
         val o = validateOperationConfig(activity.operation)
         if (o is Decision.Refused) return o
@@ -71,8 +68,6 @@ class ActivityManager(private val store: ActivityStore, private val bindings: Bi
         val d = canManageChildActivity(parent, current.parentId)
         if (d is Decision.Refused) return d
         if (updated.parentId != current.parentId) return refused(Refusal.NOT_PARENT_CHILD)
-        val c = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (c is Decision.Refused) return c
         val t = checkActivityStatusTransition(current.status, updated.status)
         if (t is Decision.Refused) return t
         val r = checkModificationRevision(current.revision, expectedRevision)
@@ -88,8 +83,6 @@ class ActivityManager(private val store: ActivityStore, private val bindings: Bi
     fun updateSelf(updated: Activity, expectedRevision: Long, approval: ModificationRequest?): Decision {
         val current = store.get(updated.id) ?: return refused(Refusal.NOT_FOUND)
         if (updated.parentId != current.parentId) return refused(Refusal.NOT_PARENT_CHILD)
-        val c = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (c is Decision.Refused) return c
         val t = checkActivityStatusTransition(current.status, updated.status)
         if (t is Decision.Refused) return t
         if (needsApprovalForActivitySelfModification(current)) {
@@ -179,8 +172,6 @@ class OrderManager(
         if (!order.isTopLevel) return refused(Refusal.NOT_PARENT_CHILD)
         val d = canActivityModifyOwnOrder(activity, order)
         if (d is Decision.Refused) return d
-        val c = checkBindConsistency(order.domainExecPerms(), order.scopedExecPerms())
-        if (c is Decision.Refused) return c
         store.put(order)
         bindings.recordBinding(
             EntityRef.Activity(activity.id), EntityRef.Order(order.id),
@@ -201,8 +192,6 @@ class OrderManager(
         if (d is Decision.Refused) return d
         val s = checkChildOrderSameActivity(parent, order.activityId)
         if (s is Decision.Refused) return s
-        val c = checkBindConsistency(order.domainExecPerms(), order.scopedExecPerms())
-        if (c is Decision.Refused) return c
         store.put(order)
         bindings.recordBinding(
             EntityRef.Order(parent.id), EntityRef.Order(order.id),
@@ -224,8 +213,6 @@ class OrderManager(
         if (updated.activityId != current.activityId || updated.parentId != current.parentId) {
             return refused(Refusal.NOT_SAME_ACTIVITY)
         }
-        val c = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (c is Decision.Refused) return c
         val t = checkOrderStatusTransition(current.status, updated.status)
         if (t is Decision.Refused) return t
         val r = checkModificationRevision(current.revision, expectedRevision)
@@ -240,8 +227,6 @@ class OrderManager(
         if (updated.activityId != current.activityId || updated.parentId != current.parentId) {
             return refused(Refusal.NOT_SAME_ACTIVITY)
         }
-        val c = checkBindConsistency(updated.domainExecPerms(), updated.scopedExecPerms())
-        if (c is Decision.Refused) return c
         val t = checkOrderStatusTransition(current.status, updated.status)
         if (t is Decision.Refused) return t
         val a = checkSelfApproval(
@@ -324,11 +309,9 @@ class TaskManager(
     }
 
     /**
-     * 子 Task を作成する。Exec は親 Task からの委譲であり、親の Exec の
-     * 部分集合でなければならない (2026-12-09 に確定)。Order の Domain 範囲
-     * との照合も残す (多層防御。親の Exec 自体が Order 範囲内のため、
-     * 通常は親の検証がより厳しい)。割り当て元は親 Task として記録し、
-     * 上位の失効が親子関係を辿って連鎖する (§7.6)。
+     * 子 Task を作成する。Exec の付与は Order が行う (`ORDER_TO_OWN_TASK_EXEC`、2026-12-19 に確定。
+     * `TASK_TO_CHILD_EXEC` 廃止)。親 Task の部分集合検証は廃止され、Order の Domain 範囲内のみを検証する。
+     * 親子構造の管理 (canManageChildTask) は親 Task が行う。
      */
     fun createChild(parent: Task, task: Task): Decision {
         if (store.get(parent.id) == null) return refused(Refusal.NOT_FOUND)
@@ -338,15 +321,13 @@ class TaskManager(
         if (task.orderId != parent.orderId) {
             return refused(Refusal.NOT_PARENT_CHILD)
         }
-        val t = checkTaskChildExecAssignment(parent, task.execPerms)
-        if (t is Decision.Refused) return t
         val order = orders.get(parent.orderId) ?: return refused(Refusal.NOT_FOUND)
         val b = checkBindAssignment(order, BindAssignment.ORDER_TO_OWN_TASK_EXEC, task.execPerms)
         if (b is Decision.Refused) return b
         store.put(task)
         bindings.recordBinding(
-            EntityRef.Task(parent.id), EntityRef.Task(task.id),
-            BindAssignment.TASK_TO_CHILD_EXEC, task.execPerms,
+            EntityRef.Order(order.id), EntityRef.Task(task.id),
+            BindAssignment.ORDER_TO_OWN_TASK_EXEC, task.execPerms,
         )
         return allowed()
     }

@@ -114,44 +114,53 @@ class HierarchyManagersTest {
     }
 
     @Test
-    fun `bind holder consistency is enforced on create and update`() {
+    fun `domain and scoped binds stay independent on create and update`() {
         val other = ExecPerm(ResourceRef("other"), setOf("read"))
         val mgr = ActivityManager(InMemoryActivityStore())
-        // Scoped が Domain を超えた Activity は作れない (Root も子も同じ)
-        val badRoot = activity("bad").copy(scopedBindPerms = setOf(ScopedBindPerm(setOf(other))))
-        assertEquals(refused(Refusal.INVALID_MODIFICATION), mgr.create(badRoot))
-        assertEquals(null, mgr.get(ActivityId("bad")))
         assertEquals(allowed(), mgr.create(activity("root")))
-        val badChild = activity("bad", parent = "root").copy(scopedBindPerms = setOf(ScopedBindPerm(setOf(other))))
-        assertEquals(refused(Refusal.INVALID_MODIFICATION), mgr.create(badChild))
-        // 改変で Scoped を Domain 外に広げることも不可
+        // Domain と Scoped は独立 (2026-12-19)。Scoped のみ・Domain 外の Scoped も作れる。
+        val scopedOnlyChild = activity("scoped", parent = "root").copy(
+            domainBindPerms = emptySet(),
+            scopedBindPerms = setOf(ScopedBindPerm(setOf(other))),
+        )
+        assertEquals(allowed(), mgr.create(scopedOnlyChild))
+        assertEquals(setOf(ScopedBindPerm(setOf(other))), mgr.get(ActivityId("scoped"))?.scopedBindPerms)
+
+        val scopedOnlyChild2 = activity("child", parent = "root").copy(
+            domainBindPerms = emptySet(),
+            scopedBindPerms = setOf(ScopedBindPerm(setOf(other))),
+        )
+        assertEquals(allowed(), mgr.create(scopedOnlyChild2))
+
+        // 改変で Scoped を Domain 外に広げることもできる (独立集合のため)
         assertEquals(allowed(), mgr.create(activity("ok", parent = "root")))
         val widened = mgr.get(ActivityId("ok"))!!.copy(scopedBindPerms = setOf(ScopedBindPerm(setOf(other))))
         assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
+            allowed(),
             mgr.updateChild(ActivityId("root"), widened, expectedRevision = 0),
         )
         assertEquals(
-            setOf(ScopedBindPerm(setOf(read, write))),
+            setOf(ScopedBindPerm(setOf(other))),
             mgr.get(ActivityId("ok"))?.scopedBindPerms,
-            "the refused update leaves the row untouched",
         )
 
-        // Order の作成・改変も同じ
+        // Order の作成・改変も同じ (独立)
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val amgr = ActivityManager(activities)
         val omgr = OrderManager(activities, orders)
         assertEquals(allowed(), amgr.create(activity("root")))
         val root = activities.get(ActivityId("root"))!!
-        val badOrder = order("bad", "root").copy(scopedBindPerms = setOf(ScopedBindPerm(setOf(other))))
-        assertEquals(refused(Refusal.INVALID_MODIFICATION), omgr.createTopLevel(root, badOrder))
-        assertEquals(null, orders.get(OrderId("bad")))
+        val scopedOrder = order("scoped-o", "root").copy(
+            domainBindPerms = emptySet(),
+            scopedBindPerms = setOf(ScopedBindPerm(setOf(other))),
+        )
+        assertEquals(allowed(), omgr.createTopLevel(root, scopedOrder))
         assertEquals(allowed(), omgr.createTopLevel(root, order("o", "root")))
         assertEquals(allowed(), omgr.createChild(orders.get(OrderId("o"))!!, order("c", "root", parent = "o")))
         val widenedChild = orders.get(OrderId("c"))!!.copy(scopedBindPerms = setOf(ScopedBindPerm(setOf(other))))
         assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
+            allowed(),
             omgr.updateChild(OrderId("o"), widenedChild, expectedRevision = 0),
         )
     }

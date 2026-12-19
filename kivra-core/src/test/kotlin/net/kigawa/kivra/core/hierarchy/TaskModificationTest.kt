@@ -177,8 +177,9 @@ class TaskModificationTest {
     }
 
     @Test
-    fun `child exec must stay within parent exec`() {
+    fun `child exec stays within the order domain and is granted by the order`() {
         val write = ExecPerm(ResourceRef("repo"), setOf("write"))
+        val other = ExecPerm(ResourceRef("other"), setOf("read"))
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val tasks = InMemoryTaskStore()
@@ -194,27 +195,28 @@ class TaskModificationTest {
         val mgr = TaskManager(orders, tasks, bindings)
         assertEquals(allowed(), mgr.create(orders.get(OrderId("o"))!!, task("t", "o")))
 
-        // 親 (read のみ) の範囲を超えた子は、Order の範囲内でも不可
-        val over = task("over", "o", parent = "t").copy(execPerms = setOf(read, write))
+        // 親 Task の Exec (read のみ) を超えても、Order の Domain 範囲内なら可
+        // (2026-12-19: TASK_TO_CHILD_EXEC 廃止。付与者は Order)。
+        val beyond = task("beyond", "o", parent = "t").copy(execPerms = setOf(read, write))
+        assertEquals(allowed(), mgr.createChild(tasks.get(TaskId("t"))!!, beyond))
+        val recorded = bindings.byTarget(EntityRef.Task(TaskId("beyond")))
+        assertEquals(1, recorded.size)
+        assertEquals(BindAssignment.ORDER_TO_OWN_TASK_EXEC, recorded[0].assignment)
+        assertEquals(EntityRef.Order(OrderId("o")), recorded[0].granter)
+        assertEquals(setOf(read, write), recorded[0].perms)
+
+        // Order の Domain 範囲外は拒否される
+        val over = task("over", "o", parent = "t").copy(execPerms = setOf(read, other))
         assertEquals(
             refused(Refusal.EXCEEDS_HELD_PERMS),
             mgr.createChild(tasks.get(TaskId("t"))!!, over),
         )
         assertNull(tasks.get(TaskId("over")))
         assertTrue(bindings.byTarget(EntityRef.Task(TaskId("over"))).isEmpty())
-
-        // 部分集合は可。割り当て元は親 Task として記録される
-        val sub = task("sub", "o", parent = "t")
-        assertEquals(allowed(), mgr.createChild(tasks.get(TaskId("t"))!!, sub))
-        val recorded = bindings.byTarget(EntityRef.Task(TaskId("sub")))
-        assertEquals(1, recorded.size)
-        assertEquals(BindAssignment.TASK_TO_CHILD_EXEC, recorded[0].assignment)
-        assertEquals(EntityRef.Task(TaskId("t")), recorded[0].granter)
-        assertEquals(setOf(read), recorded[0].perms)
     }
 
     @Test
-    fun `revocation cascades from order through parent to child`() {
+    fun `revocation of the order grant strips only that task`() {
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val tasks = InMemoryTaskStore()
@@ -228,19 +230,26 @@ class TaskModificationTest {
         assertEquals(allowed(), mgr.createChild(tasks.get(TaskId("t"))!!, task("c", "o", parent = "t")))
         val service = RevocationService(permissions, activities, orders, tasks)
 
+        // 子 Task の付与は Order が直接行う (2026-12-19: TASK_TO_CHILD_EXEC 廃止)。
+        // 親 Task を経る連鎖は無く、Order->t の失効は t だけに留まる。
         val result = service.revoke(EntityRef.Order(OrderId("o")), EntityRef.Task(TaskId("t")))
-        assertEquals(2, result.revoked.size, "the order grant and the parent-to-child delegation both go")
-        assertTrue(result.stripped.contains(EntityRef.Task(TaskId("t"))))
-        assertTrue(result.stripped.contains(EntityRef.Task(TaskId("c"))))
+        assertEquals(1, result.revoked.size, "only the order->t edge goes")
+        assertEquals(listOf(EntityRef.Task(TaskId("t"))), result.stripped)
         assertEquals(emptySet(), tasks.get(TaskId("t"))?.execPerms)
-        assertEquals(emptySet(), tasks.get(TaskId("c"))?.execPerms)
+        assertEquals(setOf(read), tasks.get(TaskId("c"))?.execPerms, "the child keeps its own order grant")
         assertEquals(1, tasks.get(TaskId("t"))?.revision)
-        assertEquals(1, tasks.get(TaskId("c"))?.revision)
-        assertTrue(bindings.byTarget(EntityRef.Task(TaskId("c"))).isEmpty())
+        assertEquals(0, tasks.get(TaskId("c"))?.revision)
+        assertTrue(bindings.byTarget(EntityRef.Task(TaskId("t"))).isEmpty())
+        assertEquals(1, bindings.byTarget(EntityRef.Task(TaskId("c"))).size)
+
+        // 子も Order から失効させれば、そちらも消える。
+        val second = service.revoke(EntityRef.Order(OrderId("o")), EntityRef.Task(TaskId("c")))
+        assertEquals(1, second.revoked.size)
+        assertEquals(emptySet(), tasks.get(TaskId("c"))?.execPerms)
     }
 
     @Test
-    fun `revocation cancels running runs of stripped tasks`() {
+    fun `revocation requests a stop of running runs of stripped tasks`() {
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val tasks = InMemoryTaskStore()
@@ -260,12 +269,23 @@ class TaskModificationTest {
         val doneChild = assertNotNull(runMgr.start(TaskId("c")))
         assertEquals(allowed(), runMgr.finish(doneChild.id, TaskRunStatus.SUCCEEDED))
 
+        // Order->t の失効は t だけを剥がす (子は Order からの直接付与)。
         val result = service.revoke(EntityRef.Order(OrderId("o")), EntityRef.Task(TaskId("t")))
-        assertEquals(2, result.revoked.size)
-        assertEquals(setOf(runningParent.id, runningChild.id), result.cancelledRuns.toSet())
-        assertEquals(TaskRunStatus.CANCELLED, runMgr.get(runningParent.id)?.status)
-        assertEquals(TaskRunStatus.CANCELLED, runMgr.get(runningChild.id)?.status)
+        assertEquals(1, result.revoked.size)
+        assertEquals(setOf(runningParent.id), result.stoppedRuns.toSet())
+        // 停止要求のみ。停止完了 (CANCELLED) は exkes の停止確認後 (2026-12-19)。
+        assertEquals(TaskRunStatus.CANCELLING, runMgr.get(runningParent.id)?.status)
+        assertEquals(TaskRunStatus.RUNNING, runMgr.get(runningChild.id)?.status, "the child keeps its grant")
         assertEquals(TaskRunStatus.SUCCEEDED, runMgr.get(doneChild.id)?.status, "finished runs are untouched")
+
+        // exkes の停止確認が来れば CANCELLED に確定する。
+        assertEquals(allowed(), runMgr.finish(runningParent.id, TaskRunStatus.CANCELLED))
+        assertEquals(TaskRunStatus.CANCELLED, runMgr.get(runningParent.id)?.status)
+
+        // 子の付与も失効すれば、子の実行中 Run も停止要求される。
+        val second = service.revoke(EntityRef.Order(OrderId("o")), EntityRef.Task(TaskId("c")))
+        assertEquals(setOf(runningChild.id), second.stoppedRuns.toSet())
+        assertEquals(TaskRunStatus.CANCELLING, runMgr.get(runningChild.id)?.status)
     }
 
     @Test
@@ -282,12 +302,14 @@ class TaskModificationTest {
 
         val result = service.revoke(EntityRef.Order(OrderId("o")), EntityRef.Task(TaskId("t")))
         assertTrue(result.revoked.isEmpty(), "nothing was recorded, nothing is revoked")
-        assertTrue(result.cancelledRuns.isEmpty())
+        assertTrue(result.stoppedRuns.isEmpty())
         assertTrue(runMgr.runsOf(TaskId("t")).isEmpty())
     }
 
     @Test
-    fun `revoking only the parent delegation keeps the order grant`() {
+    fun `a task is never a granter so a task-to-task revoke changes nothing`() {
+        // 2026-12-19: TASK_TO_CHILD_EXEC 廃止。Task は付与者にならないため、
+        // Task -> Task の辺は存在せず、失効も何も消えない (fail-closed: 何も書かない)。
         val activities = InMemoryActivityStore()
         val orders = InMemoryOrderStore()
         val tasks = InMemoryTaskStore()
@@ -302,11 +324,11 @@ class TaskModificationTest {
         val service = RevocationService(permissions, activities, orders, tasks)
 
         val result = service.revoke(EntityRef.Task(TaskId("t")), EntityRef.Task(TaskId("c")))
-        assertEquals(1, result.revoked.size)
-        assertEquals(listOf(EntityRef.Task(TaskId("c"))), result.stripped)
+        assertTrue(result.revoked.isEmpty(), "no edge has a task as its granter")
+        assertTrue(result.stripped.isEmpty())
         assertEquals(setOf(read), tasks.get(TaskId("t"))?.execPerms, "the parent keeps its own grant")
         assertEquals(0, tasks.get(TaskId("t"))?.revision)
-        assertEquals(emptySet(), tasks.get(TaskId("c"))?.execPerms)
+        assertEquals(setOf(read), tasks.get(TaskId("c"))?.execPerms, "the child keeps its order grant")
     }
 
     @Test

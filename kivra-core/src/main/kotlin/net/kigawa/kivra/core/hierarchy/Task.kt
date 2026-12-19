@@ -8,8 +8,8 @@ import java.time.Instant
  * Task は外部リソースに対する実際の操作を担当し、Exec Perm のみを持つ (Bind Perm は持たない)。
  * 子 Task の改変は親 Task が行い、Task の自己改変には例外なく親の承認が
  * 必要 (2026-12-09 に確定。Activity/Order と同型。承認者は親 Task、
- * トップレベル Task は所属 Order)。親 Task は自分の Exec の部分集合を
- * 子 Task に委譲できる (`TASK_TO_CHILD_EXEC`)。
+ * トップレベル Task は所属 Order)。子 Task への Exec 付与は Order が行う
+ * (`ORDER_TO_OWN_TASK_EXEC`。`TASK_TO_CHILD_EXEC` は 2026-12-19 に廃止)。
  */
 enum class TaskStatus { PENDING, RUNNING, COMPLETED, FAILED, CANCELLED }
 
@@ -30,7 +30,7 @@ data class Task(
 }
 
 /** Task の個別実行 (§1 Run)。実行履歴の最小形。 */
-enum class TaskRunStatus { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED }
+enum class TaskRunStatus { PENDING, RUNNING, CANCELLING, SUCCEEDED, FAILED, CANCELLED }
 
 data class TaskRun(
     val id: TaskRunId,

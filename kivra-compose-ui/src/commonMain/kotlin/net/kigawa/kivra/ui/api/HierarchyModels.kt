@@ -117,7 +117,7 @@ data class ApiHierarchyBinding(
 data class ApiHierarchyRevokeResult(
     val revoked: Int = 0,
     val stripped: List<ApiHierarchyEntityRef> = emptyList(),
-    val cancelledRuns: List<String> = emptyList(),
+    val stoppedRuns: List<String> = emptyList(),
 )
 
 /** Hierarchy 受領応答 (server `HierarchyAckResponse`)。 */

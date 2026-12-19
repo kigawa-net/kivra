@@ -187,6 +187,7 @@ class RolesCoverageArchitectureTest {
         "GET /api/hierarchy/modifications/{id}/revisions" to Permission.READ,
         "POST /api/hierarchy/tasks/{id}/runs" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/tasks/{id}/runs" to Permission.READ,
+        "POST /api/hierarchy/runs/{id}/stop" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/runs/{id}/finish" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/runs/{id}/artifacts" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/runs/{id}/artifacts" to Permission.READ,
@@ -356,6 +357,7 @@ class RolesCoverageArchitectureTest {
         "kivra_hierarchy_modification_decide" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_modification_apply" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_run_start" to Permission.ORDER_MANAGE,
+        "kivra_hierarchy_run_stop" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_run_list" to Permission.READ,
         "kivra_hierarchy_run_finish" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_artifact_attach" to Permission.ORDER_MANAGE,
@@ -439,7 +441,7 @@ class RolesCoverageArchitectureTest {
         // The thirty-one hierarchy handlers each resolve the Task API identity once.
         "routes/HierarchyRoutes.kt" to 31,
         // The five run/artifact handlers each resolve the Task API identity once.
-        "routes/HierarchyRunRoutes.kt" to 5,
+        "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.
         "routes/HierarchyBudgetRoutes.kt" to 14,
         "routes/OperationApiRoutes.kt" to 1,

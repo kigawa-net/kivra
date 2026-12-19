@@ -115,26 +115,29 @@ class HierarchyRulesTest {
     }
 
     @Test
-    fun `bind holder consistency needs scoped within domain`() {
-        assertEquals(allowed(), checkBindConsistency(setOf(read), setOf(read)))
-        assertEquals(allowed(), checkBindConsistency(setOf(read), emptySet()))
-        assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
-            checkBindConsistency(emptySet(), setOf(read)),
-            "scoped without domain coverage cannot exist",
+    fun `domain and scoped binds are independent sets`() {
+        // Domain と Scoped は独立した権限集合 (2026-12-19 確定)。Scoped ⊆ Domain の制約は無い。
+        // Scoped のみを持つ Activity は作成できる。自身の Domain と Scoped の相互変換は
+        // 型で分離されており、経路自体が無い (Domain -> Scoped / Scoped -> Domain とも不可)。
+        val activities = InMemoryActivityStore()
+        val mgr = ActivityManager(activities, InMemoryBindingStore())
+        assertEquals(allowed(), mgr.create(activity("root")))
+
+        val scopedOnly = activity("scoped-only", parent = "root").copy(
+            domainBindPerms = emptySet(),
+            scopedBindPerms = setOf(ScopedBindPerm(setOf(read))),
         )
-        assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
-            checkBindConsistency(setOf(read), setOf(ExecPerm(ResourceRef("other"), setOf("read")))),
-            "a different resource is not covered",
+        assertEquals(allowed(), mgr.create(scopedOnly), "scoped without domain is a valid independent set")
+        assertEquals(setOf(read), activities.get(ActivityId("scoped-only"))?.scopedExecPerms())
+
+        // Domain のみ・Scoped のみ・両方、いずれも独立して保持できる。
+        val domainOnly = activity("domain-only", parent = "root").copy(
+            domainBindPerms = setOf(DomainBindPerm(setOf(write))),
+            scopedBindPerms = emptySet(),
         )
-        // 制約: Domain の制約を外した Scoped は権限の拡大であり不可
-        val constrained = ExecPerm(ResourceRef("repo"), setOf("read"), setOf("prod"))
-        assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
-            checkBindConsistency(setOf(constrained), setOf(read)),
-        )
-        assertEquals(allowed(), checkBindConsistency(setOf(constrained), setOf(constrained)))
+        assertEquals(allowed(), mgr.create(domainOnly))
+        assertEquals(setOf(write), activities.get(ActivityId("domain-only"))?.domainExecPerms())
+        assertEquals(emptySet(), activities.get(ActivityId("domain-only"))?.scopedExecPerms())
     }
 
     @Test
@@ -199,11 +202,7 @@ class HierarchyRulesTest {
             allowed(),
             checkBindAssignment(parentOrder, BindAssignment.ORDER_TO_OWN_TASK_EXEC, setOf(read, write, delete)),
         )
-        // Task 委譲と Root 創世は grant 経路では扱えない (専用経路のみ)
-        assertEquals(
-            refused(Refusal.INVALID_MODIFICATION),
-            checkBindAssignment(granter, BindAssignment.TASK_TO_CHILD_EXEC, setOf(read)),
-        )
+        // Root 創世は grant 経路では扱えない (専用経路のみ)。TASK_TO_CHILD_EXEC は 2026-12-19 に廃止。
         assertEquals(
             refused(Refusal.INVALID_MODIFICATION),
             checkBindAssignment(granter, BindAssignment.ROOT_BOOTSTRAP, setOf(read)),

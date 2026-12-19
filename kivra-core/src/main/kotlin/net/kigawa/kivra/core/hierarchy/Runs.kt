@@ -68,15 +68,31 @@ class TaskRunManager(
     }
 
     /**
-     * 実行を終端状態で閉じる。RUNNING からのみ遷移し、それ以外は拒否する
-     * (二重完了・未開始の完了を防ぐ)。Task は実行結果に対応する状態に進む。
+     * 停止要求 (2026-12-19 確定)。RUNNING → CANCELLING。停止要求と停止完了を区別する:
+     * exkes の停止確認 ([finish] の CANCELLED) が来て初めて CANCELLED になる。
+     * 確認前に CANCELLED にしない。停止失敗は CANCELLING のまま再試行・通知 (exkes 側)。
+     */
+    fun requestStop(runId: TaskRunId): Decision {
+        val current = runs.get(runId) ?: return refused(Refusal.NOT_FOUND)
+        if (current.status != TaskRunStatus.RUNNING) return refused(Refusal.WRONG_STATUS)
+        runs.put(current.copy(status = TaskRunStatus.CANCELLING))
+        return allowed()
+    }
+
+    /**
+     * 実行を終端状態で閉じる。SUCCEEDED / FAILED は RUNNING からのみ、
+     * CANCELLED は停止確認として CANCELLING からのみ遷移する
+     * (2026-12-19: 停止要求と停止完了を区別。確認前に CANCELLED にしない)。
+     * それ以外は拒否する (二重完了・未開始の完了・未要求の停止確認を防ぐ)。
+     * Task は実行結果に対応する状態に進む。
      */
     fun finish(runId: TaskRunId, status: TaskRunStatus): Decision {
         require(status == TaskRunStatus.SUCCEEDED || status == TaskRunStatus.FAILED || status == TaskRunStatus.CANCELLED) {
             "finish needs a terminal status"
         }
         val current = runs.get(runId) ?: return refused(Refusal.NOT_FOUND)
-        if (current.status != TaskRunStatus.RUNNING) return refused(Refusal.WRONG_STATUS)
+        val from = if (status == TaskRunStatus.CANCELLED) TaskRunStatus.CANCELLING else TaskRunStatus.RUNNING
+        if (current.status != from) return refused(Refusal.WRONG_STATUS)
         runs.put(current.copy(status = status))
         tasks.get(current.taskId)?.let { task ->
             tasks.put(task.copy(status = status.toTaskStatus(), revision = task.revision + 1))
@@ -87,6 +103,8 @@ class TaskRunManager(
     private fun TaskRunStatus.toTaskStatus(): TaskStatus = when (this) {
         TaskRunStatus.PENDING -> TaskStatus.PENDING
         TaskRunStatus.RUNNING -> TaskStatus.RUNNING
+        // 停止要求中も実行はまだ生きている (停止確認前)。Task は RUNNING のまま。
+        TaskRunStatus.CANCELLING -> TaskStatus.RUNNING
         TaskRunStatus.SUCCEEDED -> TaskStatus.COMPLETED
         TaskRunStatus.FAILED -> TaskStatus.FAILED
         TaskRunStatus.CANCELLED -> TaskStatus.CANCELLED

@@ -201,8 +201,6 @@ enum class BindAssignment {
     ORDER_TO_CHILD_DOMAIN,
     ORDER_TO_CHILD_SCOPED,
     ORDER_TO_OWN_TASK_EXEC,
-    /** 親 Task から子 Task への Exec 委譲 (2026-12-09 に確定。親の Exec の部分集合のみ)。 */
-    TASK_TO_CHILD_EXEC,
     /**
      * Root の初期権限の創世記録 (2026-12-09 に確定)。Root には親がいないため、
      * 作成時に運営者が主張した権限集合を granter = target = Root で残す。
@@ -214,6 +212,8 @@ enum class BindAssignment {
 /**
  * §7.3 の割り当て表に従い、付与者の保持範囲で [requested] を割り当て可能か検証する。
  * 範囲超過は拒否 (§7.6)。Domain -> Scoped の生成は不可 (別 API を持たないため検証対象外)。
+ * Domain Bind と Scoped Bind は独立した権限集合 (2026-12-19 確定)。
+ * 付与種別ごとに、付与者がその種別の集合 (Domain 付与は Domain、Scoped 付与は Scoped) を保持していることを検証する。
  */
 fun checkBindAssignment(
     granter: BindPermHolder,
@@ -230,33 +230,14 @@ fun checkBindAssignment(
         BindAssignment.ORDER_TO_CHILD_SCOPED,
         -> granter.scopedExecPerms()
         BindAssignment.ORDER_TO_OWN_TASK_EXEC -> granter.domainExecPerms()
-        // Task は BindPermHolder ではないため、この割り当ては Task 専用の
-        // checkTaskChildExecAssignment で検証する。ここに来たら呼び出し誤り。
+        // Task は BindPermHolder ではないため、子 Task の Exec 付与は Order が
+        // ORDER_TO_OWN_TASK_EXEC で行う (TASK_TO_CHILD_EXEC は 2026-12-19 に廃止)。
         // Root の創世記録も付与には使えない (作成経路が直接記録する)。
-        BindAssignment.TASK_TO_CHILD_EXEC,
         BindAssignment.ROOT_BOOTSTRAP,
         -> return refused(Refusal.INVALID_MODIFICATION)
     }
     return if (covers(source, requested)) allowed() else refused(Refusal.EXCEEDS_HELD_PERMS)
 }
-
-/**
- * Bind holder の一貫性 (2026-12-09 に確定。§19 Bind Perm の詳細)。
- * 同一ホルダーの Scoped は Domain の部分集合でなければならない ([covers] 判定)。
- * 子に引き継げる権限は、自身の管理領域で扱える範囲を超えられない。
- * Domain から Scoped を生成する変換は引き続き持たない (型で分離)。
- */
-fun checkBindConsistency(domainExecs: Set<ExecPerm>, scopedExecs: Set<ExecPerm>): Decision =
-    if (covers(domainExecs, scopedExecs)) allowed() else refused(Refusal.INVALID_MODIFICATION)
-
-/**
- * 親 Task から子 Task への Exec 委譲の検証 (2026-12-09 に確定)。
- * 子の Exec は親の Exec の部分集合でなければならない ([covers])。
- * 親の Exec 自体は Order の Domain 範囲内で付与され、失効は親子関係を
- * 辿って連鎖するため、上位の権限を超えた委譲は起きない (§7.6)。
- */
-fun checkTaskChildExecAssignment(parent: Task, requested: Set<ExecPerm>): Decision =
-    if (covers(parent.execPerms, requested)) allowed() else refused(Refusal.EXCEEDS_HELD_PERMS)
 
 // ---- §8.3 Revision 検証 ----
 

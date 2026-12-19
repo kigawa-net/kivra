@@ -43,8 +43,9 @@ class PlanManagerTest {
     }
 
     private fun inviteAndJoin(planId: PlanId, activity: ActivityId): Planner {
-        assertEquals(Decision.Allowed, manager.invite(planId, activity, EntityRef.Activity(creator)))
-        val invitation = manager.invitationsOf(planId).first { it.activityId == activity }
+        val result = manager.invite(planId, activity, EntityRef.Activity(creator))
+        val invitation = assertIs<PlanInvitationResult.Created>(result).invitation
+        assertEquals(activity, invitation.activityId)
         assertEquals(Decision.Allowed, manager.acceptInvitation(invitation.id))
         return manager.plannersOf(planId).first { it.activityId == activity }
     }
@@ -96,7 +97,7 @@ class PlanManagerTest {
         val plan = createPlan()
         inviteAndJoin(plan.id, backend)
         assertEquals(
-            Decision.Refused(Refusal.ALREADY_EXISTS),
+            PlanInvitationResult.Refused(Refusal.ALREADY_EXISTS),
             manager.invite(plan.id, backend, EntityRef.Activity(creator)),
         )
     }

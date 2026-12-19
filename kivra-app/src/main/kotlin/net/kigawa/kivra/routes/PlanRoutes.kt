@@ -25,6 +25,7 @@ import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
 import net.kigawa.kivra.core.plan.PlanInvitationId
 import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.PlanMessage
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
 import net.kigawa.kivra.core.plan.PlanRevisionResult
@@ -152,6 +153,25 @@ data class PlanProjectRevisionJson(
 )
 
 @Serializable
+data class PlanMessageJson(
+    val id: String,
+    val planId: String,
+    val senderPlannerId: String,
+    /** null はその Plan の Planner 全員への共有 (Discussion は基本全員に見える)。 */
+    val recipientPlannerId: String? = null,
+    val content: String,
+    val createdAt: String,
+)
+
+/** 議論の送信 (server `PlanManager.sendMessage`)。recipientPlannerId は省略で全 Planner 共有。 */
+@Serializable
+data class SendPlanMessageRequest(
+    val senderPlannerId: String,
+    val recipientPlannerId: String? = null,
+    val content: String,
+)
+
+@Serializable
 data class CreatePlanRequest(
     val type: String,
     val createdBy: String,
@@ -267,6 +287,15 @@ private fun PlanInvitation.toJson(): PlanInvitationJson {
         createdAt = createdAt.toString(),
     )
 }
+
+private fun PlanMessage.toJson(): PlanMessageJson = PlanMessageJson(
+    id = id.value,
+    planId = planId.value,
+    senderPlannerId = senderPlannerId.value,
+    recipientPlannerId = recipientPlannerId?.value,
+    content = content,
+    createdAt = createdAt.toString(),
+)
 
 private fun PlanRevision.toJson(): PlanRevisionJson = PlanRevisionJson(
     id = id.value,
@@ -424,12 +453,10 @@ internal fun Route.configurePlanRoutes(
         }
         val invitedBy = body.invitedByActivityId?.let { runCatching { ActivityId(it) }.getOrNull() }
             ?: plan.createdBy
-        when (val decision = plans.invite(planId, activityId, EntityRef.Activity(invitedBy))) {
-            is Decision.Allowed -> call.respond(
-                HttpStatusCode.Created,
-                plans.invitationsOf(planId).last().toJson(),
-            )
-            is Decision.Refused -> call.refuse(decision.reason)
+        when (val result = plans.invite(planId, activityId, EntityRef.Activity(invitedBy))) {
+            is net.kigawa.kivra.core.plan.PlanInvitationResult.Created ->
+                call.respond(HttpStatusCode.Created, result.invitation.toJson())
+            is net.kigawa.kivra.core.plan.PlanInvitationResult.Refused -> call.refuse(result.reason)
         }
     }
 
@@ -508,6 +535,36 @@ internal fun Route.configurePlanRoutes(
         when (result) {
             is PlanRevisionResult.Created -> call.respond(HttpStatusCode.Created, result.revision.toJson())
             is PlanRevisionResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    /** Plan 内の議論 (Discussion)。確定後も読める (履歴)。 */
+    get("/api/plans/{id}/messages") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_messages")) return@get
+        val planId = call.planId()
+        if (plans.get(planId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plans.messagesOf(planId).map { it.toJson() })
+    }
+
+    /** 議論への書き込み。送信者は書き込める状態の Planner で、確定後の計画には書けない (§11, docs/design/22)。 */
+    post("/api/plans/{id}/messages") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_message_send")) return@post
+        val planId = call.planId()
+        val body = call.receive<SendPlanMessageRequest>()
+        when (
+            val result = plans.sendMessage(
+                planId = planId,
+                senderPlannerId = PlannerId(body.senderPlannerId),
+                content = body.content,
+                recipientPlannerId = body.recipientPlannerId?.let(::PlannerId),
+            )
+        ) {
+            is net.kigawa.kivra.core.plan.PlanMessageResult.Created ->
+                call.respond(HttpStatusCode.Created, result.message.toJson())
+            is net.kigawa.kivra.core.plan.PlanMessageResult.Refused -> call.refuse(result.reason)
         }
     }
 

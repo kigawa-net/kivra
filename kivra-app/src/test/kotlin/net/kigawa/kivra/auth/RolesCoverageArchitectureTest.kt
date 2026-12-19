@@ -205,6 +205,8 @@ class RolesCoverageArchitectureTest {
         "POST /api/plans/{id}/planners/{plannerId}/remove" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/revisions" to Permission.ORDER_MANAGE,
         "GET /api/plans/{id}/revisions" to Permission.READ,
+        "GET /api/plans/{id}/messages" to Permission.READ,
+        "POST /api/plans/{id}/messages" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/review" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/finalize" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/apply" to Permission.ORDER_MANAGE,

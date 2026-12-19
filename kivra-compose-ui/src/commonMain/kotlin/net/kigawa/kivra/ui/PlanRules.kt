@@ -60,6 +60,14 @@ fun planActions(status: String): List<PlanAction> {
     return if (canInvitePlan(status)) listOf(PlanAction.INVITE) + base else base
 }
 
+/** 議論に書き込める Plan の状態 (サーバ `canDiscuss` と同じ)。確定後は読み取りだけ。 */
+fun canDiscuss(status: String): Boolean =
+    status == "INVITING" || status == "PLANNING" || status == "REVIEWING" || status == "SUSPENDED"
+
+/** 議論に参加できる Planner の状態 (サーバ `canSpeakInDiscussion` と同じ)。SUSPENDED も発言はできる。 */
+fun canSpeakInDiscussion(status: String): Boolean =
+    status == "ACTIVE" || status == "THINKING" || status == "WAITING" || status == "SUSPENDED"
+
 /** Revision の提案フォームを出せるか (サーバ `PlanManager.addRevision` と同じ)。 */
 fun canProposeRevision(status: String): Boolean = status == "PLANNING" || status == "REVIEWING"
 

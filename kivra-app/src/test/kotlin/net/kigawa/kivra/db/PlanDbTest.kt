@@ -49,6 +49,7 @@ class PlanDbTest {
         projects = DbProjectStore(db.database),
         clock = clock,
         newProjectId = { projectIds.removeFirst() },
+        messages = DbPlanMessageStore(db.database),
     )
 
     private fun activity(id: String): Activity = Activity(
@@ -91,8 +92,7 @@ class PlanDbTest {
         ).plan
         assertEquals(PlanStatus.CREATED, plans.get(created.id)?.status)
 
-        assertEquals(
-            net.kigawa.kivra.core.hierarchy.Decision.Allowed,
+        assertIs<net.kigawa.kivra.core.plan.PlanInvitationResult.Created>(
             plans.invite(created.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator"))),
         )
         val invitation = assertNotNull(plans.invitationsOf(created.id).singleOrNull())
@@ -110,6 +110,44 @@ class PlanDbTest {
         assertEquals("初版の合意", loaded.rationale)
         assertEquals(planner.id, loaded.createdBy)
         assertEquals(revision.id, plans.get(created.id)?.activeRevisionId)
+    }
+
+    @Test
+    fun `discussion messages round trip through V85`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        val created = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", ""),
+        ).plan
+        plans.invite(created.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.acceptInvitation(plans.invitationsOf(created.id).single().id)
+        val planner = plans.plannersOf(created.id).single()
+
+        val shared = assertIs<net.kigawa.kivra.core.plan.PlanMessageResult.Created>(
+            plans.sendMessage(created.id, planner.id, "OIDC を中心にしたい"),
+        ).message
+        val direct = assertIs<net.kigawa.kivra.core.plan.PlanMessageResult.Created>(
+            plans.sendMessage(created.id, planner.id, "親は Security が良い", planner.id),
+        ).message
+
+        val loaded = DbPlanMessageStore(db.database).ofPlan(created.id)
+        // 履歴保持 (§7.2)。順序は (createdAt, id) 昇順 (docs/design/22)。同じ時刻は id で決まる。
+        assertEquals(
+            listOf(shared.id.value, direct.id.value).sorted(),
+            loaded.map { it.id.value }.sorted(),
+        )
+        assertEquals(
+            mapOf(shared.id.value to "OIDC を中心にしたい", direct.id.value to "親は Security が良い"),
+            loaded.associate { it.id.value to it.content },
+        )
+        val sharedRow = loaded.first { it.id == shared.id }
+        val directRow = loaded.first { it.id == direct.id }
+        assertEquals(null, sharedRow.recipientPlannerId)
+        assertEquals(planner.id, directRow.recipientPlannerId)
+        assertTrue(sharedRow.createdAt <= directRow.createdAt)
     }
 
     @Test

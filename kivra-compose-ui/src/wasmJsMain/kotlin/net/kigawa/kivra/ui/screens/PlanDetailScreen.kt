@@ -40,11 +40,14 @@ import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiPlan
 import net.kigawa.kivra.ui.api.ApiPlanDefinition
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
+import net.kigawa.kivra.ui.api.ApiPlanMessage
 import net.kigawa.kivra.ui.api.ApiPlanPlanner
 import net.kigawa.kivra.ui.api.ApiPlanProject
 import net.kigawa.kivra.ui.api.ApiPlanProjectRevision
 import net.kigawa.kivra.ui.api.ApiPlanRevision
+import net.kigawa.kivra.ui.canDiscuss
 import net.kigawa.kivra.ui.canInvitePlan
+import net.kigawa.kivra.ui.canSpeakInDiscussion
 import net.kigawa.kivra.ui.canProposeRevision
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planActionLabel
@@ -55,7 +58,7 @@ import net.kigawa.kivra.ui.planTypeLabel
 import net.kigawa.kivra.ui.plannerStatusLabel
 import net.kigawa.kivra.ui.projectStatusLabel
 
-private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Revisions", "Review", "Apply")
+private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Revisions", "Review", "Apply")
 
 /**
  * Plan ワークスペース (`#/plans/<planId>`, docs/design/21 §2.2)。
@@ -78,6 +81,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
     val planners = rememberLoad<List<ApiPlanPlanner>>(planId to reload) { ApiClient.getPlanPlanners(planId) }
     val invitations = rememberLoad<List<ApiPlanInvitation>>(planId to reload) { ApiClient.getPlanInvitations(planId) }
     val revisions = rememberLoad<List<ApiPlanRevision>>(planId to reload) { ApiClient.getPlanRevisions(planId) }
+    val discussion = rememberLoad<List<ApiPlanMessage>>(planId to reload) { ApiClient.getPlanMessages(planId) }
     val activities: Loaded<List<ApiHierarchyActivity>> = if (inviteOpen || canProposeRevision(plan.value?.status ?: "")) {
         rememberLoad(planId to inviteOpen) { ApiClient.getHierarchyActivities() }
     } else {
@@ -245,6 +249,15 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     onAccept = { invitationId -> write("承諾") { ApiClient.acceptPlanInvitation(planId, invitationId) } },
                     onDecline = { invitationId -> write("辞退") { ApiClient.declinePlanInvitation(planId, invitationId) } },
                 )
+                "Discussion" -> PlanDiscussionTab(
+                    plan = p,
+                    discussion = discussion,
+                    planners = planners.value,
+                    canManage = canManage,
+                    onSend = { sender, recipient, content ->
+                        write("送信") { ApiClient.sendPlanMessage(planId, sender, content, recipient) }
+                    },
+                )
                 "Revisions" -> PlanRevisionsTab(
                     plan = p,
                     revisions = revisions,
@@ -280,6 +293,95 @@ private fun PlanActionButton(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Discussion: 議論の送信 (docs/design/22)。確定以降は読み取りだけ。 */
+@Composable
+private fun PlanDiscussionTab(
+    plan: ApiPlan,
+    discussion: Loaded<List<ApiPlanMessage>>,
+    planners: List<ApiPlanPlanner>?,
+    canManage: Boolean,
+    onSend: (sender: String, recipient: String?, content: String) -> Unit,
+) {
+    val speakers = planners?.filter { canSpeakInDiscussion(it.status) } ?: emptyList()
+    Column {
+        if (canManage && canDiscuss(plan.status) && speakers.isNotEmpty()) {
+            var sender by remember(plan.id) { mutableStateOf(speakers.first().id) }
+            val senderId = sender.takeIf { it in speakers.map { p -> p.id } } ?: speakers.first().id
+            var recipient by remember(plan.id) { mutableStateOf<String?>(null) }
+            var content by remember(plan.id) { mutableStateOf("") }
+            OptionPicker(
+                label = "送信者 (Planner)",
+                options = speakers.map { it.id to it.activityId + (it.role?.let { r -> " ($r)" } ?: "") },
+                selected = senderId,
+                onSelect = { sender = it ?: senderId },
+                enabled = true,
+            )
+            val recipientOptions = buildList<Pair<String?, String>> {
+                add(null to "全 Planner")
+                speakers.filter { it.id != senderId }.forEach { add(it.id to it.activityId) }
+            }
+            OptionPicker(
+                label = "宛先",
+                options = recipientOptions,
+                selected = recipient,
+                onSelect = { recipient = it },
+                enabled = true,
+            )
+            OutlinedTextField(
+                value = content,
+                onValueChange = { content = it },
+                label = { SelectableText("発言") },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            )
+            Button(
+                onClick = {
+                    if (content.isNotBlank()) {
+                        onSend(senderId, recipient, content.trim())
+                        content = ""
+                    }
+                },
+                enabled = content.isNotBlank(),
+            ) { SelectableText("送信") }
+        } else if (canManage && speakers.isEmpty()) {
+            SelectableText(
+                "発言できる Planner がいません。Planners タブから招待してください。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (canManage) {
+            SelectableText(
+                "この計画は確定済みです。議論は読み取りのみになります。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LoadedList(discussion, emptyText = "まだ議論はありません。") { rows ->
+            rows.forEach { message ->
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SelectableText(
+                                message.senderPlannerId.take(12) + " → " +
+                                    (message.recipientPlannerId?.take(12) ?: "全員"),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            SelectableText(
+                                message.createdAt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        SelectableText(message.content, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
     }
 }
 

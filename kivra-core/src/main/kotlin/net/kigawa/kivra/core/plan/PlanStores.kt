@@ -77,7 +77,8 @@ class InMemoryPlanInvitationStore : PlanInvitationStore {
     private val rows = ConcurrentHashMap<PlanInvitationId, PlanInvitation>()
     override fun get(id: PlanInvitationId): PlanInvitation? = rows[id]
     override fun ofPlan(planId: PlanId): List<PlanInvitation> =
-        rows.values.filter { it.planId == planId }.sortedBy { it.createdAt }
+        rows.values.filter { it.planId == planId }
+            .sortedWith(compareBy({ it.createdAt }, { it.id.value }))
     override fun put(invitation: PlanInvitation) { rows[invitation.id] = invitation }
 }
 
@@ -87,6 +88,22 @@ class InMemoryPlanRevisionStore : PlanRevisionStore {
     override fun ofPlan(planId: PlanId): List<PlanRevision> =
         rows.values.filter { it.planId == planId }.sortedBy { it.revision }
     override fun put(revision: PlanRevision) { rows[revision.id] = revision }
+}
+
+/**
+ * Plan 内の議論 (Discussion) の永続化。読み出しの順序は (createdAt, id) の昇順で確定する
+ * (hierarchy MessageStore と同じ流儀)。編集・削除はなく、履歴を保持する (§7.2)。
+ */
+interface PlanMessageStore {
+    fun ofPlan(planId: PlanId): List<PlanMessage>
+    fun put(message: PlanMessage)
+}
+
+class InMemoryPlanMessageStore : PlanMessageStore {
+    private val rows = ConcurrentHashMap<PlanMessageId, PlanMessage>()
+    override fun ofPlan(planId: PlanId): List<PlanMessage> =
+        rows.values.filter { it.planId == planId }.sortedWith(compareBy({ it.createdAt }, { it.id.value }))
+    override fun put(message: PlanMessage) { rows[message.id] = message }
 }
 
 class InMemoryProjectStore : ProjectStore {

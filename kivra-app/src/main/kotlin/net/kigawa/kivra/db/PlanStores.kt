@@ -16,6 +16,9 @@ import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
+import net.kigawa.kivra.core.plan.PlanMessage
+import net.kigawa.kivra.core.plan.PlanMessageId
+import net.kigawa.kivra.core.plan.PlanMessageStore
 import net.kigawa.kivra.core.plan.PlanInvitationId
 import net.kigawa.kivra.core.plan.PlanInvitationStore
 import net.kigawa.kivra.core.plan.PlanRevision
@@ -42,6 +45,7 @@ import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -282,7 +286,10 @@ class DbPlanInvitationStore(private val database: Database) : PlanInvitationStor
 
     override fun ofPlan(planId: PlanId): List<PlanInvitation> = transaction(database) {
         PlanInvitationsTable.selectAll().where { PlanInvitationsTable.planId eq planId.value }
-            .orderBy(PlanInvitationsTable.createdAt).map { it.toInvitation() }
+            .orderBy(
+                PlanInvitationsTable.createdAt to SortOrder.ASC,
+                PlanInvitationsTable.id to SortOrder.ASC,
+            ).map { it.toInvitation() }
     }
 
     override fun put(invitation: PlanInvitation): Unit = transaction(database) {
@@ -336,6 +343,37 @@ class DbPlanRevisionStore(private val database: Database) : PlanRevisionStore {
                 it[createdBy] = revision.createdBy.value
                 it[createdAt] = revision.createdAt.toDb()
             }
+        }
+    }
+}
+
+class DbPlanMessageStore(private val database: Database) : PlanMessageStore {
+    override fun ofPlan(planId: PlanId): List<PlanMessage> = transaction(database) {
+        PlanMessagesTable.selectAll().where { PlanMessagesTable.planId eq planId.value }
+            .orderBy(
+                PlanMessagesTable.createdAt to SortOrder.ASC,
+                PlanMessagesTable.id to SortOrder.ASC,
+            )
+            .map { row ->
+                PlanMessage(
+                    id = PlanMessageId(row[PlanMessagesTable.id]),
+                    planId = PlanId(row[PlanMessagesTable.planId]),
+                    senderPlannerId = PlannerId(row[PlanMessagesTable.senderPlannerId]),
+                    recipientPlannerId = row[PlanMessagesTable.recipientPlannerId]?.let(::PlannerId),
+                    content = row[PlanMessagesTable.content],
+                    createdAt = row[PlanMessagesTable.createdAt].toInstantUtc(),
+                )
+            }
+    }
+
+    override fun put(message: PlanMessage): Unit = transaction(database) {
+        PlanMessagesTable.insert {
+            it[id] = message.id.value
+            it[planId] = message.planId.value
+            it[senderPlannerId] = message.senderPlannerId.value
+            it[recipientPlannerId] = message.recipientPlannerId?.value
+            it[content] = message.content
+            it[createdAt] = message.createdAt.toDb()
         }
     }
 }

@@ -433,6 +433,18 @@ internal fun Route.configurePlanRoutes(
         }
     }
 
+    /** 招待を 1 件だけ読む (`#/invitations/<invitationId>` の入口)。planId を知らなくても開ける。 */
+    get("/api/invitations/{invitationId}") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_get")) return@get
+        val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        val invitation = plans.invitation(invitationId)
+        if (invitation == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(invitation.toJson())
+    }
+
     get("/api/plans/{id}/invitations") {
         if (!call.authorized(identity, guard, Permission.READ, "plan_invitations")) return@get
         val planId = call.planId()

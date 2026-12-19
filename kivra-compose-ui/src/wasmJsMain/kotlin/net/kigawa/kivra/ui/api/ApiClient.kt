@@ -1418,6 +1418,10 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanInvitations(planId: String): List<ApiPlanInvitation> =
         getJson("/api/plans/${percentEncode(planId)}/invitations")
 
+    /** 招待を 1 件だけ読む。`GET /api/invitations/{invitationId}`。通知からの入口 (`#/invitations/<id>`) で使う。 */
+    suspend fun getPlanInvitation(invitationId: String): ApiPlanInvitation =
+        getJson("/api/invitations/${percentEncode(invitationId)}")
+
     /** Plan の Revision (提案の履歴)。`GET /api/plans/{id}/revisions`。番号順。 */
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")

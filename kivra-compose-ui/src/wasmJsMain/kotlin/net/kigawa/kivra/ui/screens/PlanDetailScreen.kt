@@ -1,5 +1,6 @@
 package net.kigawa.kivra.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -250,6 +251,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     planners = planners.value,
                     activities = activities.value,
                     canManage = canManage,
+                    onNavigate = onNavigate,
                     onPropose = { plannerId, definition, rationale ->
                         write("提案") { ApiClient.addPlanRevision(planId, plannerId, definition, rationale) }
                     },
@@ -298,7 +300,7 @@ private fun PlanOverviewTab(plan: ApiPlan, planners: List<ApiPlanPlanner>?, revi
 }
 
 @Composable
-private fun overviewRow(label: String, value: String) {
+internal fun overviewRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SelectableText(
             label,
@@ -435,6 +437,7 @@ private fun PlanRevisionsTab(
     planners: List<ApiPlanPlanner>?,
     activities: List<ApiHierarchyActivity>?,
     canManage: Boolean,
+    onNavigate: (Route) -> Unit,
     onPropose: (plannerId: String, definition: ApiPlanDefinition, rationale: String) -> Unit,
 ) {
     Column {
@@ -543,7 +546,10 @@ private fun PlanRevisionsTab(
 
         LoadedList(revisions, emptyText = "Revision はまだありません。上のフォームから提案してください。") { rows ->
             rows.forEach { revision ->
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        .clickable { onNavigate(Route.PlanRevision(plan.id, revision.id)) },
+                ) {
                     Column(modifier = Modifier.padding(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -603,7 +609,7 @@ private fun PlanReviewTab(plan: ApiPlan, revisions: List<ApiPlanRevision>?) {
 
 /** Project Definition の読み取り表示 (docs/design/20 §3)。 */
 @Composable
-private fun DefinitionView(d: ApiPlanDefinition) {
+internal fun DefinitionView(d: ApiPlanDefinition) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         overviewRow("名前", d.name)
         overviewRow("説明", d.description.ifBlank { "—" })

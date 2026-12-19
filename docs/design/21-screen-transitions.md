@@ -6,7 +6,8 @@
   - §1 は**実装済み**。正は `kivra-compose-ui`（`Route.kt` / `Navigation.kt` / `App.kt`）と `kivra-compose-ui/src/wasmJsMain/.../screens/`。
   - ドメイン（`kivra-core/.../core/plan/`）、HTTP API（`kivra-app/.../routes/PlanRoutes.kt`）、DB（`V84__plan_project.sql`）は main にマージ済み（2026-12-19、CI 緑・dev デプロイ済み）。
   - §2 のうち**一覧（`#/plans`）・作成（`#/plans/new`）・Plan ワークスペース（`#/plans/<planId>`）は実装済み**（2026-12-19。`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt` が `ApiClient` の Plan 系 API を呼ぶ）。
-  - 未実装: Discussion タブ、Revision 詳細・招待の応答・Project Revision 詳細の URL（§2.5 の 3 行）、招待の取消 API、Identity Selector の操作化。
+  - 2026-12-19 に追加: Revision 詳細（`#/plans/<planId>/revisions/<revisionId>`）、招待の応答（`#/invitations/<invitationId>`）、招待の取消 API（`POST .../invitations/{invitationId}/revoke` と `GET /api/invitations/{invitationId}`）。
+  - 未実装: Discussion タブ、Project Revision 詳細の URL（§2.5 の残り 1 行）、Identity Selector の操作化。
 
 ## 0. 読み方
 
@@ -317,7 +318,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeStatus` | `WRONG_STATUS` |
 
-招待の取消（`revokeInvitation`）はドメインにあるが、HTTP API にはまだ無い（`decline` だけ）。承認・却下と同じく、必要になったら足す。
+招待の取消（`revokeInvitation`）は `POST /api/plans/{id}/invitations/{invitationId}/revoke` で公開済み（2026-12-19。PENDING からのみ、応答後は 409）。
 
 ### 2.5 追加するルート（提案）
 
@@ -326,8 +327,8 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。招待待ちはバッジ（未実装） |
 | 計画の作成 | `#/plans/new` | **実装済み**。`?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
-| Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | 共有・パンくず用に URL を持つ |
-| 招待の応答 | `#/invitations/<invitationId>` | メールや通知からの入口。承諾すると Plan へ |
+| Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
+| 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ |
 | Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | 既存 Project 詳細に Revision タブを追加 |
 
 `parseRoute` / `toHash` / `breadcrumbs` / `documentTitleOf` / `sidebarSections` に追加する。Plan は Project の子ではないので、パンくずは「計画 › Plan 名 › タブ」で、Project の下には入れない。
@@ -340,7 +341,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
 | Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペースは実装済み（2026-12-19。`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`、Route は `Route.PlanNew` / `Route.PlanDetail`、サイドナビに `NavDestination.Plans`）。Discussion タブと §2.5 の詳細 URL は未実装 |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen` / `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Discussion タブと Project Revision 詳細の URL は未実装 |
 
 実装時に決めること:
 

@@ -466,6 +466,8 @@ private fun KivraAppContent(
                             is Route.HierarchyModificationDetail -> HierarchyModificationScreen(r.requestId)
                             is Route.PlanNew -> PlanNewScreen(navigate)
                             is Route.PlanDetail -> PlanDetailScreen(r.planId, navigate)
+                            is Route.PlanRevision -> PlanRevisionScreen(r.planId, r.revisionId, navigate)
+                            is Route.PlanInvitation -> PlanInvitationScreen(r.invitationId, navigate)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,

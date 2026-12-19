@@ -118,6 +118,19 @@ sealed interface Route {
         override val nav: NavDestination? get() = NavDestination.Plans
     }
 
+    /**
+     * Plan Revision の詳細 (`#/plans/<planId>/revisions/<revisionId>`)。
+     * 共有・パンくず用の URL。内容の表示は [Route.PlanDetail] の Revisions タブと同じ。
+     */
+    data class PlanRevision(val planId: String, val revisionId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
+    /** 招待の応答 (`#/invitations/<invitationId>`)。通知からの入口。承諾すると Plan へ。 */
+    data class PlanInvitation(val invitationId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
     /** 改変要求の詳細。承認キューは一覧 API が無いため ID 指定で開く。 */
     data class HierarchyModificationDetail(val requestId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
@@ -147,13 +160,28 @@ fun parseRoute(hash: String): Route {
         NavDestination.legacyProjectPages.find { it.route == head }?.let { return Route.Legacy(it) }
         return Route.Page(Home)
     }
-    // 計画 (`#/plans` / `#/plans/new` / `#/plans/<planId>`)。Plan はプロジェクトの下に置かない。
+    // 計画 (`#/plans` / `#/plans/new` / `#/plans/<planId>` / `#/plans/<planId>/revisions/<revisionId>`)。
+    // Plan はプロジェクトの下に置かない (docs/design/20 §1)。
     if (segments[0] == "plans") {
-        if (segments.size != 2) return Route.Invalid(hash)
-        if (segments[1] == "new") return Route.PlanNew
-        val planId = percentDecode(segments[1])
-        if (planId.isNullOrBlank()) return Route.Invalid(hash)
-        return Route.PlanDetail(planId)
+        if (segments.size == 2) {
+            if (segments[1] == "new") return Route.PlanNew
+            val planId = percentDecode(segments[1])
+            if (planId.isNullOrBlank()) return Route.Invalid(hash)
+            return Route.PlanDetail(planId)
+        }
+        if (segments.size == 4 && segments[2] == "revisions") {
+            val planId = percentDecode(segments[1])
+            val revisionId = percentDecode(segments[3])
+            if (planId.isNullOrBlank() || revisionId.isNullOrBlank()) return Route.Invalid(hash)
+            return Route.PlanRevision(planId, revisionId)
+        }
+        return Route.Invalid(hash)
+    }
+    // 招待の応答 (`#/invitations/<invitationId>`)。
+    if (segments[0] == "invitations" && segments.size == 2) {
+        val invitationId = percentDecode(segments[1])
+        if (invitationId.isNullOrBlank()) return Route.Invalid(hash)
+        return Route.PlanInvitation(invitationId)
     }
     val id = percentDecode(segments[1])
     if (id.isNullOrBlank()) return Route.Invalid(hash)
@@ -239,6 +267,9 @@ fun Route.toHash(): String = when (this) {
         "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
     is Route.PlanNew -> "#/plans/new"
     is Route.PlanDetail -> "#/plans/${percentEncode(planId)}"
+    is Route.PlanRevision ->
+        "#/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}"
+    is Route.PlanInvitation -> "#/invitations/${percentEncode(invitationId)}"
     is Route.HierarchyModificationDetail -> "#/modifications/${percentEncode(requestId)}"
     is Route.Invalid -> "#/"
 }
@@ -361,6 +392,15 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
         is Route.PlanDetail -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
             Crumb(planId, null),
+        )
+        is Route.PlanRevision -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb(planId, Route.PlanDetail(planId)),
+            Crumb(revisionId, null),
+        )
+        is Route.PlanInvitation -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb(invitationId, null),
         )
     }
 }

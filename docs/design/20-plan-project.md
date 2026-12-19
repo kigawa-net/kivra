@@ -220,11 +220,12 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 
 ## 10. 未実装・後続
 
-- **UI**: 一覧 (`#/plans`)・作成 (`#/plans/new`)・Plan ワークスペース (`#/plans/<planId>`) は実装済み
-  (`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt`)。未実装は Discussion タブ、
-  Revision・招待・Project Revision の詳細 URL、招待の取消 API、Identity Selector の操作化。
-  画面遷移は `docs/design/21-screen-transitions.md`。Project Workspace (既存 `#/projects`) は本書の
-  Revision タブをまだ持たない。
+- **UI**: 一覧 (`#/plans`)・作成 (`#/plans/new`)・Plan ワークスペース (`#/plans/<planId>`)・
+  Revision 詳細 (`#/plans/<planId>/revisions/<revisionId>`)・招待の応答 (`#/invitations/<invitationId>`)
+  は実装済み。招待の取消 API (`POST .../invitations/{invitationId}/revoke`、
+  `GET /api/invitations/{invitationId}`) も実装済み。未実装は Discussion タブ、
+  Project Revision 詳細の URL、Identity Selector の操作化。画面遷移は `docs/design/21-screen-transitions.md`。
+  Project Workspace (既存 `#/projects`) は本書の Revision タブをまだ持たない。
 - **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
 - **Discussion / Proposal / Review の永続化**: 仕様 §8 の議論・提案・評価は、現状は Plan Revision と
   既存 `hierarchy_messages` で代替する。`plan_messages` / `plan_proposals` の表は作っていない。

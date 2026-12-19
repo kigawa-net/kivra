@@ -66,6 +66,8 @@ class PlanManager(
 
     fun invitationsOf(planId: PlanId): List<PlanInvitation> = invitations.ofPlan(planId)
 
+    fun invitation(id: PlanInvitationId): PlanInvitation? = invitations.get(id)
+
     fun revisionsOf(planId: PlanId): List<PlanRevision> = revisions.ofPlan(planId)
 
     /**

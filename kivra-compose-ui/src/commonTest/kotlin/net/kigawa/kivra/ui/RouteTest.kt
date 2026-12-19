@@ -65,6 +65,8 @@ class RouteTest {
             Route.Page(NavDestination.Plans),
             Route.PlanNew,
             Route.PlanDetail("p 1"),
+            Route.PlanRevision("p 1", "rev / 1"),
+            Route.PlanInvitation("inv 1"),
         )
         for (route in routes) {
             assertEquals(route, parseRoute(route.toHash()), "round trip of $route")
@@ -125,6 +127,29 @@ class RouteTest {
             listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("作成", null)),
             Route.PlanNew.breadcrumbs(),
         )
+        // Revision 詳細と招待の応答 (docs/design/21 §2.5)。
+        assertEquals(Route.PlanRevision("p1", "r1"), parseRoute("#/plans/p1/revisions/r1"))
+        assertEquals("#/plans/p%201/revisions/r%201", Route.PlanRevision("p 1", "r 1").toHash())
+        assertEquals(NavDestination.Plans, Route.PlanRevision("p1", "r1").nav)
+        assertEquals(
+            listOf(
+                Crumb("計画", Route.Page(NavDestination.Plans)),
+                Crumb("p1", Route.PlanDetail("p1")),
+                Crumb("r1", null),
+            ),
+            Route.PlanRevision("p1", "r1").breadcrumbs(),
+        )
+        assertEquals(Route.PlanInvitation("i1"), parseRoute("#/invitations/i1"))
+        assertEquals("#/invitations/i%201", Route.PlanInvitation("i 1").toHash())
+        assertEquals(
+            listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("i1", null)),
+            Route.PlanInvitation("i1").breadcrumbs(),
+        )
+        assertTrue(parseRoute("#/plans/p1/revisions") is Route.Invalid)
+        assertTrue(parseRoute("#/plans/p1/revisions/r1/extra") is Route.Invalid)
+        // 一覧名が知らないもの (`#/invitations` 単独) は Home へ戻す (旧 UI と同じ既定)。
+        assertEquals(Route.Page(NavDestination.Home), parseRoute("#/invitations"))
+        assertTrue(parseRoute("#/invitations/i1/extra") is Route.Invalid)
         // サイドナビに「計画」が出る。
         assertTrue(sidebarSections(Route.Page(NavDestination.Plans)).flatMap { it.items }.any { it.dest == NavDestination.Plans })
     }

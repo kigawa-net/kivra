@@ -23,6 +23,18 @@ sealed interface PlanRevisionResult {
 }
 
 /** 適用の結果。同じ確定 Revision の再適用は [Applied.created] = false で既存を返す (§19 Idempotency)。 */
+/** 議論への書き込みの結果。ID はサーバー側で採番する。 */
+sealed interface PlanMessageResult {
+    data class Created(val message: PlanMessage) : PlanMessageResult
+    data class Refused(val reason: Refusal) : PlanMessageResult
+}
+
+/** 招待の結果。ID はサーバー側で採番するため、成功時だけ値を返す (一覧の「最後」に頼らない)。 */
+sealed interface PlanInvitationResult {
+    data class Created(val invitation: PlanInvitation) : PlanInvitationResult
+    data class Refused(val reason: Refusal) : PlanInvitationResult
+}
+
 sealed interface PlanApplyResult {
     data class Applied(
         val project: Project,
@@ -53,6 +65,9 @@ class PlanManager(
     private val newRevisionId: () -> String = { UUID.randomUUID().toString() },
     private val newProjectRevisionId: () -> String = { UUID.randomUUID().toString() },
     private val newProjectId: () -> String = { newUlid(clock.instant()) },
+    private val newMessageId: () -> String = { UUID.randomUUID().toString() },
+    /** Plan 内の議論 (Discussion)。指定しないときはテスト用のインメモリ。本番配線は DB Store を渡す。 */
+    private val messages: PlanMessageStore = InMemoryPlanMessageStore(),
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -69,6 +84,50 @@ class PlanManager(
     fun invitation(id: PlanInvitationId): PlanInvitation? = invitations.get(id)
 
     fun revisionsOf(planId: PlanId): List<PlanRevision> = revisions.ofPlan(planId)
+
+    /** Plan 内の議論 (Discussion)。順序は (createdAt, id) 昇順。確定後も読める (履歴)。 */
+    fun messagesOf(planId: PlanId): List<PlanMessage> = messages.ofPlan(planId)
+
+    /**
+     * 議論への書き込み (§11)。送信者は書き込める状態の Planner ([canSpeakInDiscussion]) で、
+     * 宛先は同じ Plan の Planner ([canSpeakInDiscussion] ではない終端の Planner には送れない)。
+     * 宛先 null は全 Planner への共有。確定後の計画には書けない ([canDiscuss])。
+     */
+    fun sendMessage(
+        planId: PlanId,
+        senderPlannerId: PlannerId,
+        content: String,
+        recipientPlannerId: PlannerId? = null,
+    ): PlanMessageResult {
+        val plan = plans.get(planId) ?: return PlanMessageResult.Refused(Refusal.NOT_FOUND)
+        if (!canDiscuss(plan.status)) return PlanMessageResult.Refused(Refusal.WRONG_STATUS)
+        val sender = planners.get(senderPlannerId)
+            ?: return PlanMessageResult.Refused(Refusal.NOT_PLANNER)
+        if (sender.planId != planId || !canSpeakInDiscussion(sender.status)) {
+            return PlanMessageResult.Refused(Refusal.NOT_PLANNER)
+        }
+        if (recipientPlannerId != null) {
+            val recipient = planners.get(recipientPlannerId)
+                ?: return PlanMessageResult.Refused(Refusal.NOT_PLANNER)
+            if (recipient.planId != planId || !canSpeakInDiscussion(recipient.status)) {
+                return PlanMessageResult.Refused(Refusal.NOT_PLANNER)
+            }
+        }
+        val message = try {
+            PlanMessage(
+                id = PlanMessageId(newMessageId()),
+                planId = planId,
+                senderPlannerId = senderPlannerId,
+                recipientPlannerId = recipientPlannerId,
+                content = content,
+                createdAt = clock.instant(),
+            )
+        } catch (e: IllegalArgumentException) {
+            return PlanMessageResult.Refused(Refusal.INVALID_MODIFICATION)
+        }
+        messages.put(message)
+        return PlanMessageResult.Created(message)
+    }
 
     /**
      * Plan の作成 (§5.1)。Plan は親を持たず、Activity / Project に所属しない。
@@ -118,29 +177,32 @@ class PlanManager(
         return PlanCreationResult.Created(plan)
     }
 
-    /** Planner の招待 (§7.1)。開始後も追加できる (§7.2)。 */
-    fun invite(planId: PlanId, activityId: ActivityId, invitedBy: EntityRef): Decision {
-        val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
-        if (!isPlanning(plan.status) || plan.status == PlanStatus.SUSPENDED) return refused(Refusal.WRONG_STATUS)
-        if (planners.ofPlan(planId).any { it.activityId == activityId }) return refused(Refusal.ALREADY_EXISTS)
+    /** Planner の招待 (§7.1)。開始後も追加できる (§7.2)。成功時は作った招待を返す。 */
+    fun invite(planId: PlanId, activityId: ActivityId, invitedBy: EntityRef): PlanInvitationResult {
+        val plan = plans.get(planId) ?: return PlanInvitationResult.Refused(Refusal.NOT_FOUND)
+        if (!isPlanning(plan.status) || plan.status == PlanStatus.SUSPENDED) {
+            return PlanInvitationResult.Refused(Refusal.WRONG_STATUS)
+        }
+        if (planners.ofPlan(planId).any { it.activityId == activityId }) {
+            return PlanInvitationResult.Refused(Refusal.ALREADY_EXISTS)
+        }
         if (invitations.ofPlan(planId).any { it.activityId == activityId && it.status == InvitationStatus.PENDING }) {
-            return refused(Refusal.ALREADY_EXISTS)
+            return PlanInvitationResult.Refused(Refusal.ALREADY_EXISTS)
         }
         val now = clock.instant()
-        invitations.put(
-            PlanInvitation(
-                id = PlanInvitationId(newInvitationId()),
-                planId = planId,
-                activityId = activityId,
-                invitedBy = invitedBy,
-                status = InvitationStatus.PENDING,
-                createdAt = now,
-            ),
+        val invitation = PlanInvitation(
+            id = PlanInvitationId(newInvitationId()),
+            planId = planId,
+            activityId = activityId,
+            invitedBy = invitedBy,
+            status = InvitationStatus.PENDING,
+            createdAt = now,
         )
+        invitations.put(invitation)
         if (plan.status == PlanStatus.CREATED) {
             plans.put(plan.copy(status = PlanStatus.INVITING, updatedAt = now))
         }
-        return allowed()
+        return PlanInvitationResult.Created(invitation)
     }
 
     /**

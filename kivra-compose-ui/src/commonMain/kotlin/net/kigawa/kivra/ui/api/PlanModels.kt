@@ -114,6 +114,17 @@ data class ApiPlanProjectRevision(
     val createdAt: String = "",
 )
 
+/** Plan 内の議論の 1 件 (server `PlanMessageJson`, docs/design/22)。recipientPlannerId が null は全 Planner 共有。 */
+@Serializable
+data class ApiPlanMessage(
+    val id: String,
+    val planId: String,
+    val senderPlannerId: String,
+    val recipientPlannerId: String? = null,
+    val content: String,
+    val createdAt: String = "",
+)
+
 /** 適用の応答 (server `PlanApplyResponse`)。`created` が false なら既存の Project を返した (冪等)。 */
 @Serializable
 data class ApiPlanApplyReply(

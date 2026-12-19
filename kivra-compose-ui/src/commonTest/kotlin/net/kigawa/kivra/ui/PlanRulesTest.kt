@@ -58,6 +58,25 @@ class PlanRulesTest {
     }
 
     @Test
+    fun discussionGatesMatchTheServer() {
+        // 議論は計画中のみ (SUSPENDED 中も)。確定以降は読み取りだけ (docs/design/22)。
+        for (status in listOf("INVITING", "PLANNING", "REVIEWING", "SUSPENDED")) {
+            assertTrue(canDiscuss(status), status)
+        }
+        for (status in listOf("CREATED", "FINALIZED", "APPLYING", "APPLIED", "APPLY_FAILED", "CANCELLED", "ARCHIVED")) {
+            assertFalse(canDiscuss(status), status)
+        }
+        // SUSPENDED の Planner も発言はできるが、提案はできない。
+        for (status in listOf("ACTIVE", "THINKING", "WAITING", "SUSPENDED")) {
+            assertTrue(canSpeakInDiscussion(status), status)
+        }
+        for (status in listOf("LEFT", "REMOVED")) {
+            assertFalse(canSpeakInDiscussion(status), status)
+            assertFalse(canProposeRevision(status), status)
+        }
+    }
+
+    @Test
     fun labelsCoverEveryKnownStatus() {
         val statuses = listOf(
             "CREATED", "INVITING", "PLANNING", "REVIEWING", "FINALIZED",

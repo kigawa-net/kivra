@@ -7,7 +7,8 @@
   - ドメイン（`kivra-core/.../core/plan/`）、HTTP API（`kivra-app/.../routes/PlanRoutes.kt`）、DB（`V84__plan_project.sql`）は main にマージ済み（2026-12-19、CI 緑・dev デプロイ済み）。
   - §2 のうち**一覧（`#/plans`）・作成（`#/plans/new`）・Plan ワークスペース（`#/plans/<planId>`）は実装済み**（2026-12-19。`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt` が `ApiClient` の Plan 系 API を呼ぶ）。
   - 2026-12-19 に追加: Revision 詳細（`#/plans/<planId>/revisions/<revisionId>`）、招待の応答（`#/invitations/<invitationId>`）、招待の取消 API（`POST .../invitations/{invitationId}/revoke` と `GET /api/invitations/{invitationId}`）。
-  - 未実装: Discussion タブ、Project Revision 詳細の URL（§2.5 の残り 1 行）、Identity Selector の操作化。
+  - 2026-12-19 に追加: Discussion タブ（`plan_messages` の送受信、docs/design/22）。
+  - 未実装: Identity Selector の操作化。
 
 ## 0. 読み方
 
@@ -224,7 +225,7 @@ Plan ワークスペースのタブ:
 | Overview | 種別（CREATE / REPLAN）、状態、対象 Project（REPLAN）、Active Revision、Planner の要約、状態の履歴 | 状態に応じた次の 1 操作（招待 / レビューへ / 確定 / 適用） |
 | Planners | Planner の一覧（Activity、role、状態、参加日時） | 招待、離脱、解除 |
 | Invitations | 招待の一覧（PENDING / ACCEPTED / DECLINED / REVOKED） | 取消（API 追加待ち）、自分宛の承諾・辞退 |
-| Discussion | Plan の議論 | 送信（会話スコープは未決） |
+| Discussion | Plan の議論 | 送信（`POST /api/plans/{id}/messages`。宛先は特定 Planner か全 Planner 共有、docs/design/22） |
 | Revisions | Revision の一覧（番号、作成者、根拠、日時）と提案フォーム | 提案、詳細を開く |
 | Review | Active Revision の内容と差分、確定の対象 | レビューへ、確定 |
 | Apply | 適用の進行と結果（作成 / 更新 / 失敗理由） | 適用、再適用 |
@@ -341,7 +342,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
 | Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen` / `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Discussion タブと Project Revision 詳細の URL は未実装 |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。未実装は Identity Selector の操作化のみ |
 
 実装時に決めること:
 

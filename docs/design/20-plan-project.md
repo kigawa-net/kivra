@@ -227,8 +227,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   Project Revision 詳細の URL、Identity Selector の操作化。画面遷移は `docs/design/21-screen-transitions.md`。
   Project Workspace (既存 `#/projects`) は本書の Revision タブをまだ持たない。
 - **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
-- **Discussion / Proposal / Review の永続化**: 仕様 §8 の議論・提案・評価は、現状は Plan Revision と
-  既存 `hierarchy_messages` で代替する。`plan_messages` / `plan_proposals` の表は作っていない。
+- **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
+  Proposal / Review の独立した永続化はなく、確定は Plan Revision で表す (仕様 §8 の Review も
+  確定の工程として実装)。
 - **合意形成方式**: 全会一致・多数決・決定者方式は未確定。現状は「Review 済み + ACTIVE Planner 1 人以上」。
   Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
 - **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目のうち、Role / Status / 参加時刻だけを実装。

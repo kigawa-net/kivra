@@ -1422,6 +1422,23 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanInvitation(invitationId: String): ApiPlanInvitation =
         getJson("/api/invitations/${percentEncode(invitationId)}")
 
+    /** Plan 内の議論 (Discussion)。`GET /api/plans/{id}/messages`。順序は (createdAt, id) 昇順。 */
+    suspend fun getPlanMessages(planId: String): List<ApiPlanMessage> =
+        getJson("/api/plans/${percentEncode(planId)}/messages")
+
+    /** 議論への送信。`POST /api/plans/{id}/messages` (201)。送信者は書き込める状態の Planner。 */
+    suspend fun sendPlanMessage(
+        planId: String,
+        senderPlannerId: String,
+        content: String,
+        recipientPlannerId: String? = null,
+    ): ApiPlanMessage = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans/${percentEncode(planId)}/messages",
+            SendPlanMessageBody(senderPlannerId, recipientPlannerId, content),
+        ),
+    )
+
     /** Plan の Revision (提案の履歴)。`GET /api/plans/{id}/revisions`。番号順。 */
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")
@@ -1574,8 +1591,16 @@ private class CreatePlanBody(
 /** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
 @Serializable private class FinalizePlanBody(val revisionId: String)
 
-/** 状態変更の本文 (server `PlanStatusRequest` / `PlanStatusRequest`)。 */
+/** 状態変更の本文 (server `PlanStatusRequest`)。 */
 @Serializable private class PlanStatusBody(val status: String)
+
+/** 議論の送信の本文 (server `SendMessageRequest`)。recipientPlannerId は省略で全 Planner 共有。 */
+@Serializable
+private class SendPlanMessageBody(
+    val senderPlannerId: String,
+    val recipientPlannerId: String? = null,
+    val content: String,
+)
 
 @Serializable private class EmptyJsonBody
 

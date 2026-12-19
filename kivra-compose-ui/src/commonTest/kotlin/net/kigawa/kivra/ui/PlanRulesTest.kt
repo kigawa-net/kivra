@@ -99,6 +99,18 @@ class PlanRulesTest {
     }
 
     @Test
+    fun projectStatusTargetsFollowTheTransitionTable() {
+        assertEquals(listOf("ACTIVE", "CANCELLED", "ARCHIVED"), projectStatusTargets("CREATED"))
+        assertEquals(listOf("SUSPENDED", "COMPLETED", "CANCELLED"), projectStatusTargets("ACTIVE"))
+        assertEquals(listOf("ACTIVE", "CANCELLED"), projectStatusTargets("SUSPENDED"))
+        assertEquals(listOf("ARCHIVED"), projectStatusTargets("COMPLETED"))
+        assertEquals(listOf("ARCHIVED"), projectStatusTargets("CANCELLED"))
+        // 終端と未知の状態は移せる先が無い。
+        assertEquals(emptyList(), projectStatusTargets("ARCHIVED"))
+        assertEquals(emptyList(), projectStatusTargets("NOPE"))
+    }
+
+    @Test
     fun projectStatusLabelCoversTheSixStates() {
         for (status in listOf("CREATED", "ACTIVE", "SUSPENDED", "COMPLETED", "CANCELLED", "ARCHIVED")) {
             assertTrue(projectStatusLabel(status) != status, "no label for $status")

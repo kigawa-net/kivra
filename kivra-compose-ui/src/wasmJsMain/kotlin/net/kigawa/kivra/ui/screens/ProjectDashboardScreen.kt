@@ -552,7 +552,8 @@ private fun ProjectHierarchyCard(projectId: String, onNavigate: (Route) -> Unit)
                     }
                 }
             }
-            TextButton(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.Activities)) }) {
+            // Activities は全体の項目 (projectPages に無い)。ProjectPage だと require で落ちる (docs/design/21 §4-2)。
+            TextButton(onClick = { onNavigate(Route.Page(NavDestination.Activities)) }) {
                 SelectableText("Activity を見る")
             }
         }

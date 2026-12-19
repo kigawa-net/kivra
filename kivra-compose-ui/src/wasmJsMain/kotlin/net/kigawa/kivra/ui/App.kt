@@ -444,6 +444,7 @@ private fun KivraAppContent(
                                 NavDestination.Operations -> OperationsScreen(navigate, NodeRef(r.projectId, NodeKind.PROJECT))
                                 NavDestination.Tasks -> TasksScreen(r.projectId, navigate)
                                 NavDestination.Memory -> MemoryScreen(r.projectId)
+                                NavDestination.Revisions -> ProjectRevisionsScreen(r.projectId, navigate)
                                 NavDestination.Assignees -> AssigneesScreen(r.projectId)
                                 NavDestination.ProjectBudget -> ProjectBudgetScreen(r.projectId)
                                 NavDestination.ProjectSettings -> ProjectSettingsScreen(r.projectId)
@@ -468,6 +469,7 @@ private fun KivraAppContent(
                             is Route.PlanDetail -> PlanDetailScreen(r.planId, navigate)
                             is Route.PlanRevision -> PlanRevisionScreen(r.planId, r.revisionId, navigate)
                             is Route.PlanInvitation -> PlanInvitationScreen(r.invitationId, navigate)
+                            is Route.ProjectRevision -> ProjectRevisionDetailScreen(r.projectId, r.revisionId, navigate)
                             is Route.Invalid -> Text(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,

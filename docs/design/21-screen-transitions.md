@@ -8,8 +8,8 @@
   - §2 のうち**一覧（`#/plans`）・作成（`#/plans/new`）・Plan ワークスペース（`#/plans/<planId>`）は実装済み**（2026-12-19。`PlansScreen.kt` / `PlanNewScreen.kt` / `PlanDetailScreen.kt` が `ApiClient` の Plan 系 API を呼ぶ）。
   - 2026-12-19 に追加: Revision 詳細（`#/plans/<planId>/revisions/<revisionId>`）、招待の応答（`#/invitations/<invitationId>`）、招待の取消 API（`POST .../invitations/{invitationId}/revoke` と `GET /api/invitations/{invitationId}`）。
   - 2026-12-19 に追加: Discussion タブ（`plan_messages` の送受信、docs/design/22）。
-  - 2026-12-19 に追加: 本人操作の主体確認 (`X-Acting-Activity` ヘッダ、docs/design/23)。UI は対象の Activity を自明に渡す (Selector 未実装)。
-  - 未実装: Identity Selector の操作化 (ヘッダは用意済みなので、選択 UIを足せば接続できる)。
+  - 2026-12-19 に追加: 本人操作の主体確認 (`X-Acting-Activity` ヘッダ、docs/design/23) と **Identity Selector の操作化** (ヘッダの「操作:」ドロップダウン。Operator と Root Activity を選ぶ。選択中の主体と対象の Activity が一致するときだけ本人操作のボタンが出る)。
+  - 未実装の項目なし (Plan / Project の画面と API は揃った)。
 
 ## 0. 読み方
 
@@ -183,7 +183,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - Plan は Project の子ではなく、**親を持たない独立した計画空間**（設計仕様 §5）。したがって `#/plans/...` をトップレベルに置き、Project の下には置かない。
 - Project は Plan の確定 Revision を適用してできる（CREATE）、または既存 Project を改変する（REPLAN）。画面は「Plan を進める」と「Project の Revision を見る／再計画する」の 2 系統。
 - 画面の操作可否は `PlanStatus` / `PlannerStatus` から決める。遷移表に無い操作はボタンを出さない（最終判定はサーバー）。
-- 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。既存の Identity Selector は表示専用で、選択 UI は未実装（その選択をヘッダに載せる）。
+- 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。ヘッダの「操作:」ドロップダウンで Operator / Root Activity を切り替え、選択中の主体と対象が一致するときだけ本人操作のボタンが出る（`actingMatches`）。選択はメモリのみで、再読み込みで Operator に戻る。
 - API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
 - Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。
 

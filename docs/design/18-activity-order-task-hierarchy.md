@@ -27,6 +27,8 @@
   - `TaskRunStatus` に `CANCELLING` を追加し、`TaskRunManager` に停止要求 (`RUNNING → CANCELLING`) と停止確認 (`CANCELLING → CANCELLED`) を追加。
     `finish(CANCELLED)` を RUNNING から直接不可にし、`RevocationService` は停止要求を出して `CANCELLING` にする。停止確認は exkes 連携 (別途) のポートを待つ。
   - `ModificationApplier` の `CREATE_CHILD` 適用 (JSON payload、サーバー側 ID 導出、通常作成との検証共通化)。
+  - exkes 停止連携の port (`RunStop.kt`: `RunStopPort` / `StopDispatch` / `StopConfirm` / `StopDispatchPolicy` / `RunStopNotifier`)
+    と呼び出し側 (`HierarchyRunStopService`)。REST・MCP・revoke の3経路に配線 (2026-12-19。アダプタは別途)。
 
 ## 実装場所
 
@@ -119,6 +121,36 @@
   停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する。
   Control Plane の安全動作であり対象の自己改変ではないため、
   親の承認は要さない (設計判断。§8.1 の自己改変とは別経路)。
+
+## exkes 停止連携 (port)
+
+状態機械は `RUNNING → CANCELLING → (exkes の停止確認) → CANCELLED` (2026-12-19 確定)。停止要求と停止完了を区別し、
+確認前に CANCELLED にしない。連携のアダプタは別途で、ここでは契約 (port) と失敗の扱いだけを固定する。
+
+- `RunStopPort` (core、`RunStop.kt`): 実行者への停止要求と停止確認の2つの口。
+  - `requestStop(run) → StopDispatch`: `Accepted` (受付) / `Absent` (権威的な 404) / `Refused` (確定的な拒否) /
+    `Retry` (未送信の失敗) / `Unknown` (送信済み・結果不明) / `Unsupported` (capability なし) / `NotLinked` (未連携・既定)。
+  - `confirmStop(run) → StopConfirm`: `Confirmed` (停止確認) / `Running` (まだ動いている) / `Unknown` (観測不能)。
+    `Confirmed` のときだけ呼び出し側は `CANCELLING → CANCELLED` にする。
+  - 既定の `RunStopPort.None` は未連携を表す (送信 `NotLinked`・観測 `Unknown`)。状態遷移のみを行い、
+    CANCELLED は実行者自身の `finish(CANCELLED)` を待つ。
+- `StopDispatchPolicy` (core): 失敗の扱いを決める純粋関数 (再試行の上限は既定 3)。
+  `Retry` (未送信) は上限まで再送し超えたら `Notify`、`Unknown` (送信済み) は ADR 0005 に従い自動再送せず `Observe`、
+  `Refused` / `Unsupported` は即時 `Notify`、`Absent` は `Confirm`、`NotLinked` は `Ignore`。
+  `StopDispatch.kindCode()` は journal・通知用の機械値 (メッセージ本文は含めない)。
+- `HierarchyRunStopService` (kivra-app): port の呼び出しと再試行・通知だけを持つ呼び出し側 (状態遷移は `TaskRunManager`)。
+  - `requestStop(runId)`: 状態遷移のあと port へ送る。REST `POST /api/hierarchy/runs/{id}/stop` と
+    MCP `kivra_hierarchy_run_stop` がこれを使う。
+  - `dispatchStop(runId)`: 既に `CANCELLING` の Run へ送る (失効の巻き戻し = `RevocationService` の停止要求のあと、
+    REST の revoke 応答前)。
+  - `confirmStop(runId)`: `Confirmed` のときだけ `finish(CANCELLED)`。それ以外は CANCELLING のまま。
+  - 失敗の通知は `RunStopNotifier` (既定は warn ログ。hierarchy Message への転送は配線時に追加)。
+  - 再試行の待機は既定で 1 秒後・5 秒後 (呼び出し側の待機。ポーリングループは持たない)。
+- 配線: `Application` が `HierarchyRunStopService(hierarchyRunManager)` を作り、REST / MCP / revoke の3経路に渡す。
+  exkes のアダプタ (Runtime/Execution への割り当てと観測) は別途。
+- 受入: `RunStopTest` (core、失敗区分と再試行・通知の判定・未連携の既定)、
+  `HierarchyRunStopServiceTest` (再試行の上限・未送信のみ再送・結果不明は再送しない・確認でのみ CANCELLED)、
+  `HierarchyRunRoutesTest` (stop 経路が service を通る)。
 
 ## Operation の種類
 

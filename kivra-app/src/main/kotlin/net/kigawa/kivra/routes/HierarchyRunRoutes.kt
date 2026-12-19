@@ -16,6 +16,7 @@ import net.kigawa.kivra.core.hierarchy.TaskRunId
 import net.kigawa.kivra.core.hierarchy.TaskRunManager
 import net.kigawa.kivra.core.hierarchy.TaskRunStatus
 import net.kigawa.kivra.core.hierarchy.TaskStore
+import net.kigawa.kivra.hierarchy.HierarchyRunStopService
 
 /**
  * Hierarchy の Run / Artifact API (基本設計仕様 §1)。
@@ -41,6 +42,11 @@ internal fun Route.configureHierarchyRunRoutes(
     runs: TaskRunManager,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /**
+     * 停止要求の送信・再試行・通知 (exkes 連携の呼び出し側)。未配線 (既定) では
+     * 状態遷移 (CANCELLING) のみを行い、実行者への指示は行わない (連携は別途)。
+     */
+    stops: HierarchyRunStopService? = null,
 ) {
     post("/api/hierarchy/tasks/{id}/runs") {
         val principal = identity.principal(call.request.headers)
@@ -104,7 +110,9 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
             return@post
         }
-        when (val decision = runs.requestStop(TaskRunId(id))) {
+        //状態遷移のあと、実行者へ停止要求を送る (再試行・通知つき。未配線なら遷移のみ)。
+        val decision = stops?.requestStop(TaskRunId(id)) ?: runs.requestStop(TaskRunId(id))
+        when (decision) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, runs.get(TaskRunId(id))!!.toJson())
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyRunError(decision.reason.name.lowercase()))
         }

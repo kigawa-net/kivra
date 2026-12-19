@@ -43,6 +43,7 @@ import net.kigawa.kivra.core.hierarchy.TaskId
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.core.hierarchy.TaskRunManager
 import net.kigawa.kivra.core.hierarchy.TaskStatus
+import net.kigawa.kivra.hierarchy.HierarchyRunStopService
 import net.kigawa.kivra.hierarchy.canDeleteActivityChild
 import net.kigawa.kivra.hierarchy.canDeleteOrderChild
 import net.kigawa.kivra.hierarchy.canDeleteTaskChild
@@ -221,6 +222,11 @@ internal fun Route.configureHierarchyRoutes(
     taskRuns: TaskRunManager,
     /** Activity 駆動の共有ハンドラ表。未配線 (既定) では手動実行口は未配線 kind を拒否する。 */
     controller: OperationController = OperationController(),
+    /**
+     * 停止要求の送信・再試行・通知 (exkes 連携の呼び出し側)。失効で CANCELLING にした Run へ
+     * 指示を送るのに使う。未配線 (既定) では状態遷移のみ (連携は別途)。
+     */
+    stops: HierarchyRunStopService? = null,
 ) {
     get("/api/hierarchy/activities") {
         val principal = identity.principal(call.request.headers)
@@ -1405,6 +1411,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.NotFound, HierarchyApiError("binding not found"))
             return@delete
         }
+        // 停止要求 (CANCELLING) にした Run へ実行者への指示を送る (未配線なら遷移のみ)。
+        result.stoppedRuns.forEach { stops?.dispatchStop(it) }
         call.respond(
             HttpStatusCode.OK,
             HierarchyRevokeResponse(

@@ -28,7 +28,11 @@ import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.auth.resolveTaskApiIdentity
 import net.kigawa.kivra.core.hierarchy.ActivityManager
 import net.kigawa.kivra.core.hierarchy.OrderManager
+import net.kigawa.kivra.core.hierarchy.RunStopPort
+import net.kigawa.kivra.core.hierarchy.StopConfirm
+import net.kigawa.kivra.core.hierarchy.StopDispatch
 import net.kigawa.kivra.core.hierarchy.TaskManager
+import net.kigawa.kivra.core.hierarchy.TaskRun
 import net.kigawa.kivra.core.hierarchy.TaskRunManager
 import net.kigawa.kivra.db.DbActivityStore
 import net.kigawa.kivra.db.DbArtifactStore
@@ -36,6 +40,7 @@ import net.kigawa.kivra.db.DbOrderStore
 import net.kigawa.kivra.db.DbTaskRunStore
 import net.kigawa.kivra.db.DbTaskStore
 import net.kigawa.kivra.db.TestDb
+import net.kigawa.kivra.hierarchy.HierarchyRunStopService
 
 private val runIdentity: TaskApiIdentity = resolveTaskApiIdentity(
     mapOf("KIVRA_AUTH_MODE" to "oauth2-proxy", "KIVRA_RUNTIME_ENV" to "development"),
@@ -46,7 +51,7 @@ private const val RUN_OPERATOR = "operator@example.com"
 class HierarchyRunRoutesTest {
     private val clock: Clock = Clock.systemUTC()
 
-    private fun ApplicationTestBuilder.setUp(db: TestDb) {
+    private fun ApplicationTestBuilder.setUp(db: TestDb, stops: HierarchyRunStopService? = null) {
         val activities = DbActivityStore(db.database, clock)
         val orders = DbOrderStore(db.database, clock)
         val tasks = DbTaskStore(db.database, clock)
@@ -83,6 +88,7 @@ class HierarchyRunRoutesTest {
                     tasks,
                     TaskRunManager(tasks, DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
                     runIdentity,
+                    stops = stops,
                 )
             }
         }
@@ -174,6 +180,66 @@ class HierarchyRunRoutesTest {
             val unauth = client.get("/api/hierarchy/tasks/no-such/runs")
             assertEquals(HttpStatusCode.Unauthorized, unauth.status)
             assertTrue(true)
+        }
+    }
+
+    /** 実行者への停止要求の送信を数える (exkes 連携の port の代わり)。 */
+    private class CountingStopPort : RunStopPort {
+        var dispatches = 0
+        override suspend fun requestStop(run: TaskRun): StopDispatch {
+            dispatches += 1
+            return StopDispatch.Accepted
+        }
+
+        override suspend fun confirmStop(run: TaskRun): StopConfirm = StopConfirm.Running
+    }
+
+    @Test
+    fun `stop request transitions and dispatches through the stop service`() = TestDb().use { db ->
+        val port = CountingStopPort()
+        val stops = HierarchyRunStopService(
+            runs = TaskRunManager(DbTaskStore(db.database, clock), DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
+            port = port,
+            sleep = {},
+        )
+        testApplication {
+            setUp(db, stops)
+            val a = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"A","type":"AI"}""")
+            }
+            val activityId = a.json().getValue("id").jsonPrimitive.content
+            val o = client.post("/api/hierarchy/orders") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"O","activityId":"$activityId"}""")
+            }
+            val orderId = o.json().getValue("id").jsonPrimitive.content
+            val t = client.post("/api/hierarchy/tasks") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"T","orderId":"$orderId"}""")
+            }
+            val taskId = t.json().getValue("id").jsonPrimitive.content
+            val started = client.post("/api/hierarchy/tasks/$taskId/runs") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+            }
+            val runId = started.json().getValue("id").jsonPrimitive.content
+
+            val stopped = client.post("/api/hierarchy/runs/$runId/stop") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, stopped.status)
+            assertEquals("CANCELLING", stopped.json().getValue("status").jsonPrimitive.content)
+            assertEquals(1, port.dispatches, "the stop request reaches the executor port")
+
+            // 二度目の停止要求は状態遷移できないので送らない。
+            val again = client.post("/api/hierarchy/runs/$runId/stop") {
+                header("X-Auth-Request-Email", RUN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.Conflict, again.status)
+            assertEquals(1, port.dispatches)
         }
     }
 }

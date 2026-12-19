@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import net.kigawa.kivra.ui.api.ApiClient
+import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiMe
 import net.kigawa.kivra.ui.api.ApiProject
 import net.kigawa.kivra.ui.api.ApiSession
@@ -59,6 +60,12 @@ val LocalAutopilotAvailability = compositionLocalOf { AutopilotAvailability.LOAD
 
 /** プロジェクトの一覧(id から名前を引く。作成フォームの表示などに使う)。[KivraAppContent] が入れる。 */
 val LocalProjects = compositionLocalOf { emptyList<ApiProject>() }
+
+/**
+ * 操作主体 (Identity Selector、docs/design/21 §2.1 / docs/design/23)。既定は Operator。
+ * Plan の本人操作は、選択中の主体と対象の Activity が一致するときだけ出せる ([actingMatches])。
+ */
+val LocalActingIdentity = compositionLocalOf { ActingIdentity(ActingKind.OPERATOR, "operator", "Operator") }
 
 /** 時刻の表示(端末の地域の `HH:MM:SS`)。 */
 private val clockText: (Long) -> String = { formatClock(it.toDouble()) }
@@ -171,13 +178,33 @@ fun KivraApp() {
         refresh()
     }
 
+    // 操作主体 (Identity Selector)。既定は Operator。選択はメモリのみ(再読み込みで Operator に戻る)。
+    // 候補は Root Activity までで、それを見せるのは運用者だけ ([canActAsRoot])。
+    var acting by remember { mutableStateOf(ActingIdentity(ActingKind.OPERATOR, "operator", "Operator")) }
+    var actingActivities by remember { mutableStateOf<List<ApiHierarchyActivity>>(emptyList()) }
+    LaunchedEffect(me) {
+        if (!canActAsRoot(me)) return@LaunchedEffect
+        actingActivities = try {
+            ApiClient.getHierarchyActivities()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            actingActivities // 読めなければ候補なし (Operator のまま)。
+        }
+    }
+    val actingOptions = remember(me, actingActivities) { actingAsOptions(me, actingActivities) }
+
     CompositionLocalProvider(
         LocalCallerPermissions provides permissions,
         LocalRefreshCount provides refreshCount,
         LocalSelfDevAvailability provides selfDev,
         LocalAutopilotAvailability provides autopilot,
+        LocalActingIdentity provides acting,
     ) {
         KivraAppContent(
+            acting = acting,
+            actingOptions = actingOptions,
+            onActingChange = { acting = it },
             connection = connectionLabel(health, clockText),
             lastRefreshText = lastManualRefreshAt?.let { "最終更新: ${clockText(it)}" } ?: "最終更新: 未更新",
             onRefresh = onManualRefresh,
@@ -198,6 +225,9 @@ private fun KivraAppContent(
     roleHeader: RoleHeader?,
     pendingApprovals: Int?,
     budgetVisible: Boolean,
+    acting: ActingIdentity,
+    actingOptions: List<ActingIdentity>,
+    onActingChange: (ActingIdentity) -> Unit,
 ) {
     val perms = LocalCallerPermissions.current
     // 画面のルート。ブラウザのハッシュと双方向に同期する: 読み込み時に解釈し、遷移時に書き、戻る/進むで読み直す。
@@ -405,6 +435,26 @@ private fun KivraAppContent(
                                 Column(modifier = Modifier.padding(horizontal = 8.dp)) {
                                     Text(role.roleText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     role.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
+                            }
+                            // 操作主体の切替 (Identity Selector)。候補が Operator だけなら出さない。
+                            if (actingOptions.size > 1) {
+                                var actingMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    OutlinedButton(onClick = { actingMenu = true }) {
+                                        Text("操作: " + acting.label.take(14))
+                                    }
+                                    DropdownMenu(expanded = actingMenu, onDismissRequest = { actingMenu = false }) {
+                                        actingOptions.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(option.label) },
+                                                onClick = {
+                                                    actingMenu = false
+                                                    onActingChange(option)
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             OutlinedButton(onClick = onRefresh) { Text("更新") }

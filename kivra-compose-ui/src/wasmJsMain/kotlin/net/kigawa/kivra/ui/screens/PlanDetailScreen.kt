@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.kigawa.kivra.ui.GatedOperation
+import net.kigawa.kivra.ui.LocalActingIdentity
+import net.kigawa.kivra.ui.actingMatches
 import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.NavDestination
 import net.kigawa.kivra.ui.PlanAction
@@ -90,6 +92,10 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
 
     /** Planner から対応 Activity を引く (本人操作の `X-Acting-Activity` に使う、docs/design/23)。 */
     val activityOfPlanner: Map<String, String> = planners.value?.associate { it.id to it.activityId } ?: emptyMap()
+
+    // 本人操作は、ヘッダの主体 (選択中の Identity) と対象の Activity が一致するときだけ出せる (docs/design/23)。
+    val acting = LocalActingIdentity.current
+    fun canActAs(subjectActivityId: String?): Boolean = actingMatches(acting, subjectActivityId)
 
     /** 書き込み 1 件。成功は読み直し、失敗は文言を残す (入力は消さない)。 */
     fun write(label: String, block: suspend () -> Unit) {
@@ -242,6 +248,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     inviteOpen = inviteOpen,
                     onInviteOpenChange = { inviteOpen = it },
                     canManage = canManage,
+                    canActAs = ::canActAs,
                     onInvite = { activityId -> write("招待") { ApiClient.invitePlanPlanner(planId, activityId) } },
                     onLeave = { plannerId ->
                         write("離脱") { ApiClient.leavePlanPlanner(planId, plannerId, activityOfPlanner[plannerId]) }
@@ -251,6 +258,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                 "Invitations" -> PlanInvitationsTab(
                     invitations = invitations,
                     canManage = canManage,
+                    canActAs = ::canActAs,
                     onAccept = { invitation ->
                         write("承諾") { ApiClient.acceptPlanInvitation(planId, invitation.id, actingActivityId = invitation.activityId) }
                     },
@@ -263,6 +271,8 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     discussion = discussion,
                     planners = planners.value,
                     canManage = canManage,
+                    canActAs = ::canActAs,
+                    activityOfPlanner = activityOfPlanner,
                     onSend = { sender, recipient, content ->
                         write("送信") {
                             ApiClient.sendPlanMessage(planId, sender, content, recipient, activityOfPlanner[sender])
@@ -275,6 +285,8 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     planners = planners.value,
                     activities = activities.value,
                     canManage = canManage,
+                    canActAs = ::canActAs,
+                    activityOfPlanner = activityOfPlanner,
                     onNavigate = onNavigate,
                     onPropose = { plannerId, definition, rationale ->
                         write("提案") {
@@ -316,6 +328,8 @@ private fun PlanDiscussionTab(
     discussion: Loaded<List<ApiPlanMessage>>,
     planners: List<ApiPlanPlanner>?,
     canManage: Boolean,
+    canActAs: (String?) -> Boolean,
+    activityOfPlanner: Map<String, String>,
     onSend: (sender: String, recipient: String?, content: String) -> Unit,
 ) {
     val speakers = planners?.filter { canSpeakInDiscussion(it.status) } ?: emptyList()
@@ -349,6 +363,8 @@ private fun PlanDiscussionTab(
                 label = { SelectableText("発言") },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             )
+            // 送信は送信する Planner の本人操作 (docs/design/23)。
+            val speakable = canActAs(activityOfPlanner[senderId])
             Button(
                 onClick = {
                     if (content.isNotBlank()) {
@@ -356,8 +372,15 @@ private fun PlanDiscussionTab(
                         content = ""
                     }
                 },
-                enabled = content.isNotBlank(),
+                enabled = content.isNotBlank() && speakable,
             ) { SelectableText("送信") }
+            if (!speakable) {
+                SelectableText(
+                    "発言は選んだ Planner の Activity として行います (ヘッダの「操作:」で切り替え)。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else if (canManage && speakers.isEmpty()) {
             SelectableText(
                 "発言できる Planner がいません。Planners タブから招待してください。",
@@ -436,6 +459,7 @@ private fun PlanPlannersTab(
     inviteOpen: Boolean,
     onInviteOpenChange: (Boolean) -> Unit,
     canManage: Boolean,
+    canActAs: (String?) -> Boolean,
     onInvite: (String) -> Unit,
     onLeave: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -465,6 +489,16 @@ private fun PlanPlannersTab(
                     ) { SelectableText("招待する") }
                 }
             }
+        }
+        if (canManage && planners.value?.any {
+                (it.status != "LEFT" && it.status != "REMOVED") && !canActAs(it.activityId)
+            } == true
+        ) {
+            SelectableText(
+                "離脱は対応する Activity として操作します (ヘッダの「操作:」で切り替え)。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         LoadedList(planners, emptyText = "Planner はまだいません。招待すると計画が始まります。") { rows ->
             rows.forEach { planner ->
@@ -502,7 +536,11 @@ private fun PlanPlannersTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (canManage && planner.status != "LEFT" && planner.status != "REMOVED") {
-                                TextButton(onClick = { onLeave(planner.id) }) { SelectableText("離脱") }
+                                // 離脱は本人の操作 (docs/design/23)。主体が一致しないと出せない。参加解除は運用者の操作。
+                                TextButton(
+                                    onClick = { onLeave(planner.id) },
+                                    enabled = canActAs(planner.activityId),
+                                ) { SelectableText("離脱") }
                                 TextButton(onClick = { onRemove(planner.id) }) { SelectableText("参加解除") }
                             }
                         }
@@ -518,6 +556,7 @@ private fun PlanPlannersTab(
 private fun PlanInvitationsTab(
     invitations: Loaded<List<ApiPlanInvitation>>,
     canManage: Boolean,
+    canActAs: (String?) -> Boolean,
     onAccept: (ApiPlanInvitation) -> Unit,
     onDecline: (ApiPlanInvitation) -> Unit,
 ) = Column {
@@ -533,9 +572,23 @@ private fun PlanInvitationsTab(
                         SelectableText(invitationStatusLabel(invitation.status), style = MaterialTheme.typography.labelMedium)
                     }
                     if (canManage && invitation.status == "PENDING") {
+                        val allowed = canActAs(invitation.activityId)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onAccept(invitation) }) { SelectableText("承諾") }
-                            OutlinedButton(onClick = { onDecline(invitation) }) { SelectableText("辞退") }
+                            Button(
+                                onClick = { onAccept(invitation) },
+                                enabled = allowed,
+                            ) { SelectableText("承諾") }
+                            OutlinedButton(
+                                onClick = { onDecline(invitation) },
+                                enabled = allowed,
+                            ) { SelectableText("辞退") }
+                        }
+                        if (!allowed) {
+                            SelectableText(
+                                "応答は招待された Activity として行います (ヘッダの「操作:」で ${invitation.activityId} に切り替え)。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -552,6 +605,8 @@ private fun PlanRevisionsTab(
     planners: List<ApiPlanPlanner>?,
     activities: List<ApiHierarchyActivity>?,
     canManage: Boolean,
+    canActAs: (String?) -> Boolean,
+    activityOfPlanner: Map<String, String>,
     onNavigate: (Route) -> Unit,
     onPropose: (plannerId: String, definition: ApiPlanDefinition, rationale: String) -> Unit,
 ) {
@@ -629,6 +684,8 @@ private fun PlanRevisionsTab(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         minLines = 2,
                     )
+                    // 提案は提案する Planner の本人操作 (docs/design/23)。主体が一致するときだけ出せる。
+                    val proposable = canActAs(activityOfPlanner[pickedPlanner])
                     Button(
                         onClick = {
                             val definition = ApiPlanDefinition(
@@ -640,9 +697,16 @@ private fun PlanRevisionsTab(
                             )
                             if (definition.name.isNotBlank()) onPropose(pickedPlanner, definition, rationale.trim())
                         },
-                        enabled = name.isNotBlank(),
+                        enabled = name.isNotBlank() && proposable,
                         modifier = Modifier.padding(top = 8.dp),
                     ) { SelectableText("Revision を提案") }
+                    if (!proposable) {
+                        SelectableText(
+                            "提案は選んだ Planner の Activity として行います (ヘッダの「操作:」で切り替え)。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         } else if (canProposeRevision(plan.status)) {

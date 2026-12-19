@@ -38,6 +38,17 @@ class WorkspaceShellRulesTest {
     }
 
     @Test
+    fun actingMatchesOnlyTheSubjectActivity() {
+        val operator = ActingIdentity(ActingKind.OPERATOR, "operator", "Operator (ADMIN)")
+        val backend = ActingIdentity(ActingKind.ACTIVITY, "act-backend", "Backend")
+        // Operator は対象の Activity と一致しない (本人操作は Activity として行う)。
+        assertFalse(actingMatches(operator, "act-backend"))
+        assertTrue(actingMatches(backend, "act-backend"))
+        assertFalse(actingMatches(backend, "act-security"))
+        assertFalse(actingMatches(backend, null))
+    }
+
+    @Test
     fun actingAsOptionsStartWithTheOperator() {
         val options = actingAsOptions(
             ApiMe("enforce", "OPERATOR", listOf("ORDER_MANAGE")),

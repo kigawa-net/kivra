@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.kigawa.kivra.ui.GatedOperation
+import net.kigawa.kivra.ui.LocalActingIdentity
+import net.kigawa.kivra.ui.actingMatches
 import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.NavDestination
 import net.kigawa.kivra.ui.Route
@@ -136,7 +138,17 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        else -> {
+                            val allowed = actingMatches(LocalActingIdentity.current, inv.activityId)
+                            if (!allowed) {
+                                SelectableText(
+                                    "応答は ${inv.activityId} として行います (ヘッダの「操作:」で切り替え)。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
                                     busy = true
@@ -156,7 +168,7 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                                         }
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && allowed,
                             ) { SelectableText("承諾して計画を開く") }
                             OutlinedButton(
                                 onClick = {
@@ -177,8 +189,9 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                                         }
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && allowed,
                             ) { SelectableText("辞退") }
+                            }
                         }
                     }
                 }

@@ -78,6 +78,15 @@ fun actingAsOptions(me: ApiMe?, activities: List<ApiHierarchyActivity>): List<Ac
     return listOf(operator) + roots
 }
 
+/**
+ * 本人操作を [selected] の主体として行ってよいか (docs/design/23)。
+ * Plan の本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は、
+ * 対象の Activity と選択中の主体が一致するときだけ出せる。
+ * Operator ([ActingKind.OPERATOR]) は一致しない (対象は必ず Activity)。
+ */
+fun actingMatches(selected: ActingIdentity, subjectActivityId: String?): Boolean =
+    selected.kind == ActingKind.ACTIVITY && subjectActivityId != null && selected.id == subjectActivityId
+
 /** Root を選択肢として出してよいか。運用者(ORDER_MANAGE)だけ。取得前・失敗時は出さない。 */
 fun canActAsRoot(me: ApiMe?): Boolean {
     if (me == null) return false

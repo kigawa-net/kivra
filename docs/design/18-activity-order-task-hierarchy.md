@@ -298,7 +298,7 @@
 | Order (project 直結、ACTIVE/PAUSED/STOP_REQUESTED/STOPPED) | Order (Activity 所属。project は Activity 鎖で解決、V78)。STOP_REQUESTED→Modification の REQUESTED、STOPPED→CANCELLED。PAUSED は廃止のため対応なし |
 | 停止要求 (作成/一覧/承認/却下/取消) | 改変フロー (request/decide/apply、REQUESTED→APPROVED/REJECTED→APPLIED) + 承認キュー UI。取消は却下で代用 |
 | 一時停止/再開 | 廃止 (2026-12-10 決定)。中断は CANCELLED、再開は新規 Order で行う |
-| サイクル (開始/一覧/破棄) | TaskRun (start/finish)。破棄は finish(CANCELLED)。サイクル予算は P3 で確定 |
+| サイクル (開始/一覧/破棄) | TaskRun (start/finish)。破棄は停止要求 (`requestStop`、RUNNING → CANCELLING。停止確認は exkes 連携・別途)。サイクル予算は P3 で確定 |
 | 子 order・分割提案 | 子 Order + CREATE_CHILD 改変 |
 | 担当割当 (bind/unbind/assignments) | 割当記録 (grant/bindings 一覧) + 失効 (revoke)。UI の Perms タブに接続済み |
 | 期限延長 | 廃止 (2026-12-10 決定)。期限・上限の語彙は持たない |
@@ -331,7 +331,7 @@
     鎖は Root → project Activity (project_id。無所属 order は Root 直下) → mirror Order (IN_PROGRESS) → cycle Task。
     対応は `hierarchy_cycle_task_links` (V80、追記のみ) で保持し、Bind は空のまま。
     記録点は4箇所 (`SelfDevOrderRepository` の sink 引数、既定 null): 自動開始・手動開始→Run 開始、
-    `evaluateEndedCycles`→SUCCEEDED/FAILED、`abandonCycle`→CANCELLED。記録の失敗は cycle 動作に影響させない (fail-open)。
+    `evaluateEndedCycles`→SUCCEEDED/FAILED、`abandonCycle`→停止要求 (CANCELLING。停止確認は exkes 連携・別途)。記録の失敗は cycle 動作に影響させない (fail-open)。
     配線: `Application` が `CycleTaskRecorder` を作り `OrderWatch` と `SelfDevOrderRouteDeps` に渡す。
 
   - P3: Activity 階層の予算管理 (2026-12-10 決定。chat actions は対象外のため P4 削除対象に移動済み)。

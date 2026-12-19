@@ -135,6 +135,25 @@ class HierarchyScenarioTest {
         assertEquals(allowed(), applier.apply(req.id))
         assertEquals("manages kivra dev", activities.get(ActivityId("kivra-dev"))?.description)
 
+        // 分割提案: 子 Order を CREATE_CHILD で作る (2026-12-19 確定。親の承認を経る)。
+        // activityId / parentId は要求に含めず、対象の Order から導出す。
+        val splitReq = mods.request(
+            target = invRef,
+            requester = invRef,
+            approver = devRef,
+            expectedRevision = 0,
+            modification = Modification(ModificationKind.CREATE_CHILD, "", """{"title":"survey-part-2"}"""),
+            reason = "split the investigation",
+        )
+        assertEquals(allowed(), mods.decide(splitReq.id, devRef, approved = true))
+        assertEquals(allowed(), applier.apply(splitReq.id))
+        val splitChildren = orders.childrenOf(OrderId("investigate"))
+        assertEquals(1, splitChildren.size)
+        assertEquals("survey-part-2", splitChildren[0].title)
+        assertEquals(ActivityId("kivra-dev"), splitChildren[0].activityId, "the activity comes from the parent order")
+        assertEquals(OrderId("investigate"), splitChildren[0].parentId)
+        assertEquals(1, orders.get(OrderId("investigate"))?.revision, "the parent order revision advances")
+
         assertTrue(messages.forRecipient(invRef).isNotEmpty())
         assertTrue(messages.forRecipient(devRef).isNotEmpty())
     }

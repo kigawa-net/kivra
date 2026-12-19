@@ -88,6 +88,9 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
         Loaded()
     }
 
+    /** Planner から対応 Activity を引く (本人操作の `X-Acting-Activity` に使う、docs/design/23)。 */
+    val activityOfPlanner: Map<String, String> = planners.value?.associate { it.id to it.activityId } ?: emptyMap()
+
     /** 書き込み 1 件。成功は読み直し、失敗は文言を残す (入力は消さない)。 */
     fun write(label: String, block: suspend () -> Unit) {
         scope.launch {
@@ -240,14 +243,20 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     onInviteOpenChange = { inviteOpen = it },
                     canManage = canManage,
                     onInvite = { activityId -> write("招待") { ApiClient.invitePlanPlanner(planId, activityId) } },
-                    onLeave = { plannerId -> write("離脱") { ApiClient.leavePlanPlanner(planId, plannerId) } },
+                    onLeave = { plannerId ->
+                        write("離脱") { ApiClient.leavePlanPlanner(planId, plannerId, activityOfPlanner[plannerId]) }
+                    },
                     onRemove = { plannerId -> write("参加解除") { ApiClient.removePlanPlanner(planId, plannerId) } },
                 )
                 "Invitations" -> PlanInvitationsTab(
                     invitations = invitations,
                     canManage = canManage,
-                    onAccept = { invitationId -> write("承諾") { ApiClient.acceptPlanInvitation(planId, invitationId) } },
-                    onDecline = { invitationId -> write("辞退") { ApiClient.declinePlanInvitation(planId, invitationId) } },
+                    onAccept = { invitation ->
+                        write("承諾") { ApiClient.acceptPlanInvitation(planId, invitation.id, actingActivityId = invitation.activityId) }
+                    },
+                    onDecline = { invitation ->
+                        write("辞退") { ApiClient.declinePlanInvitation(planId, invitation.id, invitation.activityId) }
+                    },
                 )
                 "Discussion" -> PlanDiscussionTab(
                     plan = p,
@@ -255,7 +264,9 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     planners = planners.value,
                     canManage = canManage,
                     onSend = { sender, recipient, content ->
-                        write("送信") { ApiClient.sendPlanMessage(planId, sender, content, recipient) }
+                        write("送信") {
+                            ApiClient.sendPlanMessage(planId, sender, content, recipient, activityOfPlanner[sender])
+                        }
                     },
                 )
                 "Revisions" -> PlanRevisionsTab(
@@ -266,7 +277,9 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     canManage = canManage,
                     onNavigate = onNavigate,
                     onPropose = { plannerId, definition, rationale ->
-                        write("提案") { ApiClient.addPlanRevision(planId, plannerId, definition, rationale) }
+                        write("提案") {
+                            ApiClient.addPlanRevision(planId, plannerId, definition, rationale, activityOfPlanner[plannerId])
+                        }
                     },
                 )
                 "Review" -> PlanReviewTab(plan = p, revisions = revisions.value)
@@ -505,8 +518,8 @@ private fun PlanPlannersTab(
 private fun PlanInvitationsTab(
     invitations: Loaded<List<ApiPlanInvitation>>,
     canManage: Boolean,
-    onAccept: (String) -> Unit,
-    onDecline: (String) -> Unit,
+    onAccept: (ApiPlanInvitation) -> Unit,
+    onDecline: (ApiPlanInvitation) -> Unit,
 ) = Column {
     LoadedList(invitations, emptyText = "招待はありません。") { rows ->
         rows.forEach { invitation ->
@@ -521,8 +534,8 @@ private fun PlanInvitationsTab(
                     }
                     if (canManage && invitation.status == "PENDING") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onAccept(invitation.id) }) { SelectableText("承諾") }
-                            OutlinedButton(onClick = { onDecline(invitation.id) }) { SelectableText("辞退") }
+                            Button(onClick = { onAccept(invitation) }) { SelectableText("承諾") }
+                            OutlinedButton(onClick = { onDecline(invitation) }) { SelectableText("辞退") }
                         }
                     }
                 }

@@ -236,7 +236,8 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   Context・Memory・Messages・Proposals・Cost は未実装。
 - **Budget**: Project の独立予算、Planner の計画策定費用の Activity 予算からの消費、適用時の予算確保 (§19) は未実装。
 - **Permission**: Project 生成・改変の専用認可、Plan 確定の認可、Creator の特別権限 (§20) は未確定。
-  現状は REST の `ORDER_MANAGE` のみ。
+  現状は REST の `ORDER_MANAGE` のみ。本人操作の主体確認 (`X-Acting-Activity`) は
+  `docs/design/23-acting-activity.md` で追加済み (権限は変えず、対象との一致検査のみ)。
 - **Audit**: 生成・改変理由の監査ログ (§19) は未実装。`rationale` は Revision に残る。
 - **Order / Task との関連付け**: Project と Order の関係 (§20) は未定義のまま。既存の Project スコープ
   (`selfdev_*`) は `projects.project_id` を共有するため、Plan が作った Project でもそのまま使える。

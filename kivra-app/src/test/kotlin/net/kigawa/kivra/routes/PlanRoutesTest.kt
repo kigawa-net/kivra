@@ -111,6 +111,8 @@ class PlanRoutesTest {
 
             val accepted = client.post("/api/plans/$planId/invitations/$invitationId/accept") {
                 header("X-Auth-Request-Email", PLAN_OPERATOR)
+                // 承諾は招待された Activity の意思 (docs/design/23)。
+                header("X-Acting-Activity", "act-backend")
                 contentType(ContentType.Application.Json)
                 setBody("""{"role":"backend"}""")
             }
@@ -120,11 +122,13 @@ class PlanRoutesTest {
                 header("X-Auth-Request-Email", PLAN_OPERATOR)
             }
             assertEquals(HttpStatusCode.OK, planners.status)
-            val plannerId = json.parseToJsonElement(planners.bodyAsText())
-                .jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+            val plannerJson = json.parseToJsonElement(planners.bodyAsText()).jsonArray.single().jsonObject
+            val plannerId = plannerJson["id"]!!.jsonPrimitive.content
+            val plannerActivityId = plannerJson["activityId"]!!.jsonPrimitive.content
 
             val revised = client.post("/api/plans/$planId/revisions") {
                 header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", plannerActivityId)
                 contentType(ContentType.Application.Json)
                 setBody(
                     """
@@ -213,12 +217,55 @@ class PlanRoutesTest {
                 HttpStatusCode.OK,
                 client.post("/api/plans/$planId/invitations/$invitationId/decline") {
                     header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-security")
                 }.status,
             )
             assertEquals(
                 HttpStatusCode.Conflict,
                 client.post("/api/plans/$planId/invitations/$invitationId/revoke") {
                     header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+        }
+    }
+
+    @Test
+    fun `personal operations need the acting activity header`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+
+            // ヘッダが無ければ 400 (ACTING_REQUIRED)、対象と一致しなければ 403 (ACTING_MISMATCH)。
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.Forbidden,
+                client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-security")
+                }.status,
+            )
+            // 一致すれば通る。承諾は招待された Activity の意思。
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-backend")
                 }.status,
             )
         }

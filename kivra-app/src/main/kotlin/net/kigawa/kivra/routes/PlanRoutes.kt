@@ -329,11 +329,41 @@ private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevis
 
 private fun Refusal.httpStatus(): HttpStatusCode = when (this) {
     Refusal.NOT_FOUND -> HttpStatusCode.NotFound
+    Refusal.ACTING_MISMATCH -> HttpStatusCode.Forbidden
     Refusal.ALREADY_EXISTS, Refusal.REVISION_MISMATCH, Refusal.CYCLIC_DEPENDENCY,
     Refusal.WRONG_STATUS, Refusal.INVALID_TARGET, Refusal.NO_ACTIVE_PLANNERS,
     Refusal.NO_BASE_REVISION, Refusal.PROJECT_MISMATCH,
     -> HttpStatusCode.Conflict
     else -> HttpStatusCode.BadRequest
+}
+
+/**
+ * 本人操作の主体 (docs/design/23-acting-activity.md)。
+ * Planner と 1:1 の操作 (招待の応答・離脱・Revision の提案・議論の送信) では、
+ * 対象の Planner / 招待に対応する Activity をヘッダで示し、サーバが一致を検査する。
+ * 権限判定は従来どおり ORDER_MANAGE (仕様 §20 の未確定事項に依存しないため)。
+ */
+private const val ACTING_ACTIVITY_HEADER = "X-Acting-Activity"
+
+private fun ApplicationCall.actingActivityId(): String? = request.headers[ACTING_ACTIVITY_HEADER]
+
+/**
+ * 本人操作の前処理。[expected] が null のとき (対象が見つからなかったとき) は呼び出し側で 404 を出す。
+ * ヘッダが無ければ 400 (ACTING_REQUIRED)、対象と一致しなければ 403 (ACTING_MISMATCH)。
+ * false のときは応答済み。
+ */
+private suspend fun ApplicationCall.checkActing(expected: String?): Boolean {
+    if (expected == null) return true
+    val header = actingActivityId()
+    if (header == null) {
+        respond(HttpStatusCode.BadRequest, PlanApiError(Refusal.ACTING_REQUIRED.name))
+        return false
+    }
+    if (header != expected) {
+        respond(HttpStatusCode.Forbidden, PlanApiError(Refusal.ACTING_MISMATCH.name))
+        return false
+    }
+    return true
 }
 
 /** 認証と権限。false のときは応答済みなので、呼び出し側はそのまま return する。 */
@@ -495,6 +525,13 @@ internal fun Route.configurePlanRoutes(
     post("/api/plans/{id}/invitations/{invitationId}/accept") {
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_accept")) return@post
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        val invitation = plans.invitation(invitationId)
+        if (invitation == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        // 承諾は招待された Activity の意思 (docs/design/23)。
+        if (!call.checkActing(invitation.activityId.value)) return@post
         val role = runCatching { call.receive<AcceptInvitationRequest>().role }.getOrNull()
         call.respondDecision(plans.acceptInvitation(invitationId, role))
     }
@@ -502,6 +539,12 @@ internal fun Route.configurePlanRoutes(
     post("/api/plans/{id}/invitations/{invitationId}/decline") {
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_decline")) return@post
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        val invitation = plans.invitation(invitationId)
+        if (invitation == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        if (!call.checkActing(invitation.activityId.value)) return@post
         call.respondDecision(plans.declineInvitation(invitationId))
     }
 
@@ -514,7 +557,15 @@ internal fun Route.configurePlanRoutes(
 
     post("/api/plans/{id}/planners/{plannerId}/leave") {
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_leave")) return@post
-        call.respondDecision(plans.leave(PlannerId(call.pathParam("plannerId").orEmpty())))
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        val planner = plans.planner(plannerId)
+        if (planner == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        // 離脱は本人 (対応する Activity) の操作 (docs/design/23)。参加解除 (remove) は運用者の操作なので不要。
+        if (!call.checkActing(planner.activityId.value)) return@post
+        call.respondDecision(plans.leave(plannerId))
     }
 
     post("/api/plans/{id}/planners/{plannerId}/remove") {
@@ -526,6 +577,13 @@ internal fun Route.configurePlanRoutes(
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_revision_add")) return@post
         val planId = call.planId()
         val body = call.receive<AddPlanRevisionRequest>()
+        val author = plans.planner(PlannerId(body.plannerId))
+        if (author == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        // 提案は提案する Planner の意思 (docs/design/23)。
+        if (!call.checkActing(author.activityId.value)) return@post
         val result = plans.addRevision(
             planId,
             PlannerId(body.plannerId),
@@ -554,6 +612,13 @@ internal fun Route.configurePlanRoutes(
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_message_send")) return@post
         val planId = call.planId()
         val body = call.receive<SendPlanMessageRequest>()
+        val sender = plans.planner(PlannerId(body.senderPlannerId))
+        if (sender == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        // 送信は送信する Planner の意思 (docs/design/23)。
+        if (!call.checkActing(sender.activityId.value)) return@post
         when (
             val result = plans.sendMessage(
                 planId = planId,

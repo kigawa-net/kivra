@@ -143,7 +143,7 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                                     error = null
                                     scope.launch {
                                         try {
-                                            ApiClient.acceptPlanInvitation(inv.planId, invitationId)
+                                            ApiClient.acceptPlanInvitation(inv.planId, invitationId, actingActivityId = inv.activityId)
                                             onNavigate(Route.PlanDetail(inv.planId))
                                         } catch (e: CancellationException) {
                                             throw e
@@ -164,7 +164,7 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                                     error = null
                                     scope.launch {
                                         try {
-                                            ApiClient.declinePlanInvitation(inv.planId, invitationId)
+                                            ApiClient.declinePlanInvitation(inv.planId, invitationId, inv.activityId)
                                             onNavigate(Route.Page(NavDestination.Plans))
                                         } catch (e: CancellationException) {
                                             throw e

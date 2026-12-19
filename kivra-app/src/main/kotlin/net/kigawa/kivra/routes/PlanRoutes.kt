@@ -466,6 +466,13 @@ internal fun Route.configurePlanRoutes(
         call.respondDecision(plans.declineInvitation(invitationId))
     }
 
+    /** 招待の取消 (docs/design/21 §2.5)。PENDING からのみ。承諾後は離脱で扱う。 */
+    post("/api/plans/{id}/invitations/{invitationId}/revoke") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_revoke")) return@post
+        val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        call.respondDecision(plans.revokeInvitation(invitationId))
+    }
+
     post("/api/plans/{id}/planners/{plannerId}/leave") {
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_leave")) return@post
         call.respondDecision(plans.leave(PlannerId(call.pathParam("plannerId").orEmpty())))

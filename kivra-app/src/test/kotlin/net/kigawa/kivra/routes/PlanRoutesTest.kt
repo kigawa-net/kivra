@@ -190,6 +190,41 @@ class PlanRoutesTest {
     }
 
     @Test
+    fun `pending invitations can be revoked and answered invitations cannot`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-security"}""")
+            }
+            assertEquals(HttpStatusCode.Created, invited.status)
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+
+            // 一度辞退すると応答は終端で、取消は 409 (docs/design/20 §3)。
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/invitations/$invitationId/decline") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.Conflict,
+                client.post("/api/plans/$planId/invitations/$invitationId/revoke") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+        }
+    }
+
+    @Test
     fun `unauthorized and unknown plans are refused`() = TestDb().use { db ->
         testApplication {
             setUp(db)

@@ -406,6 +406,91 @@ class HierarchyCommsRoutesTest {
     }
 
     @Test
+    fun `create child modification creates a task through the flow`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            // parentId / orderId は要求に含めず、JSON の子定義だけを渡す (2026-12-19 確定)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"TASK","targetId":"t1","expectedRevision":0,"modificationKind":"CREATE_CHILD","newValue":"{\"title\":\"kid\",\"description\":\"sub task\"}","reason":"grow"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            assertEquals("o1", requested.json().getValue("approver").jsonObject.getValue("id").jsonPrimitive.content)
+
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ORDER","approverId":"o1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, applied.status)
+
+            val children = client.get("/api/hierarchy/tasks/t1/children") { header("X-Auth-Request-Email", OPERATOR) }
+            assertEquals(HttpStatusCode.OK, children.status)
+            val rows = Json.parseToJsonElement(children.bodyAsText()).jsonArray
+            assertEquals(1, rows.size)
+            val kid = rows[0].jsonObject
+            assertEquals("kid", kid.getValue("title").jsonPrimitive.content)
+            assertEquals("sub task", kid.getValue("description").jsonPrimitive.content)
+            assertEquals("t1", kid.getValue("parentId").jsonPrimitive.content, "the parent id comes from the target")
+            assertEquals("o1", kid.getValue("orderId").jsonPrimitive.content, "the order id comes from the target")
+
+            // 適用後は親の revision が進む
+            val parent = client.get("/api/hierarchy/tasks/t1") { header("X-Auth-Request-Email", OPERATOR) }
+            assertEquals(1, parent.json().getValue("revision").jsonPrimitive.content.toLong())
+
+            val again = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Conflict, again.status, "no double apply")
+        }
+    }
+
+    @Test
+    fun `create child with an unknown key is refused and creates nothing`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"TASK","targetId":"t1","expectedRevision":0,"modificationKind":"CREATE_CHILD","newValue":"{\"title\":\"kid\",\"orderId\":\"hacked\"}","reason":"grow"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val approved = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ORDER","approverId":"o1","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.OK, approved.status)
+
+            val applied = client.post("/api/hierarchy/modifications/$id/apply") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.BadRequest, applied.status, "unknown keys are refused")
+
+            val children = client.get("/api/hierarchy/tasks/t1/children") { header("X-Auth-Request-Email", OPERATOR) }
+            assertEquals(0, Json.parseToJsonElement(children.bodyAsText()).jsonArray.size)
+        }
+    }
+
+    @Test
     fun `root activity delete cannot even be requested`() = TestDb().use { db ->
         testApplication {
             setUp(db)

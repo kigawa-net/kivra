@@ -292,6 +292,14 @@ class DbPlanInvitationStore(private val database: Database) : PlanInvitationStor
             ).map { it.toInvitation() }
     }
 
+    override fun ofActivity(activityId: ActivityId): List<PlanInvitation> = transaction(database) {
+        PlanInvitationsTable.selectAll().where { PlanInvitationsTable.activityId eq activityId.value }
+            .orderBy(
+                PlanInvitationsTable.createdAt to SortOrder.ASC,
+                PlanInvitationsTable.id to SortOrder.ASC,
+            ).map { it.toInvitation() }
+    }
+
     override fun put(invitation: PlanInvitation): Unit = transaction(database) {
         val updated = PlanInvitationsTable.update({ PlanInvitationsTable.id eq invitation.id.value }) {
             it[planId] = invitation.planId.value

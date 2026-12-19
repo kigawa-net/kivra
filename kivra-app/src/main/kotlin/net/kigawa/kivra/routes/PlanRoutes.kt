@@ -449,8 +449,28 @@ internal fun Route.configurePlanRoutes(
     get("/api/plans") {
         if (!call.authorized(identity, guard, Permission.READ, "plan_list")) return@get
         val createdBy = call.request.queryParameters["createdBy"]
-        val list = if (createdBy.isNullOrBlank()) plans.all() else plans.createdBy(ActivityId(createdBy))
+        // 参加中の一覧 (docs/design/21 §2.5)。createdBy と併用も可 (作成かつ参加)。
+        val plannerActivityId = call.request.queryParameters["plannerActivityId"]
+        val list = when {
+            !createdBy.isNullOrBlank() -> plans.createdBy(ActivityId(createdBy))
+            else -> plans.all()
+        }.filter { plan ->
+            plannerActivityId.isNullOrBlank() ||
+                plans.plannersOf(plan.id).any { it.activityId.value == plannerActivityId }
+        }
         call.respond(list.map { it.toJson(projects) })
+    }
+
+    /** ある Activity が受けた招待 (「招待待ち」)。`GET /api/invitations?activityId=&pending=`。 */
+    get("/api/invitations") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_list")) return@get
+        val activityId = call.request.queryParameters["activityId"]
+        if (activityId.isNullOrBlank()) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("activityId is required"))
+            return@get
+        }
+        val pendingOnly = call.request.queryParameters["pending"]?.lowercase() != "false"
+        call.respond(plans.invitationsFor(ActivityId(activityId), pendingOnly).map { it.toJson() })
     }
 
     get("/api/plans/{id}") {

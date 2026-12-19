@@ -24,6 +24,9 @@ interface PlannerStore {
 interface PlanInvitationStore {
     fun get(id: PlanInvitationId): PlanInvitation?
     fun ofPlan(planId: PlanId): List<PlanInvitation>
+
+    /** ある Activity が受けた招待 (計画一覧の「招待待ち」、docs/design/21 §2.5)。順序は (createdAt, id) 昇順。 */
+    fun ofActivity(activityId: net.kigawa.kivra.core.hierarchy.ActivityId): List<PlanInvitation>
     fun put(invitation: PlanInvitation)
 }
 
@@ -78,6 +81,10 @@ class InMemoryPlanInvitationStore : PlanInvitationStore {
     override fun get(id: PlanInvitationId): PlanInvitation? = rows[id]
     override fun ofPlan(planId: PlanId): List<PlanInvitation> =
         rows.values.filter { it.planId == planId }
+            .sortedWith(compareBy({ it.createdAt }, { it.id.value }))
+
+    override fun ofActivity(activityId: net.kigawa.kivra.core.hierarchy.ActivityId): List<PlanInvitation> =
+        rows.values.filter { it.activityId == activityId }
             .sortedWith(compareBy({ it.createdAt }, { it.id.value }))
     override fun put(invitation: PlanInvitation) { rows[invitation.id] = invitation }
 }

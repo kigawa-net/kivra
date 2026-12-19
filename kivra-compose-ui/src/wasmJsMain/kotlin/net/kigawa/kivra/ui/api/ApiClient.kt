@@ -1421,6 +1421,17 @@ private class HierarchyCreateTaskBody(
     /** 計画の一覧。`GET /api/plans`。全件 (読み取り READ)。 */
     suspend fun getPlans(): List<ApiPlan> = getJson("/api/plans")
 
+    /** その Activity が参加している計画 (一覧の「参加中」)。`GET /api/plans?plannerActivityId=`。 */
+    suspend fun getPlansWithPlanner(activityId: String): List<ApiPlan> =
+        getJson("/api/plans?plannerActivityId=${percentEncode(activityId)}")
+
+    /** その Activity が受けた招待 (一覧の「招待待ち」)。`GET /api/invitations?activityId=&pending=`。 */
+    suspend fun getPlanInvitationsFor(activityId: String, pending: Boolean = true): List<ApiPlanInvitation> =
+        getJson(
+            "/api/invitations?activityId=${percentEncode(activityId)}" +
+                if (pending) "" else "&pending=false",
+        )
+
     /** 計画の詳細。`GET /api/plans/{id}`。404 は無い計画。 */
     suspend fun getPlan(planId: String): ApiPlan = getJson("/api/plans/${percentEncode(planId)}")
 

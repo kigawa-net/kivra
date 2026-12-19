@@ -302,6 +302,66 @@ class PlanManagerTest {
     }
 
     @Test
+    fun `plans and invitations of an activity are filterable`() {
+        val plan = createPlan()
+        inviteAndJoin(plan.id, backend)
+        // 参加中の一覧 (docs/design/21 §2.5)。参加していない Activity は出ない。
+        assertEquals(listOf(plan.id), manager.plansOfPlanner(backend).map { it.id })
+        assertTrue(manager.plansOfPlanner(security).isEmpty())
+
+        // 招待待ち: PENDING のみ (承諾済みは出さない)。
+        val invitation = assertIs<PlanInvitationResult.Created>(
+            manager.invite(plan.id, security, EntityRef.Activity(creator)),
+        ).invitation
+        assertEquals(listOf(invitation.id), manager.invitationsFor(security).map { it.id })
+        manager.acceptInvitation(invitation.id)
+        assertTrue(manager.invitationsFor(security).isEmpty())
+        assertEquals(listOf(invitation.id), manager.invitationsFor(security, pendingOnly = false).map { it.id })
+    }
+
+    @Test
+    fun `a replan with a stale base cannot be finalized`() {
+        // 初回の計画で Project を作り、Revision 1 を確定する。
+        val first = createPlan()
+        val firstPlanner = inviteAndJoin(first.id, backend)
+        val firstRevision = assertIs<PlanRevisionResult.Created>(
+            manager.addRevision(first.id, firstPlanner.id, definition(), "初版"),
+        ).revision
+        manager.openReview(first.id)
+        assertEquals(Decision.Allowed, manager.finalize(first.id, firstRevision.id))
+        val created = assertIs<PlanApplyResult.Applied>(manager.apply(first.id))
+
+        // 基準が Revision 1 で有効なうちに 2 つの REPLAN を作る。
+        fun replanPlan(name: String) = assertIs<PlanCreationResult.Created>(
+            manager.createPlan(
+                creator, PlanType.REPLAN, name, "",
+                targetProjectId = created.project.id,
+                baseProjectRevisionId = created.revision.id,
+            ),
+        ).plan
+        val winner = replanPlan("winner")
+        val loser = replanPlan("loser")
+        val loserPlanner = inviteAndJoin(loser.id, security)
+        val loserRevision = assertIs<PlanRevisionResult.Created>(
+            manager.addRevision(loser.id, loserPlanner.id, definition(), "loser"),
+        ).revision
+        manager.openReview(loser.id)
+
+        // winner が先に適用して Project の Revision が進む。
+        val winnerPlanner = inviteAndJoin(winner.id, backend)
+        val winnerRevision = assertIs<PlanRevisionResult.Created>(
+            manager.addRevision(winner.id, winnerPlanner.id, definition(), "winner"),
+        ).revision
+        manager.openReview(winner.id)
+        assertEquals(Decision.Allowed, manager.finalize(winner.id, winnerRevision.id))
+        assertEquals(2L, assertIs<PlanApplyResult.Applied>(manager.apply(winner.id)).revision.revision)
+
+        // loser の基準は古い (§19 Revision の競合)。評価の段階 (確定) で拒否する。
+        assertEquals(Decision.Refused(Refusal.REVISION_MISMATCH), manager.finalize(loser.id, loserRevision.id))
+        assertEquals(PlanStatus.REVIEWING, manager.get(loser.id)?.status)
+    }
+
+    @Test
     fun `suspended and cancelled plans do not accept revisions`() {
         val plan = createPlan()
         val planner = inviteAndJoin(plan.id, backend)

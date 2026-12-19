@@ -41,6 +41,10 @@ enum class Refusal {
     NO_ACTIVE_PLANNERS,
     /** REPLAN の対象 Project に現在 Revision がない (Plan を経ずに作られた Project)。 */
     NO_BASE_REVISION,
+    /** 本人操作なのに `X-Acting-Activity` ヘッダが無い (docs/design/23)。 */
+    ACTING_REQUIRED,
+    /** 本人操作の主体が対象と一致しない (招待された Activity / Planner の対応 Activity)。 */
+    ACTING_MISMATCH,
 }
 
 /** プロジェクト ID の形 (ULID、サーバーの PROJECT_ID_SHAPE と同じ)。null は無所属。 */

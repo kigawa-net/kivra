@@ -73,6 +73,9 @@ object ApiClient {
 
     private const val OPERATIONS_BASE_PATH = "/api/operations"
 
+    /** 本人操作の主体 (docs/design/23)。Plan の本人操作 (応答・離脱・提案・送信) で必須。 */
+    private const val ACTING_ACTIVITY_HEADER = "X-Acting-Activity"
+
     /** null は親なしの一覧。親 ID を指定すると、その Project / Operation の子を取得する。 */
     suspend fun getOperations(parentId: String? = null): List<ApiOperation> =
         getJson(net.kigawa.kivra.ui.operationsPath(parentId))
@@ -1077,13 +1080,13 @@ private class HierarchyCreateTaskBody(
      * 書き込みの共通処理。2xx 以外は [ApiException](HTTP ステータス付き)を投げる。通信の失敗は status を null にした [ApiException]。
      * 応答の本文は読まない(承認の応答は使わないため、本文の形の違いで成功を失敗にしない)。
      */
-    private suspend inline fun <reified B : Any> postWrite(path: String, body: B) {
-        postWriteText(path, body)
+    private suspend inline fun <reified B : Any> postWrite(path: String, body: B, actingActivityId: String? = null) {
+        postWriteText(path, body, actingActivityId)
     }
 
     /** [postWriteReply] の本文の文字列だけを返す版。応答の本文の `status` などを読む時に使う。 */
-    private suspend inline fun <reified B : Any> postWriteText(path: String, body: B): String =
-        postWriteReply(path, body).text
+    private suspend inline fun <reified B : Any> postWriteText(path: String, body: B, actingActivityId: String? = null): String =
+        postWriteReply(path, body, actingActivityId = actingActivityId).text
 
     /** 書き込みの動詞を選べる版(PUT / DELETE。応答の本文は読まない)。 */
     private suspend inline fun <reified B : Any> writeWith(verb: HttpMethod, path: String, body: B) {
@@ -1097,7 +1100,13 @@ private class HierarchyCreateTaskBody(
      * [postWrite] の本文とステータスを返す版。セッション切れの後は送らない。送信中は [ApiSession.hold] で定期更新を止める。
      * 204 は本文なしの成功。2xx で JSON でない応答はサインイン画面への追従とみなし、セッション切れにする(旧 UI と同じ)。
      */
-    private suspend inline fun <reified B : Any> postWriteReply(path: String, body: B, verb: HttpMethod = HttpMethod.Post): WriteReply {
+    private suspend inline fun <reified B : Any> postWriteReply(
+        path: String,
+        body: B,
+        verb: HttpMethod = HttpMethod.Post,
+        /** 本人操作の主体 (docs/design/23)。指定すると `X-Acting-Activity` を送る。 */
+        actingActivityId: String? = null,
+    ): WriteReply {
         checkSession()
         ApiSession.hold()
         try {
@@ -1105,6 +1114,7 @@ private class HierarchyCreateTaskBody(
                 client.request(path) {
                     method = verb
                     contentType(ContentType.Application.Json)
+                    if (actingActivityId != null) header(ACTING_ACTIVITY_HEADER, actingActivityId)
                     setBody(body)
                 }
             } catch (e: CancellationException) {
@@ -1432,10 +1442,12 @@ private class HierarchyCreateTaskBody(
         senderPlannerId: String,
         content: String,
         recipientPlannerId: String? = null,
+        actingActivityId: String? = null,
     ): ApiPlanMessage = replyJson.decodeFromString(
         postWriteText(
             "/api/plans/${percentEncode(planId)}/messages",
             SendPlanMessageBody(senderPlannerId, recipientPlannerId, content),
+            actingActivityId,
         ),
     )
 
@@ -1468,16 +1480,33 @@ private class HierarchyCreateTaskBody(
     )
 
     /** 招待の承諾。`POST /api/plans/{id}/invitations/{invitationId}/accept`。承諾すると Planner が作られる。 */
-    suspend fun acceptPlanInvitation(planId: String, invitationId: String, role: String? = null) =
-        postWrite("/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/accept", AcceptPlanBody(role))
+    /** 承諾。招待された Activity を [actingActivityId] で示す (サーバが一致を検査)。 */
+    suspend fun acceptPlanInvitation(
+        planId: String,
+        invitationId: String,
+        role: String? = null,
+        actingActivityId: String? = null,
+    ) = postWrite(
+        "/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/accept",
+        AcceptPlanBody(role),
+        actingActivityId,
+    )
 
     /** 招待の辞退。`POST .../decline`。 */
-    suspend fun declinePlanInvitation(planId: String, invitationId: String) =
-        postWrite("/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/decline", EmptyJsonBody())
+    suspend fun declinePlanInvitation(planId: String, invitationId: String, actingActivityId: String? = null) =
+        postWrite(
+            "/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/decline",
+            EmptyJsonBody(),
+            actingActivityId,
+        )
 
     /** Planner の離脱 (自発)。`POST /api/plans/{id}/planners/{plannerId}/leave`。履歴は残る。 */
-    suspend fun leavePlanPlanner(planId: String, plannerId: String) =
-        postWrite("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/leave", EmptyJsonBody())
+    suspend fun leavePlanPlanner(planId: String, plannerId: String, actingActivityId: String? = null) =
+        postWrite(
+            "/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/leave",
+            EmptyJsonBody(),
+            actingActivityId,
+        )
 
     /** Planner の参加解除 (運用者)。`POST .../remove`。履歴は残る。 */
     suspend fun removePlanPlanner(planId: String, plannerId: String) =
@@ -1489,10 +1518,12 @@ private class HierarchyCreateTaskBody(
         plannerId: String,
         definition: ApiPlanDefinition,
         rationale: String = "",
+        actingActivityId: String? = null,
     ): ApiPlanRevision = replyJson.decodeFromString(
         postWriteText(
             "/api/plans/${percentEncode(planId)}/revisions",
             AddPlanRevisionBody(plannerId, definition, rationale),
+            actingActivityId,
         ),
     )
 

@@ -14,6 +14,7 @@ class HierarchyRunRulesTest {
     @Test
     fun statusLabelsAreJapanese() {
         assertEquals("実行中", hierarchyRunStatusLabel("RUNNING"))
+        assertEquals("停止要求中", hierarchyRunStatusLabel("CANCELLING"))
         assertEquals("成功", hierarchyRunStatusLabel("SUCCEEDED"))
         assertEquals("失敗", hierarchyRunStatusLabel("FAILED"))
         assertEquals("取消", hierarchyRunStatusLabel("CANCELLED"))
@@ -21,17 +22,33 @@ class HierarchyRunRulesTest {
     }
 
     @Test
-    fun onlyRunningCanFinish() {
-        assertTrue(canFinishHierarchyRun("RUNNING"))
-        assertFalse(canFinishHierarchyRun("SUCCEEDED"))
-        assertFalse(canFinishHierarchyRun("FAILED"))
-        assertEquals(listOf("SUCCEEDED", "FAILED", "CANCELLED"), HIERARCHY_RUN_FINISH_OPTIONS)
+    fun stopIsRequestedFromRunningAndConfirmedFromCancelling() {
+        // 停止要求は RUNNING のみ (RUNNING → CANCELLING)
+        assertTrue(canStopHierarchyRun("RUNNING"))
+        assertFalse(canStopHierarchyRun("CANCELLING"))
+        assertFalse(canStopHierarchyRun("SUCCEEDED"))
+        // 停止の確認 (CANCELLED) は CANCELLING のみ。確認前に CANCELLED にしない
+        assertTrue(canConfirmStopHierarchyRun("CANCELLING"))
+        assertFalse(canConfirmStopHierarchyRun("RUNNING"))
+        assertFalse(canConfirmStopHierarchyRun("SUCCEEDED"))
+    }
+
+    @Test
+    fun finishOptionsFollowTheStateMachine() {
+        assertEquals(listOf("SUCCEEDED", "FAILED"), hierarchyRunFinishOptions("RUNNING"))
+        assertEquals(listOf("CANCELLED"), hierarchyRunFinishOptions("CANCELLING"))
+        assertEquals(emptyList(), hierarchyRunFinishOptions("SUCCEEDED"))
+        assertEquals(emptyList(), hierarchyRunFinishOptions("FAILED"))
+        assertEquals(emptyList(), hierarchyRunFinishOptions("CANCELLED"))
     }
 
     @Test
     fun summaryCountsByStatus() {
-        val runs = listOf(run("a", "RUNNING"), run("b", "SUCCEEDED"), run("c", "SUCCEEDED"), run("d", "WEIRD"))
-        assertEquals("実行中 1 · 成功 2 · WEIRD 1", hierarchyRunStatusSummary(runs))
+        val runs = listOf(
+            run("a", "RUNNING"), run("b", "SUCCEEDED"), run("c", "SUCCEEDED"),
+            run("d", "WEIRD"), run("e", "CANCELLING"),
+        )
+        assertEquals("実行中 1 · 停止要求中 1 · 成功 2 · WEIRD 1", hierarchyRunStatusSummary(runs))
         assertEquals("Run はありません", hierarchyRunStatusSummary(emptyList()))
     }
 

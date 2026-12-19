@@ -37,7 +37,7 @@
 | Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET /api/hierarchy/modifications?targetKind=&targetId=`、`GET .../{id}`、`GET .../{id}/revisions`、`POST .../{id}/decide`、`POST .../{id}/apply` |
 | 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`、`DELETE /api/hierarchy/bindings` |
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
-| 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
+| 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
 | Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
 | MCP (AI 向け) | `kivra_hierarchy_activity_get/order_get/task_get`、`..._create`、`message_send/message_list`、`modification_request/modification_decide` |
 
@@ -62,7 +62,7 @@
 | Messages | なし | **追加**: Activity/Order 詳細のタブ + `#/activities/<aid>/messages`。API は `recipientKind+recipientId` / `conversationId` |
 | Approvals | 承認 (`stop-requests`) | Modification 承認 (`decide`/`apply`) を別キューで追加。既存の停止要求承認と混ぜない |
 | Permissions | なし (担当 Assignees のみ) | **追加**: Activity/Order 詳細の Perms タブ。DomainBind / ScopedBind の表示 + `revokeDetailed` 影響範囲 |
-| Runs | Run 詳細 | Task 詳細の Runs タブに接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`) |
+| Runs | Run 詳細 | Task 詳細の Runs タブに接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/stop` (停止要求)、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`)。終了の選択肢は状態ごとに変わる (RUNNING: 成功/失敗、CANCELLING: 取消) |
 | Audit | Dashboard activity + `docs/dashboard-audit.md` | 流用。新規 API なし |
 | Resources | 予算 (全体/配下) | 流用。新規 API なし |
 
@@ -144,7 +144,7 @@ URL 追加案 (hash、16 §3 の流儀):
 | 2 Entity 管理 | 詳細の Overview タブ、Inspector のエンティティ結線 | `EntityOverviewRules.kt`、`HierarchyScreens.kt` |
 | 3 Communication | Messages ワークスペース（`#/messages`、受信/会話/送信、受領） | `MessageRules.kt`、`MessagesScreen.kt`、`Navigation.kt` |
 | 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
-| 5 Execution | Run 状態概要・終端・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
+| 5 Execution | Run 状態概要・停止要求・終了・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
 | 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
 | 7 Customization | レイアウト・タブの端末保存/復元、コマンドパレット、Ctrl+B/J/P/K | `WorkspaceShellRules.kt`（永続化部）、`BrowserBridge.kt` |
 

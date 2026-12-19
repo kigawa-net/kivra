@@ -12,22 +12,36 @@ import net.kigawa.kivra.ui.api.ApiHierarchyRun
 /** Run の状態の表示名。知らない状態はそのまま出す。 */
 fun hierarchyRunStatusLabel(status: String): String = when (status) {
     "RUNNING" -> "実行中"
+    "CANCELLING" -> "停止要求中"
     "SUCCEEDED" -> "成功"
     "FAILED" -> "失敗"
     "CANCELLED" -> "取消"
     else -> status
 }
 
-/** 終端操作を出せる状態。RUNNING からのみ終端できる(サーバーと同じ規則)。 */
-fun canFinishHierarchyRun(status: String): Boolean = status == "RUNNING"
+/** 停止要求を出せる状態。RUNNING のみ (RUNNING → CANCELLING)。 */
+fun canStopHierarchyRun(status: String): Boolean = status == "RUNNING"
 
-/** 終端の選択肢。 */
-val HIERARCHY_RUN_FINISH_OPTIONS: List<String> = listOf("SUCCEEDED", "FAILED", "CANCELLED")
+/**
+ * 停止の確認 (CANCELLED) を出せる状態。CANCELLING のみ
+ * (停止要求と停止完了を区別し、確認前に CANCELLED にしない。サーバーと同じ規則)。
+ */
+fun canConfirmStopHierarchyRun(status: String): Boolean = status == "CANCELLING"
 
-/** 状態別の件数。表示順は実行中・成功・失敗・取消、その後に知らない状態(受け取った順)。 */
+/**
+ * 状態ごとの終了の選択肢。RUNNING は成功/失敗、CANCELLING は停止確認 (取消)、
+ * それ以外 (終端状態) は空。
+ */
+fun hierarchyRunFinishOptions(status: String): List<String> = when (status) {
+    "RUNNING" -> listOf("SUCCEEDED", "FAILED")
+    "CANCELLING" -> listOf("CANCELLED")
+    else -> emptyList()
+}
+
+/** 状態別の件数。表示順は実行中・停止要求中・成功・失敗・取消、その後に知らない状態(受け取った順)。 */
 fun hierarchyRunStatusCounts(runs: List<ApiHierarchyRun>): List<Pair<String, Int>> {
     val byStatus = runs.groupingBy { it.status }.eachCount()
-    val known = listOf("RUNNING", "SUCCEEDED", "FAILED", "CANCELLED").filter { it in byStatus }
+    val known = listOf("RUNNING", "CANCELLING", "SUCCEEDED", "FAILED", "CANCELLED").filter { it in byStatus }
     val unknown = byStatus.keys.filter { it !in known }
     return (known + unknown).map { it to (byStatus[it] ?: 0) }
 }

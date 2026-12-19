@@ -39,9 +39,9 @@ import net.kigawa.kivra.ui.messageEdges
 import net.kigawa.kivra.ui.ORDER_ACCEPTANCE_NOTE
 import net.kigawa.kivra.ui.TASK_REVISION_NOTE
 import net.kigawa.kivra.ui.bindSummaryText
-import net.kigawa.kivra.ui.canFinishHierarchyRun
-import net.kigawa.kivra.ui.HIERARCHY_RUN_FINISH_OPTIONS
+import net.kigawa.kivra.ui.canStopHierarchyRun
 import net.kigawa.kivra.ui.hierarchyArtifactNameError
+import net.kigawa.kivra.ui.hierarchyRunFinishOptions
 import net.kigawa.kivra.ui.hierarchyRunStatusLabel
 import net.kigawa.kivra.ui.hierarchyRunStatusSummary
 import net.kigawa.kivra.ui.modificationDiffRows
@@ -957,9 +957,30 @@ private fun RunCard(run: ApiHierarchyRun, canManage: Boolean, onChanged: () -> U
             SelectableText(run.id, style = MaterialTheme.typography.titleSmall)
             DetailRow("状態", hierarchyRunStatusLabel(run.status))
             DetailRow("開始", run.createdAt)
-            if (canManage && canFinishHierarchyRun(run.status)) {
+            if (canManage && canStopHierarchyRun(run.status)) {
+                // 停止要求 (RUNNING → CANCELLING)。停止完了は exkes の停止確認後 (サーバーの状態機械)。
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                ApiClient.stopHierarchyRun(run.id)
+                                onChanged()
+                            } catch (e: Exception) {
+                                error = loadErrorMessage(e)
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) { SelectableText("停止要求") }
+            }
+            val finishOptions = hierarchyRunFinishOptions(run.status)
+            if (canManage && finishOptions.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HIERARCHY_RUN_FINISH_OPTIONS.forEach { status ->
+                    finishOptions.forEach { status ->
                         Button(
                             enabled = !busy,
                             onClick = {

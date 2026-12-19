@@ -634,9 +634,13 @@ private class HierarchyCreateTaskBody(
     suspend fun startHierarchyRun(taskId: String) =
         postWrite("/api/hierarchy/tasks/${percentEncode(taskId)}/runs", EmptyJsonBody())
 
-    /** Task の実行の終端化。RUNNING からのみ (SUCCEEDED/FAILED/CANCELLED)。 */
+    /** Task の実行の終了。SUCCEEDED/FAILED は RUNNING からのみ、CANCELLED は停止確認として CANCELLING からのみ。 */
     suspend fun finishHierarchyRun(runId: String, status: String) =
         postWrite("/api/hierarchy/runs/${percentEncode(runId)}/finish", HierarchyFinishRunBody(status))
+
+    /** Run の停止要求 (RUNNING → CANCELLING)。停止完了は exkes の停止確認後。 */
+    suspend fun stopHierarchyRun(runId: String) =
+        postWrite("/api/hierarchy/runs/${percentEncode(runId)}/stop", EmptyJsonBody())
 
     /** 成果物の添付。 */
     suspend fun attachHierarchyArtifact(runId: String, name: String) =

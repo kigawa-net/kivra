@@ -136,6 +136,20 @@ fun invitationStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
+/**
+ * Project の状態から次に移れる状態 (docs/design/20 §14、`PlanRules.kt` の `PROJECT_TRANSITIONS` と同じ)。
+ * UI はここから移せる先だけを出す。移せない先はサーバが `WRONG_STATUS` で拒否するので、
+ * ここは表示の候補にすぎない (最終判定はサーバ)。
+ */
+fun projectStatusTargets(status: String): List<String> = when (status) {
+    "CREATED" -> listOf("ACTIVE", "CANCELLED", "ARCHIVED")
+    "ACTIVE" -> listOf("SUSPENDED", "COMPLETED", "CANCELLED")
+    "SUSPENDED" -> listOf("ACTIVE", "CANCELLED")
+    "COMPLETED" -> listOf("ARCHIVED")
+    "CANCELLED" -> listOf("ARCHIVED")
+    else -> emptyList()
+}
+
 /** Project の状態の表示名 (docs/design/20 §3)。 */
 fun projectStatusLabel(status: String): String = when (status) {
     "CREATED" -> "生成済み"

@@ -220,12 +220,11 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 
 ## 10. 未実装・後続
 
-- **UI**: 一覧 (`#/plans`)・作成 (`#/plans/new`)・Plan ワークスペース (`#/plans/<planId>`)・
-  Revision 詳細 (`#/plans/<planId>/revisions/<revisionId>`)・招待の応答 (`#/invitations/<invitationId>`)
-  は実装済み。招待の取消 API (`POST .../invitations/{invitationId}/revoke`、
-  `GET /api/invitations/{invitationId}`) も実装済み。未実装は Discussion タブ、
-  Project Revision 詳細の URL、Identity Selector の操作化。画面遷移は `docs/design/21-screen-transitions.md`。
-  Project Workspace (既存 `#/projects`) は本書の Revision タブをまだ持たない。
+- **UI**: 一覧 (`#/plans`)・作成 (`#/plans/new`)・Plan ワークスペース (`#/plans/<planId>`、含む Discussion タブ)・
+  Revision 詳細・招待の応答・Project の Revision 履歴 (`#/projects/<id>/revisions` と詳細 URL)・
+  Identity Selector (ヘッダの「操作:」)・Project 状態変更の導線 (履歴ページの「状態」) は実装済み (2026-12-19)。
+  招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
+  画面遷移は `docs/design/21-screen-transitions.md`。
 - **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
   Proposal / Review の独立した永続化はなく、確定は Plan Revision で表す (仕様 §8 の Review も
@@ -241,8 +240,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - **Audit**: 生成・改変理由の監査ログ (§19) は未実装。`rationale` は Revision に残る。
 - **Order / Task との関連付け**: Project と Order の関係 (§20) は未定義のまま。既存の Project スコープ
   (`selfdev_*`) は `projects.project_id` を共有するため、Plan が作った Project でもそのまま使える。
-- **複数 Replan の競合**: base revision の一致で 1 つだけ勝つが、敗者の Plan を自動で止める処理は無い
-  (適用時に `REVISION_MISMATCH` で失敗し APPLY_FAILED になる)。
+- **複数 Replan の競合**: base revision の一致で 1 つだけ勝つ。敗者の Plan を自動で止める処理は無いが、
+  **確定時 (`finalize`) に基準の一致を検査する**ので (2026-12-19)、古い基準のまま確定できず `REVIEWING` に残る
+  (§4.2)。適用時の `REVISION_MISMATCH` → `APPLY_FAILED` の検査も維持。
 - **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
 - **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
   出すかは未確定。

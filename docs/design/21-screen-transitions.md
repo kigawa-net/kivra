@@ -331,7 +331,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
 | 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ |
-| Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | 既存 Project 詳細に Revision タブを追加 |
+| Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | **実装済み**（2026-12-19。`NavDestination.Revisions` の行から開く） |
 
 `parseRoute` / `toHash` / `breadcrumbs` / `documentTitleOf` / `sidebarSections` に追加する。Plan は Project の子ではないので、パンくずは「計画 › Plan 名 › タブ」で、Project の下には入れない。
 
@@ -343,22 +343,22 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
 | Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。未実装は Identity Selector の操作化のみ |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。Identity Selector の操作化（ヘッダの「操作:」）と、Project 状態変更の導線（履歴ページの「状態」、2026-12-19）も対応済み。**未実装の項目なし** |
 
 実装時に決めること:
 
 1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行は `current_revision_id = null` のまま REPLAN の対象にできない（`NO_BASE_REVISION`）。
-2. Plan の議論の会話スコープ（Message の受信先に Plan を足すか、Planner の Activity 宛にするか）。
-3. 操作主体の Activity の決め方（Identity Selector を操作可能にする範囲）。
+2. Plan の議論の会話スコープ。**解決**（2026-12-19）: `docs/design/22-plan-discussion.md` で「同一 Plan 内の Planner 間」と決め、`plan_messages` に保存した（hierarchy Message とは別）。
+3. 操作主体の Activity の決め方。**解決**（2026-12-19）: ヘッダの「操作:」ドロップダウンで Operator / Root Activity を選び、対象との一致で本人操作を出す（`docs/design/23-acting-activity.md`）。
 4. 計画一覧の「参加中」「招待待ち」を引く API。**解決**（2026-12-19）: `GET /api/plans?plannerActivityId=`（参加中）と `GET /api/invitations?activityId=&pending=`（招待待ち）を追加した。
-5. 承諾・辞退・離脱の本人確認。API の認可はトークンの `READ` / `ORDER_MANAGE` だけで、招待された Activity と操作主体の一致を見ていない。画面の Identity Selector とサーバーの主体を結び付ける。
-6. 招待の取消（`revokeInvitation`）の HTTP API が無い（`decline` だけ）。
-7. Plan 経由で作った Project の状態を変える導線（`POST /api/plan-projects/{id}/status`）を、既存の Project 画面のどこに出すか。
+5. 承諾・辞退・離脱の本人確認。**解決**（2026-12-19）: ヘッダ `X-Acting-Activity` で対象との一致を検査し、UI は一致するときだけ本人操作のボタンを出す（`docs/design/23`）。権限自体は `ORDER_MANAGE` のまま（仕様 §20 の未確定事項に依存させない）。
+6. 招待の取消（`revokeInvitation`）の HTTP API。**解決**（2026-12-19）: `POST /api/plans/{id}/invitations/{invitationId}/revoke` を追加した。
+7. Plan 経由で作った Project の状態を変える導線。**解決**（2026-12-19）: **Project の「履歴」ページ（`#/projects/<id>/revisions`）のヘッダ**に「状態」と、移せる先のチップを置いた（`ProjectStatusSection`）。状態は Plan の確定と対になる概念なので履歴に置く。運用者（`ORDER_MANAGE`）だけが出せる。
 
 ## 4. 実装との食い違い（画面遷移に関係する既知の点）
 
 1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。検索ダイアログは今も order を `Route.OrderDetail` へ送る。実プロジェクトのリンク列は未分類だけなので、実害は限定的だが、リンクを外すか Hierarchy Order へ読み替えるべき。
-2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。`ProjectDashboardScreen` は `Route.ProjectPage(projectId, NavDestination.Activities)` を作るが、`Route.ProjectPage` は `dest in projectPages` を要求し、`Activities` は `projectPages` に無い。クリック時に `IllegalArgumentException` になる。`Route.Page(Activities)` にするか、`#/projects/<id>/activities` を新設する。
+2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。**解決**（2026-12-19）: `Route.Page(NavDestination.Activities)`（全体の Activity 一覧）に変更した。クリック時の `IllegalArgumentException` は解消。
 3. **`#/messages` は未実装**。`docs/design/19` は `#/messages` を挙げているが、`Route` に messages は無く、`MessagesScreen` は定義だけ。メッセージは Activities の Messages タブと、各詳細の Messages タブで見る。
 4. **サイドナビは 4 項目だけ**（ホーム・プロジェクト・Activity・計画）。全体の予算・Operation・自動化・担当は URL のみ。`docs/design/16` のサイトマップ（全体の節を並べる）とは現状が違う。
 5. **実プロジェクトの記憶・担当・Operation に画面内リンクが無い**。URL 直打ちで開く。ダッシュボードに入口を足すか、プロジェクトのリンク列を実プロジェクトにも出すかを決める。

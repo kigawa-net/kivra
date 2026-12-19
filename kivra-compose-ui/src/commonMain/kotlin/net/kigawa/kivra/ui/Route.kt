@@ -131,6 +131,14 @@ sealed interface Route {
         override val nav: NavDestination? get() = NavDestination.Plans
     }
 
+    /**
+     * Project Revision の詳細 (`#/projects/<id>/revisions/<revisionId>`)。
+     * 確定した Plan Revision と 1:1 (docs/design/20 §10.3)。由来的に Plan Revision 詳細へ飛べる。
+     */
+    data class ProjectRevision(val projectId: String, val revisionId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Revisions
+    }
+
     /** 改変要求の詳細。承認キューは一覧 API が無いため ID 指定で開く。 */
     data class HierarchyModificationDetail(val requestId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Activities
@@ -201,6 +209,8 @@ private fun projectRoute(projectId: String, rest: List<String>): Route? {
     }
     val detailId = percentDecode(rest[1])?.takeIf { it.isNotEmpty() } ?: return null
     return when {
+        // Plan が確定して作った Project の Revision 詳細 (docs/design/20 §10.3)。
+        rest.size == 2 && rest[0] == "revisions" && !isUnassigned(projectId) -> Route.ProjectRevision(projectId, detailId)
         rest.size == 2 && rest[0] == "operations" && !isUnassigned(projectId) -> Route.OperationDetail(detailId, projectId, NodeKind.PROJECT)
         rest.size == 2 && rest[0] == "orders" -> Route.OrderDetail(detailId, projectId)
         rest.size == 2 && rest[0] == "runs" -> Route.RunDetail(detailId, projectId)
@@ -270,6 +280,7 @@ fun Route.toHash(): String = when (this) {
     is Route.PlanRevision ->
         "#/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}"
     is Route.PlanInvitation -> "#/invitations/${percentEncode(invitationId)}"
+    is Route.ProjectRevision -> detailHash(projectId, "revisions", revisionId)
     is Route.HierarchyModificationDetail -> "#/modifications/${percentEncode(requestId)}"
     is Route.Invalid -> "#/"
 }
@@ -286,6 +297,7 @@ val Route.projectIdOrNull: String?
         is Route.OperationDetail -> parentId?.takeIf { parentKind == NodeKind.PROJECT }
         is Route.OrderDetail -> projectId
         is Route.OrderCycles -> projectId
+        is Route.ProjectRevision -> projectId
         else -> null
     }
 
@@ -362,6 +374,7 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             Orders,
             listOf(Crumb(orderId, Route.OrderDetail(orderId, projectId)), Crumb("cycles", null)),
         )
+        is Route.ProjectRevision -> detail(projectId, NavDestination.Revisions, listOf(Crumb(revisionId, null)))
         is Route.ActivityDetail -> listOf(
             Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),

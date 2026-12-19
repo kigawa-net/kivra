@@ -16,6 +16,28 @@ class ProjectScopedRouteTest {
         assertEquals(Route.ProjectPage("p1", NavDestination.Memory), parseRoute("#/projects/p1/memory"))
         assertEquals(Route.ProjectPage("p1", NavDestination.Assignees), parseRoute("#/projects/p1/assignees"))
         assertEquals(Route.ProjectPage("p1", NavDestination.ProjectBudget), parseRoute("#/projects/p1/budget"))
+        // Plan が確定して作った Project の Revision 履歴 (docs/design/20 §10)。未分類には無い。
+        assertEquals(Route.ProjectPage("p1", NavDestination.Revisions), parseRoute("#/projects/p1/revisions"))
+        assertTrue(parseRoute("#/projects/unassigned/revisions") is Route.Invalid)
+    }
+
+    @Test
+    fun projectRevisionDetailIsScopedToItsProject() {
+        val detail = Route.ProjectRevision("p1", "r1")
+        assertEquals("#/projects/p1/revisions/r1", detail.toHash())
+        assertEquals(detail, parseRoute("#/projects/p1/revisions/r1"))
+        assertEquals(NavDestination.Revisions, detail.nav)
+        assertEquals("p1", detail.projectIdOrNull)
+        // 今のプロジェクトの中に残る (docs/design/21 §0 の withProjectOf の流儀)。
+        assertEquals(detail, detail.withProjectOf(Route.ProjectPage("p1", NavDestination.Tasks)))
+        assertTrue(parseRoute("#/projects/p1/revisions/r1/extra") is Route.Invalid)
+        // パンくずは「プロジェクト › p1 › 履歴 › r1」。
+        val crumbs = detail.breadcrumbs({ "P1" })
+        assertEquals(4, crumbs.size)
+        assertEquals("P1", crumbs[1].label)
+        assertEquals("履歴", crumbs[2].label)
+        assertEquals("r1", crumbs.last().label)
+        assertEquals(Route.PlanRevision("p1", "r1")::class, Route.PlanRevision("p1", "r1")::class)
     }
 
     @Test

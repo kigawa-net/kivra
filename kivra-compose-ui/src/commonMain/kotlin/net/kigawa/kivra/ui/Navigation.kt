@@ -26,6 +26,9 @@ sealed class NavDestination(val route: String, val label: String) {
     object Approvals : NavDestination("approvals", "承認")
     object Memory : NavDestination("memory", "記憶")
 
+    /** Plan が確定して作った Project の Revision 履歴 (`#/projects/<id>/revisions`)。docs/design/20 §10。 */
+    object Revisions : NavDestination("revisions", "履歴")
+
     /** プロジェクトの予算(今月の上限と使用量)。運用者だけが見られる。 */
     object ProjectBudget : NavDestination("budget", "予算")
     object ProjectSettings : NavDestination("settings", "設定")
@@ -36,7 +39,7 @@ sealed class NavDestination(val route: String, val label: String) {
 
         /** プロジェクト配下の項目(`#/projects/<id>/<route>` で開く)。サイドナビの並び順でもある。 */
         val projectPages: List<NavDestination> by lazy {
-            listOf(Dashboard, Tasks, Orders, Approvals, Memory, Assignees, ProjectBudget, ProjectSettings, Operations)
+            listOf(Dashboard, Tasks, Orders, Approvals, Memory, Revisions, Assignees, ProjectBudget, ProjectSettings, Operations)
         }
 
         /**

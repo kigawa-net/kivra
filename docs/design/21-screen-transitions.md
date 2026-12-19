@@ -326,7 +326,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 | 画面 | ハッシュ | 備考 |
 |---|---|---|
-| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。招待待ちはバッジ（未実装） |
+| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19） |
 | 計画の作成 | `#/plans/new` | **実装済み**。`?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
@@ -350,7 +350,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行は `current_revision_id = null` のまま REPLAN の対象にできない（`NO_BASE_REVISION`）。
 2. Plan の議論の会話スコープ（Message の受信先に Plan を足すか、Planner の Activity 宛にするか）。
 3. 操作主体の Activity の決め方（Identity Selector を操作可能にする範囲）。
-4. 計画一覧の「参加中」「招待待ち」を引く API が無い。`GET /api/plans` は全件か `createdBy` だけで、招待一覧は Plan 単位。一覧画面のために Activity から Plan / 招待を引く API を足すか、全件を走査するかを決める。
+4. 計画一覧の「参加中」「招待待ち」を引く API。**解決**（2026-12-19）: `GET /api/plans?plannerActivityId=`（参加中）と `GET /api/invitations?activityId=&pending=`（招待待ち）を追加した。
 5. 承諾・辞退・離脱の本人確認。API の認可はトークンの `READ` / `ORDER_MANAGE` だけで、招待された Activity と操作主体の一致を見ていない。画面の Identity Selector とサーバーの主体を結び付ける。
 6. 招待の取消（`revokeInvitation`）の HTTP API が無い（`decline` だけ）。
 7. Plan 経由で作った Project の状態を変える導線（`POST /api/plan-projects/{id}/status`）を、既存の Project 画面のどこに出すか。

@@ -272,6 +272,80 @@ class PlanRoutesTest {
     }
 
     @Test
+    fun `plans and invitations can be filtered per activity`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+
+            // 参加中の一覧 (docs/design/21 §2.5)。
+            val beforeJoin = client.get("/api/plans?plannerActivityId=act-backend") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, beforeJoin.status)
+            assertEquals(0, json.parseToJsonElement(beforeJoin.bodyAsText()).jsonArray.size)
+
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+            }
+
+            val joined = client.get("/api/plans?plannerActivityId=act-backend") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(1, json.parseToJsonElement(joined.bodyAsText()).jsonArray.size)
+            val otherScope = client.get("/api/plans?plannerActivityId=act-security") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(0, json.parseToJsonElement(otherScope.bodyAsText()).jsonArray.size)
+            val createdBy = client.get("/api/plans?createdBy=act-creator") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(1, json.parseToJsonElement(createdBy.bodyAsText()).jsonArray.size)
+
+            // 招待待ち (PENDING のみ。承諾済みは pending=false で)。
+            val pendingForBackend = client.get("/api/invitations?activityId=act-backend") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(0, json.parseToJsonElement(pendingForBackend.bodyAsText()).jsonArray.size)
+            val acceptedForBackend = client.get("/api/invitations?activityId=act-backend&pending=false") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            val acceptedRows = json.parseToJsonElement(acceptedForBackend.bodyAsText()).jsonArray
+            assertEquals(1, acceptedRows.size)
+            assertEquals(planId, acceptedRows[0].jsonObject["planId"]!!.jsonPrimitive.content)
+
+            client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-security"}""")
+            }
+            val pendingForSecurity = client.get("/api/invitations?activityId=act-security") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            val pendingRows = json.parseToJsonElement(pendingForSecurity.bodyAsText()).jsonArray
+            assertEquals(1, pendingRows.size)
+            assertEquals("PENDING", pendingRows[0].jsonObject["status"]!!.jsonPrimitive.content)
+
+            // activityId が無いと 400。
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.get("/api/invitations") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.status,
+            )
+        }
+    }
+
+    @Test
     fun `unauthorized and unknown plans are refused`() = TestDb().use { db ->
         testApplication {
             setUp(db)

@@ -96,7 +96,7 @@ apply                           → Plan(APPLYING → APPLIED), Project(CREATED)
 `baseProjectRevisionId` は対象 Project の `currentRevisionId` と一致しなければならず、
 一致しなければ `REVISION_MISMATCH` で作成を拒否する (競合検知)。
 
-適用時にもう一度基準 Revision を検査する。適用できた場合、Project の ID を維持したまま
+確定時 (`finalize`) にも基準 Revision を検査し、競合は評価の段階で知らせる (2026-12-19)。適用時にもう一度検査する。適用できた場合、Project の ID を維持したまま
 Revision を 1 つ追加し、`parentId`・`status`・Definition を更新する。以前の Revision は残す。
 
 ### 4.3 参加と離脱

@@ -85,6 +85,14 @@ class PlanManager(
 
     fun revisionsOf(planId: PlanId): List<PlanRevision> = revisions.ofPlan(planId)
 
+    /** その Activity が Planner として参加している Plan (計画一覧の「参加中」、docs/design/21 §2.5)。 */
+    fun plansOfPlanner(activityId: ActivityId): List<Plan> =
+        all().filter { plan -> planners.ofPlan(plan.id).any { it.activityId == activityId } }
+
+    /** その Activity が受けた招待 (「招待待ち」)。[pendingOnly] で PENDING だけに絞る。 */
+    fun invitationsFor(activityId: ActivityId, pendingOnly: Boolean = true): List<PlanInvitation> =
+        invitations.ofActivity(activityId).filter { !pendingOnly || it.status == InvitationStatus.PENDING }
+
     /** Plan 内の議論 (Discussion)。順序は (createdAt, id) 昇順。確定後も読める (履歴)。 */
     fun messagesOf(planId: PlanId): List<PlanMessage> = messages.ofPlan(planId)
 
@@ -332,6 +340,14 @@ class PlanManager(
         if (match is Decision.Refused) return match
         val revision = revisions.get(revisionId) ?: return refused(Refusal.NOT_FOUND)
         if (revision.planId != planId) return refused(Refusal.INVALID_TARGET)
+        // REPLAN は確定時点で基準 Revision が Project の現在 Revision と一致するかを確かめる
+        // (§19 Revision の競合を、適用ではなく評価の段階で知らせる。適用時にもう一度検査する)。
+        if (plan.type == PlanType.REPLAN) {
+            val targetId = plan.targetProjectId ?: return refused(Refusal.INVALID_TARGET)
+            val current = projects.get(targetId) ?: return refused(Refusal.NOT_FOUND)
+            val baseCheck = checkReplanBase(plan, current.currentRevisionId)
+            if (baseCheck is Decision.Refused) return baseCheck
+        }
         if (planners.ofPlan(planId).none { isActivePlanner(it.status) }) {
             return refused(Refusal.NO_ACTIVE_PLANNERS)
         }

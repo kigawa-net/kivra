@@ -55,27 +55,26 @@ sealed class NavDestination(val route: String, val label: String) {
     }
 }
 
-/** サイドナビの 1 項目。[target] は押したときのルート。 */
-data class NavItem(val dest: NavDestination, val target: Route)
+/** サイドナビの 1 項目。[target] は押したときのルート。[label] は表示名の上書き (null は [dest] の label)。 */
+data class NavItem(val dest: NavDestination, val target: Route, val label: String? = null)
 
 /** サイドナビの節。[title] が null の節は見出しを出さない。 */
 data class NavSection(val title: String?, val items: List<NavItem>)
 
 /**
- * サイドナビ(docs/design/16-site-structure.md §3 + docs/design/19 §3)。
- * ホーム、プロジェクト一覧、Activity の 3 項目を出す。
- * 他の項目([globalPages] など)の画面・route・権限はそのまま残す。
- * 権限や API の結果による出し分けは呼び出し側が行う([CallerPermissions.navVisible] など)。
+ * サイドナビ (docs/design/19 §3.0、2026-12-23 確定)。
+ * トップレベルは Root Operation (最上位 Activity の木 = Activities) と独立した Plans のみ。
+ * Plan 以外はすべて Activity 配下から辿る (Order / Task / Run は所属 Activity から開く)。
+ * 他の項目 ([globalPages] など) の画面・route・権限はそのまま残す。
+ * 権限や API の結果による出し分けは呼び出し側が行う ([CallerPermissions.navVisible] など)。
  */
 fun sidebarSections(current: Route? = null): List<NavSection> {
     val top = NavSection(
         title = null,
         items = listOf(
-            NavDestination.Home,
-            NavDestination.Projects,
-            NavDestination.Activities,
-            NavDestination.Plans,
-        ).map { NavItem(it, Route.Page(it)) },
+            NavItem(NavDestination.Activities, Route.Page(NavDestination.Activities), label = "Root Operation"),
+            NavItem(NavDestination.Plans, Route.Page(NavDestination.Plans)),
+        ),
     )
     return listOf(top)
 }

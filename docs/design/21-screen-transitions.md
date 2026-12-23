@@ -360,5 +360,5 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。検索ダイアログは今も order を `Route.OrderDetail` へ送る。実プロジェクトのリンク列は未分類だけなので、実害は限定的だが、リンクを外すか Hierarchy Order へ読み替えるべき。
 2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。**解決**（2026-12-19）: `Route.Page(NavDestination.Activities)`（全体の Activity 一覧）に変更した。クリック時の `IllegalArgumentException` は解消。
 3. **`#/messages` は未実装**。`docs/design/19` は `#/messages` を挙げているが、`Route` に messages は無く、`MessagesScreen` は定義だけ。メッセージは Activities の Messages タブと、各詳細の Messages タブで見る。
-4. **サイドナビは 4 項目だけ**（ホーム・プロジェクト・Activity・計画）。全体の予算・Operation・自動化・担当は URL のみ。`docs/design/16` のサイトマップ（全体の節を並べる）とは現状が違う。
+4. **サイドナビは 2 項目だけ**（Root Operation = Activity の木、計画）。2026-12-23 にトップレベルを Root Operation と独立した Plans のみにした (`docs/design/19 §3.0`)。ホーム・プロジェクト・全体の予算・Operation・自動化・担当は URL のみ (旧 URL の互換は残す)。Plan 以外はすべて Activity 配下から辿り、Order / Task / Run は所属 Activity から開く。
 5. **実プロジェクトの記憶・担当・Operation に画面内リンクが無い**。URL 直打ちで開く。ダッシュボードに入口を足すか、プロジェクトのリンク列を実プロジェクトにも出すかを決める。

@@ -933,6 +933,8 @@ internal fun Application.appModule(env: Map<String, String>) {
                 hierarchyBudgets,
                 taskApiIdentityWithSession,
                 permissionGuard,
+                orders = hierarchyOrders,
+                tasks = hierarchyTasks,
             )
             configureHierarchyCommsRoutes(
                 hierarchyActivities,

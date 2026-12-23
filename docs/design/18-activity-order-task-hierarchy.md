@@ -118,8 +118,9 @@
 - `RevocationService` (core): 失効カスケードで消した割り当てごとに、対象エンティティの権限集合から該当 Exec Perm を除去して書き戻す。
   空になった Bind 項目は除去する。revision を進める。巻き戻しで権限を失った Task について、`TaskRunManager` 配線時は
   実行中の Run に停止要求を出して `CANCELLING` に遷移させる (2026-12-19。exkes の停止確認を経てから CANCELLED にする。
-  停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する。
-  Control Plane の安全動作であり対象の自己改変ではないため、
+  停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する
+  (2026-12-19: 利用可否は `checkExecPermUse(holder, requested)` が保持集合の `covers` で判定し、覆わなければ `EXCEEDS_HELD_PERMS` で
+  fail-closed 拒否。巻き戻しが保持集合をその場で消すため失効直後から拒否される)。Control Plane の安全動作であり対象の自己改変ではないため、
   親の承認は要さない (設計判断。§8.1 の自己改変とは別経路)。
 
 ## exkes 停止連携 (port)
@@ -388,6 +389,10 @@
       (`HierarchyBudgetRoutes`: Budget 一覧・作成、割当一覧・作成・回収、予約作成・取消・精算、
       コスト一覧、申請一覧・作成・決定。読み取り READ、書き込み ORDER_MANAGE。上限の直接変更 API は無し)。
       受入は `BudgetManagerTest` + `HierarchyBudgetRoutesTest`。
+    - S3b (済、2026-12-23): Order / Task 単位の消費額の集計 (上限は持たない)。`CostEntryStore.byExecutor` /
+      `BudgetManager.costsOfExecutor` / `costTotalsOfExecutor` / `sumCostsByCurrency` (通貨別、上限なし) と
+      REST `GET /api/hierarchy/orders|tasks/{id}/costs` (READ。通貨別 totals と entries を返す)。
+      受入は `BudgetManagerTest` (集計と通貨別) + `HierarchyBudgetRoutesTest`。
     - S4a (済): UI の Budget タブ (予算一覧・作成、割当 in/out・割当・回収、予約・精算・取消、
       コスト一覧、申請・承認却下。Activity 詳細のタブに接続)。固定デモ数値は置かない。
     - S4b (済): Budget Graph レイヤー (`GET /api/hierarchy/budget-overview` の

@@ -162,6 +162,8 @@ class RolesCoverageArchitectureTest {
         "DELETE /api/hierarchy/reservations/{id}" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/reservations/{id}/settle" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/activities/{id}/costs" to Permission.READ,
+        "GET /api/hierarchy/orders/{id}/costs" to Permission.READ,
+        "GET /api/hierarchy/tasks/{id}/costs" to Permission.READ,
         "GET /api/hierarchy/activities/{id}/budget-requests" to Permission.READ,
         "POST /api/hierarchy/activities/{id}/budget-requests" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/budget-requests/{id}/decide" to Permission.ORDER_MANAGE,
@@ -444,7 +446,7 @@ class RolesCoverageArchitectureTest {
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.
-        "routes/HierarchyBudgetRoutes.kt" to 14,
+        "routes/HierarchyBudgetRoutes.kt" to 16,
         "routes/OperationApiRoutes.kt" to 1,
         // Issue #387: the Project API now resolves the caller's Task API identity once per handler.
         "routes/ProjectRoutes.kt" to 1,

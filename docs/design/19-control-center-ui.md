@@ -39,16 +39,28 @@
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
 | 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
 | Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
-| MCP (AI 向け) | `kivra_hierarchy_activity_get/order_get/task_get`、`..._create`、`message_send/message_list`、`modification_request/modification_decide` |
+| 予算・消費 | `GET|POST /api/hierarchy/activities/{id}/budgets`、割当・予約・精算・コスト (`.../costs`)、`GET /api/hierarchy/orders|tasks/{id}/costs` (Order/Task の消費集計、2026-12-23) |
+| MCP (AI 向け) | `kivra_hierarchy_*` (Activity/Order/Task の get/create/update/delete、子一覧、Message、Modification、Run、Artifact、Bind、Dependency。一覧は docs/design/18 §外部公開 (MCP)) |
 
 制約 (docs/design/18 §暫定):
 
-- Activity/Order status は暫定値。Task に revision なし。子一覧・更新・削除の tool/route は未提供。
-- `domain_binds` / `scoped_binds` / `exec_perms` は JSON (`resource/actions/constraints`、最大 50件)。
+- Activity/Order status は暫定値。Task の revision あり (V79)。
+- `domain_binds` / `scoped_binds` / `exec_perms` は JSON (`resource/actions/constraints`、最大 50件)。Domain/Scoped は独立 (Scoped ⊆ Domain の制約なし)。
 - テキスト (名称・説明・本文) は `KIVRA_MCP_HIERARCHY_TEXT_ENABLED` 時のみ運用者に返却。
-- Poller は noop のみ (`KIVRA_HIERARCHY_POLL_ENABLED`)。振る舞い本体は未配線。
+- Poller は noop のみ (`KIVRA_HIERARCHY_POLL_ENABLED`)。`manual` / `reactive` の未登録ハンドラは fail-closed で拒否。振る舞い本体は未配線。
 
 ## 3. ナビゲーション対応付け (提案書 §2 → 現行16 + 本書の追加)
+
+### 3.0 トップレベル (2026-12-23 確定)
+
+- **トップレベルは Root Operation (最上位 Activity の Operation とその階層) と独立した Plans のみ**。
+- **Plan 以外のすべては Activity 配下**にある: Activity / Order / Task / Run / Message / Perm / Budget / 改変承認、および Project (Activity の `projectId` 鎖) も Activity から辿る。
+- **Order / Task / Run は所属 Activity から開く** (`#/activities/<aid>` → `#/activities/<aid>/orders/<oid>` → `#/activities/<aid>/orders/<oid>/tasks/<tid>`)。トップレベルの一覧 (旧 Project の `orders` / `tasks` 画面) は入口にしない。
+- Plans は親を持たない独立した計画空間なのでトップレベルのまま (`#/plans`、docs/design/20 §1)。
+
+実装済み (2026-12-23): `sidebarSections` は 2 項目 (Root Operation = Activities、ラベル "Root Operation" / 計画) を返し、
+`App.kt` のサイドナビからプロジェクト一覧・ホーム・プロジェクトの項目を外した。Activities / Hierarchy Order / Task / 改変の各画面は
+いずれも `nav = Activities` なので、Root Operation の項目が選択状態になる。
 
 提案書の「Workspace/Activity Tree/Orders/Tasks/Messages/Approvals/Permissions/Runs/Audit/Resources」を、
 現行のプロジェクト中心構造を壊さずに載せる。
@@ -105,7 +117,8 @@ URL 追加案 (hash、16 §3 の流儀):
 
 ### 4.5 承認画面
 
-- Modification (`request/decide/apply`) 専用キュー。`concurrency: 2 → 4` のような diff は閉じたパス集合 (Activity: name/description/status、Order: title/description/status) のみ。Task 対象・CREATE_CHILD/DELETE・未知パスは拒否 (18 §外部公開)。
+- Modification (`request/decide/apply`) 専用キュー。`concurrency: 2 → 4` のような diff は閉じたパス集合 (Activity: name/description/status、Order/Task: title/description/status) のみ。未知パスは拒否 (18 §外部公開)。
+  DELETE (leaf の自己削除、親の承認) と CREATE_CHILD (親種別ごとの固定 JSON、親 ID はサーバー導出。Activity: name/type/operation、Order: title、Task: title/execPerms。子 Task の Exec 付与は Order) も 2026-12-19 に適用可能。UI の newValue 欄に JSON を入れる。
 - 承認者はサーバ解決 (`resolveRequestApprover`)。UI は承認可能なものだけ出すが、最終判定はサーバ (`decide` は承認者本人のみ)。
 - Activities 画面に承認待ち (REQUESTED) の一覧を出す。一覧 API は対象指定なし (`GET /api/hierarchy/modifications`) でも全件返す。
 

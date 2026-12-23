@@ -16,7 +16,7 @@
 | Plan の親 | 持たない。`plans` に parent 列は無い | 仕様 §5.1 (確定) |
 | Plan の作成主体 | Activity (`created_by_activity_id`)。所有関係ではない | 仕様 §5.3 |
 | Plan の可視範囲 | Plan 専用の API (`/api/plans`) のみ。Activity の子一覧や Project の子一覧には現れない | 独立した計画空間 |
-| Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1 | 仕様 §6.1 (案) |
+| Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1。既存の Task 分割 Planner (`selfdev/AutopilotPlanner`・`planner/PlannerPipeline`) とは別物で、共有しない (2026-12-23 確認) | 仕様 §6.1 (案) |
 | Creator の自動参加 | しない。`createdBy` と Planner は独立 | 仕様 §5.3 |
 | 合意形成 | 明示しない。確定は「Review 済みの Active Revision + 1 人以上の ACTIVE Planner」 | 仕様 §20 未確定の暫定 |
 | Planner の権限 | Plan の Revision を提案できるのは ACTIVE / THINKING / WAITING の Planner だけ。LEFT / REMOVED は履歴のみ | 仕様 §7.2 |

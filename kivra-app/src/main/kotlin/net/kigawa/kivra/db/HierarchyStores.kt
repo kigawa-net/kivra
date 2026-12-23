@@ -958,6 +958,15 @@ class DbHierarchyCostEntryStore(private val database: Database, private val cloc
             .map { it.toEntry() }
     }
 
+    override fun byExecutor(executor: EntityRef): List<CostEntry> = transaction(database) {
+        HierarchyCostEntriesTable.selectAll()
+            .where {
+                (HierarchyCostEntriesTable.executorKind eq entityKind(executor)) and
+                    (HierarchyCostEntriesTable.executorId eq entityId(executor))
+            }
+            .map { it.toEntry() }
+    }
+
     override fun put(entry: CostEntry): Unit = transaction(database) {
         HierarchyCostEntriesTable.insert {
             it[id] = entry.id.value

@@ -26,9 +26,14 @@ import net.kigawa.kivra.core.hierarchy.CostEntry
 import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.Money
+import net.kigawa.kivra.core.hierarchy.OrderId
+import net.kigawa.kivra.core.hierarchy.OrderStore
 import net.kigawa.kivra.core.hierarchy.Refusal
 import net.kigawa.kivra.core.hierarchy.ReservationId
+import net.kigawa.kivra.core.hierarchy.TaskId
+import net.kigawa.kivra.core.hierarchy.TaskStore
 import net.kigawa.kivra.core.hierarchy.parseEntityRef
+import net.kigawa.kivra.core.hierarchy.sumCostsByCurrency
 
 /**
  * P3 S3: Activity 予算の REST API。
@@ -110,6 +115,19 @@ data class HierarchyCostEntryJson(
     val amountMinor: Long,
     val currency: String,
     val createdAt: String,
+)
+
+/** 通貨別の消費額の合計 (Order / Task 単位の集計、2026-12-19)。上限は持たない。 */
+@Serializable
+data class HierarchyCostTotalJson(val currency: String, val amountMinor: Long, val entries: Int)
+
+/** Executor (Order / Task) 単位の消費額の集計。 */
+@Serializable
+data class HierarchyExecutorCostsJson(
+    val executorKind: String,
+    val executorId: String,
+    val totals: List<HierarchyCostTotalJson>,
+    val costs: List<HierarchyCostEntryJson>,
 )
 
 @Serializable
@@ -246,6 +264,9 @@ internal fun Route.configureHierarchyBudgetRoutes(
     budgets: BudgetManager,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /** Order / Task 単位の消費集計で実在を確認する。未配線 (既定) では確認しない。 */
+    orders: OrderStore? = null,
+    tasks: TaskStore? = null,
 ) {
     get("/api/hierarchy/activities/{id}/budgets") {
         val principal = identity.principal(call.request.headers)
@@ -506,6 +527,71 @@ internal fun Route.configureHierarchyBudgetRoutes(
             return@get
         }
         call.respond(HttpStatusCode.OK, budgets.costsOf(ActivityId(id)).map { it.toJson() })
+    }
+
+    // Order / Task 単位の消費額の集計 (2026-12-19 確定: 上限は Activity のみ、Order / Task は集計が可能)。
+    get("/api/hierarchy/orders/{id}/costs") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyBudgetApiError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_order_costs")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
+            return@get
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!HIERARCHY_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
+            return@get
+        }
+        if (orders != null && orders.get(OrderId(id)) == null) {
+            call.respond(HttpStatusCode.NotFound, HierarchyBudgetApiError("order not found"))
+            return@get
+        }
+        val executor = net.kigawa.kivra.core.hierarchy.EntityRef.Order(OrderId(id))
+        val entries = budgets.costsOfExecutor(executor)
+        call.respond(
+            HttpStatusCode.OK,
+            HierarchyExecutorCostsJson(
+                executorKind = executor.kindName(),
+                executorId = id,
+                totals = sumCostsByCurrency(entries).map { HierarchyCostTotalJson(it.currency, it.amountMinor, it.entries) },
+                costs = entries.map { it.toJson() },
+            ),
+        )
+    }
+
+    get("/api/hierarchy/tasks/{id}/costs") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyBudgetApiError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_task_costs")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
+            return@get
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!HIERARCHY_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
+            return@get
+        }
+        if (tasks != null && tasks.get(TaskId(id)) == null) {
+            call.respond(HttpStatusCode.NotFound, HierarchyBudgetApiError("task not found"))
+            return@get
+        }
+        val executor = net.kigawa.kivra.core.hierarchy.EntityRef.Task(TaskId(id))
+        val entries = budgets.costsOfExecutor(executor)
+        call.respond(
+            HttpStatusCode.OK,
+            HierarchyExecutorCostsJson(
+                executorKind = executor.kindName(),
+                executorId = id,
+                totals = sumCostsByCurrency(entries).map { HierarchyCostTotalJson(it.currency, it.amountMinor, it.entries) },
+                costs = entries.map { it.toJson() },
+            ),
+        )
     }
 
     get("/api/hierarchy/activities/{id}/budget-requests") {

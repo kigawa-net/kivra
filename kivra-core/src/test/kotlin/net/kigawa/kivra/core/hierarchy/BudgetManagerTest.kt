@@ -91,6 +91,48 @@ class BudgetManagerTest {
     }
 
     @Test
+    fun `order and task consumption is aggregated per executor without a limit`() {
+        val h = Harness()
+        val order = EntityRef.Order(OrderId("o"))
+        val task = EntityRef.Task(TaskId("t"))
+        val future = Instant.parse("2027-01-01T00:00:00Z")
+
+        fun spend(executor: EntityRef, estimate: Long, actual: Long) {
+            assertEquals(allowed(), h.mgr.reserve(ActivityId("root"), executor, Money(estimate), future))
+            val reservation = h.reservations.byActivity(ActivityId("root")).last()
+            assertEquals(allowed(), h.mgr.settle(reservation.id, Money(actual)))
+        }
+        spend(order, 1000, 900)
+        spend(order, 500, 700)
+        spend(task, 300, 250)
+
+        // 2026-12-19 確定: 上限は Activity のみ。Order / Task は消費額の集計だけを持つ。
+        assertEquals(listOf(CostTotal("JPY", 1600, 2)), h.mgr.costTotalsOfExecutor(order))
+        assertEquals(listOf(CostTotal("JPY", 250, 1)), h.mgr.costTotalsOfExecutor(task))
+        assertEquals(2, h.mgr.costsOfExecutor(order).size)
+        assertTrue(h.mgr.costTotalsOfExecutor(EntityRef.Order(OrderId("other"))).isEmpty())
+        // Activity 側の消費は従来どおり (上限は Activity のみ)。
+        assertEquals(Money(1850), h.mgr.summarizeAll().single().let { Money(it.consumedMinor, it.currency) })
+    }
+
+    @Test
+    fun `cost totals are grouped by currency`() {
+        val at = Instant.parse("2026-12-19T00:00:00Z")
+        val order = EntityRef.Order(OrderId("o"))
+        val entries = listOf(
+            CostEntry(CostEntryId("c1"), ActivityId("root"), order, CostType.LLM, Money(100, "USD"), at),
+            CostEntry(CostEntryId("c2"), ActivityId("root"), order, CostType.LLM, Money(300, "JPY"), at),
+            CostEntry(CostEntryId("c3"), ActivityId("root"), order, CostType.TOOL, Money(50, "JPY"), at),
+            CostEntry(CostEntryId("c4"), ActivityId("root"), EntityRef.Task(TaskId("t")), CostType.LLM, Money(700, "JPY"), at),
+        )
+        assertEquals(
+            listOf(CostTotal("JPY", 350, 2), CostTotal("USD", 100, 1)),
+            sumCostsByCurrency(entries.filter { it.executor == order }),
+        )
+        assertTrue(sumCostsByCurrency(emptyList()).isEmpty())
+    }
+
+    @Test
     fun `expired reservations are released`() {
         val h = Harness()
         val exec = EntityRef.Task(TaskId("t"))

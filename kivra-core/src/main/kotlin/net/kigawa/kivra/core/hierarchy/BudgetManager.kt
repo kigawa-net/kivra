@@ -51,6 +51,12 @@ class BudgetManager(
 
     fun costsOf(activityId: ActivityId): List<CostEntry> = costs.byActivity(activityId)
 
+    /** Executor (Order / Task など) 単位のコスト記録 (2026-12-19 確定)。 */
+    fun costsOfExecutor(executor: EntityRef): List<CostEntry> = costs.byExecutor(executor)
+
+    /** Executor 単位の消費額の集計 (通貨別)。上限は持たない (上限は Activity の Budget のみ)。 */
+    fun costTotalsOfExecutor(executor: EntityRef): List<CostTotal> = sumCostsByCurrency(costsOfExecutor(executor))
+
     fun requestsOf(activityId: ActivityId): List<BudgetRequest> = requests.byActivity(activityId)
 
     /** 全割当の一覧 (overview 用。件数は予算数に比例する想定)。 */

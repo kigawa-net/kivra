@@ -1948,7 +1948,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     }
 }
 
-private fun reasonCode(code: String): JsonObject = buildJsonObject { put("reason_code", code) }
+internal fun reasonCode(code: String): JsonObject = buildJsonObject { put("reason_code", code) }
 
 private fun entitySchema(): JsonObject = buildJsonObject {
     put("type", "object")

@@ -40,6 +40,10 @@ import net.kigawa.kivra.auth.resolveTaskApiAuthMode
  *   `kivra_hierarchy_task_get`, read only). Off by default. The create tools need `KIVRA_MCP_WRITE_ENABLED=true` as well.
  * - `KIVRA_MCP_HIERARCHY_TEXT_ENABLED`: `true` to return names, titles and descriptions in the hierarchy tools, to the operator only (never
  *   to the AI principal). Off by default. Needs `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_HIERARCHY_ENABLED=true`.
+ * - `KIVRA_MCP_PLAN_ENABLED`: `true` to register the plan tools (`kivra_plan_*`, docs/design/20 §10). Reads need `kivra.plan.read`,
+ *   writes need `KIVRA_MCP_WRITE_ENABLED=true` and `kivra.plan.write`. Off by default.
+ * - `KIVRA_MCP_PLAN_TEXT_ENABLED`: `true` to return names, descriptions, rationales and definitions in the plan tools, to the operator
+ *   only (never to the AI principal). Off by default. Needs `KIVRA_MCP_ENABLED=true` and `KIVRA_MCP_PLAN_ENABLED=true`.
  */
 class McpSettings private constructor(
     val enabled: Boolean,
@@ -66,6 +70,10 @@ class McpSettings private constructor(
     val hierarchyEnabled: Boolean = false,
     /** Whether names, titles and descriptions are returned (`KIVRA_MCP_HIERARCHY_TEXT_ENABLED=true`). Never true unless [hierarchyEnabled]. */
     val hierarchyTextEnabled: Boolean = false,
+    /** Whether the plan tools are registered (`KIVRA_MCP_PLAN_ENABLED=true`). Never true when [enabled] is false. */
+    val planEnabled: Boolean = false,
+    /** Whether plan names, descriptions, rationales and definitions are returned (`KIVRA_MCP_PLAN_TEXT_ENABLED=true`). Never true unless [planEnabled]. */
+    val planTextEnabled: Boolean = false,
 ) {
     /** `https://<host>[:port]`, the origin of [audience]. Null when disabled. */
     val publicOrigin: String? get() = audience?.let { URI(it).let { u -> "${u.scheme}://${u.rawAuthority}" } }
@@ -89,6 +97,8 @@ class McpSettings private constructor(
         const val ENV_TASK_TEXT_ENABLED = "KIVRA_MCP_TASK_TEXT_ENABLED"
         const val ENV_HIERARCHY_ENABLED = "KIVRA_MCP_HIERARCHY_ENABLED"
         const val ENV_HIERARCHY_TEXT_ENABLED = "KIVRA_MCP_HIERARCHY_TEXT_ENABLED"
+        const val ENV_PLAN_ENABLED = "KIVRA_MCP_PLAN_ENABLED"
+        const val ENV_PLAN_TEXT_ENABLED = "KIVRA_MCP_PLAN_TEXT_ENABLED"
 
         const val DEFAULT_RATE_PER_MINUTE = 60
         const val DEFAULT_WRITE_RATE_PER_MINUTE = 5
@@ -108,6 +118,8 @@ class McpSettings private constructor(
             val taskTextFlag = switch(env, ENV_TASK_TEXT_ENABLED)
             val hierarchyFlag = switch(env, ENV_HIERARCHY_ENABLED)
             val hierarchyTextFlag = switch(env, ENV_HIERARCHY_TEXT_ENABLED)
+            val planFlag = switch(env, ENV_PLAN_ENABLED)
+            val planTextFlag = switch(env, ENV_PLAN_TEXT_ENABLED)
             when (val flag = env[ENV_ENABLED]?.trim()) {
                 null, "", "false" -> {
                     check(!writeFlag) { "$ENV_WRITE_ENABLED=true requires $ENV_ENABLED=true" }
@@ -116,6 +128,9 @@ class McpSettings private constructor(
                     }
                     check(!hierarchyFlag && !hierarchyTextFlag) {
                         "$ENV_HIERARCHY_ENABLED and $ENV_HIERARCHY_TEXT_ENABLED require $ENV_ENABLED=true"
+                    }
+                    check(!planFlag && !planTextFlag) {
+                        "$ENV_PLAN_ENABLED and $ENV_PLAN_TEXT_ENABLED require $ENV_ENABLED=true"
                     }
                     return DISABLED
                 }
@@ -135,10 +150,11 @@ class McpSettings private constructor(
             check(!taskSubmitFlag || writeFlag) { "$ENV_TASK_SUBMIT_ENABLED=true requires $ENV_WRITE_ENABLED=true" }
             check(!taskTextFlag || taskReadFlag) { "$ENV_TASK_TEXT_ENABLED=true requires $ENV_TASK_READ_ENABLED=true" }
             check(!hierarchyTextFlag || hierarchyFlag) { "$ENV_HIERARCHY_TEXT_ENABLED=true requires $ENV_HIERARCHY_ENABLED=true" }
+            check(!planTextFlag || planFlag) { "$ENV_PLAN_TEXT_ENABLED=true requires $ENV_PLAN_ENABLED=true" }
             val submitLimit = if (taskSubmitFlag) taskSubmitDailyLimit(env) else DEFAULT_TASK_SUBMIT_DAILY_LIMIT
             return McpSettings(
                 true, audience, hosts, origins, rate, agentRole, writeFlag, writeRate, taskReadFlag, taskStopFlag,
-                taskSubmitFlag, submitLimit, taskTextFlag, hierarchyFlag, hierarchyTextFlag,
+                taskSubmitFlag, submitLimit, taskTextFlag, hierarchyFlag, hierarchyTextFlag, planFlag, planTextFlag,
             )
         }
 

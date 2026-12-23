@@ -225,7 +225,12 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   Identity Selector (ヘッダの「操作:」)・Project 状態変更の導線 (履歴ページの「状態」) は実装済み (2026-12-19)。
   招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
   画面遷移は `docs/design/21-screen-transitions.md`。
-- **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
+- **MCP**: Plan 操作用の `kivra_plan_*` ツールを提供 (`KIVRA_MCP_PLAN_ENABLED=true`、読みは `kivra.plan.read`、書きは
+  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions`。
+  書き: `kivra_plan_create` / `invite` / `invitation_accept` / `invitation_decline` / `invitation_revoke` / `planner_leave` /
+  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status`。名前・説明・理由・Definition は
+  `KIVRA_MCP_PLAN_TEXT_ENABLED=true` のとき運用者にだけ返し、AI principal には返さない。書きの権限は REST と同じ `ORDER_MANAGE`
+  (専用認可は未確定のまま)。REST の本人操作 (`X-Acting-Activity`) は MCP 入口にヘッダが無いため適用しない。
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
   Proposal / Review の独立した永続化はなく、確定は Plan Revision で表す (仕様 §8 の Review も
   確定の工程として実装)。

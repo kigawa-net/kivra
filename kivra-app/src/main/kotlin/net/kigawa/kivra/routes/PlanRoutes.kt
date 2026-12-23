@@ -215,7 +215,7 @@ data class PlanApplyResponse(
 @Serializable
 private data class PlanApiError(val error: String)
 
-private fun PlanDefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
+internal fun PlanDefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
     name = name,
     description = description,
     parentProjectId = parentProjectId?.let(::ProjectId),

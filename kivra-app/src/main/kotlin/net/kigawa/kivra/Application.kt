@@ -112,6 +112,7 @@ import net.kigawa.kivra.selfdev.memory.SuppressShadowSettings
 import net.kigawa.kivra.mcp.McpSettings
 // McpGoalDeps and McpGoalSubmitDeps removed in V40
 import net.kigawa.kivra.mcp.McpHierarchyDeps
+import net.kigawa.kivra.mcp.McpPlanDeps
 import net.kigawa.kivra.mcp.McpTokenAuth
 import net.kigawa.kivra.mcp.buildMcpRouteDeps
 import net.kigawa.kivra.mcp.registerMcpRoutes
@@ -461,6 +462,12 @@ internal fun Application.appModule(env: Map<String, String>) {
         ) else null,
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
+        plans = if (mcpSettings.planEnabled) McpPlanDeps(
+            planManager,
+            planProjects,
+            hierarchyActivities,
+            textEnabled = mcpSettings.planTextEnabled,
+        ) else null,
     )
     // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
     val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(

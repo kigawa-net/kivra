@@ -209,6 +209,17 @@ fun runReasonText(code: String?): String {
     return "不明な理由（$code）"
 }
 
+/**
+ * Run の理由コードの短い表示(失敗サマリーの 1 行に複数並べるとき用)。既知のコードは説明の最初の文
+ * (補足の `（…）` の前)だけ。既知でないコードはコードそのまま。空・null は空文字。
+ */
+fun runReasonShortText(code: String?): String {
+    if (code.isNullOrEmpty()) return ""
+    RUN_REASONS[code]?.let { return it.substringBefore("（") }
+    if (code.startsWith("DEVELOPER_")) return "開発エージェントの結果を使えなかった"
+    return code
+}
+
 /** PR の表示(旧 UI の prNode の文字の部分): 「リポジトリ #番号」。番号が正の整数でなければ「-」。 */
 fun pullRequestText(repository: String?, number: Long?): String {
     if (number == null || number <= 0) return "-"

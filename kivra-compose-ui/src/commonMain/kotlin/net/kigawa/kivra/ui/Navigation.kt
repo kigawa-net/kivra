@@ -57,6 +57,12 @@ sealed class NavDestination(val route: String, val label: String) {
     }
 }
 
+/**
+ * P4c で退役したプロジェクト配下の画面 (order / 承認)。URL は解釈できるが、画面は案内だけを出し
+ * リンクには出さない (docs/design/21 §4.1)。
+ */
+val retiredProjectPages: Set<NavDestination> = setOf(NavDestination.Orders, NavDestination.Approvals)
+
 /** サイドナビの 1 項目。[target] は押したときのルート。[label] は表示名の上書き (null は [dest] の label)。 */
 data class NavItem(val dest: NavDestination, val target: Route, val label: String? = null)
 
@@ -87,3 +93,7 @@ fun sidebarSections(current: Route? = null): List<NavSection> {
  */
 fun projectLinkTargets(projectId: String): List<NavItem> =
     pagesOf(projectId).filter { it != NavDestination.Dashboard }.map { NavItem(it, Route.ProjectPage(projectId, it)) }
+
+/** 画面に出すプロジェクトのリンク。退役した画面 ([retiredProjectPages]) を除く。 */
+fun projectLinksFor(projectId: String): List<NavItem> =
+    projectLinkTargets(projectId).filter { it.dest !in retiredProjectPages }

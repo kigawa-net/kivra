@@ -293,7 +293,7 @@ private fun KivraAppContent(
     val labelOf: (String) -> String = { id -> projectLabel(id, nameOf(id)) }
     // プロジェクトの画面に並べるリンク。権限と自律運転・API の結果で隠す項目を外す(以前のサイドナビと同じ判定)。
     val visibleLinks: (String) -> List<NavItem> = { id ->
-        projectLinkTargets(id).filter {
+        projectLinksFor(id).filter {
             perms.navVisible(it.dest) &&
                 navVisibleForAutopilot(it.dest, autopilot) &&
                 navVisibleForSections(it.dest, autopilot, budgetVisible, pendingApprovals)
@@ -437,9 +437,8 @@ private fun KivraAppContent(
                             )
                             // 承認待ちの件数(1 件以上のとき)。プロジェクトの中なら、そのプロジェクトの承認へ。全体ならホームの要対応へ。
                             headerApprovalsText(pendingApprovals)?.let { text ->
-                                TextButton(onClick = {
-                                    navigate(if (projectId != null) Route.ProjectPage(projectId, NavDestination.Approvals) else Route.Page(NavDestination.Home))
-                                }) { Text(text) }
+                                // 改変の承認キューは Activities 画面にある (旧プロジェクトの承認画面は P4c で退役)。
+                                TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) { Text(text) }
                             }
                             // 役割と、判定の状態の補足(読めた時だけ)。
                             roleHeader?.let { role ->
@@ -496,9 +495,9 @@ private fun KivraAppContent(
                         )
                         HorizontalDivider()
 
-                        // 未分類にはダッシュボードが無いので、一覧への入口はここに出す。
-                        if (isUnassigned(projectId)) {
-                            ProjectLinks(visibleLinks(UNASSIGNED_PROJECT_ID), approvalsBadgeText(pendingApprovals), route, navigate)
+                        // プロジェクト配下の画面へのリンク列。退役した画面 (order / 承認) は出さない。
+                        if (projectId != null) {
+                            ProjectLinks(visibleLinks(projectId), approvalsBadgeText(pendingApprovals), route, navigate)
                         }
 
                         // Main content
@@ -528,6 +527,16 @@ private fun KivraAppContent(
                                 NavDestination.Assignees -> AssigneesScreen(r.projectId)
                                 NavDestination.ProjectBudget -> ProjectBudgetScreen(r.projectId)
                                 NavDestination.ProjectSettings -> ProjectSettingsScreen(r.projectId)
+                                // 退役した画面 (P4c)。URL は解釈できるが、Order は Activity から開く。
+                                NavDestination.Orders, NavDestination.Approvals -> Column(modifier = Modifier.padding(16.dp)) {
+                                    SelectableText(
+                                        "この画面は退役しました。Order と改変の承認は Activity から開きます。",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) {
+                                        Text("Activity を開く")
+                                    }
+                                }
                                 else -> Unit
                             }
                             is Route.ProjectChooser -> ProjectsScreen(

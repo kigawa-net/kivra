@@ -218,4 +218,15 @@ class ProjectScopedRouteTest {
         assertEquals(NavDestination.projectPages - NavDestination.Dashboard, links.map { it.dest })
         assertTrue(links.all { it.target == Route.ProjectPage("p1", it.dest) })
     }
+
+    @Test
+    fun projectLinksForOmitsRetiredScreens() {
+        assertEquals(setOf(NavDestination.Orders, NavDestination.Approvals), retiredProjectPages)
+        val links = projectLinksFor("p1")
+        assertTrue(links.none { it.dest in retiredProjectPages })
+        assertTrue(links.any { it.dest == NavDestination.Operations })
+        assertTrue(links.any { it.dest == NavDestination.Memory })
+        assertTrue(projectLinksFor("unassigned").none { it.dest in retiredProjectPages })
+        assertTrue(projectLinksFor("unassigned").any { it.dest == NavDestination.Tasks })
+    }
 }

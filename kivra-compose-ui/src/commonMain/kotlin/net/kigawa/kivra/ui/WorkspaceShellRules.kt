@@ -118,6 +118,12 @@ fun WorkspaceTabs.closeTab(hash: String): WorkspaceTabs {
 fun WorkspaceTabs.selectTab(hash: String): WorkspaceTabs =
     if (hash in open) copy(selected = hash) else this
 
+/** タブの表示名。ページタイトルの「Kivra — 」を外し、長い名前は 20 文字で切る。 */
+fun tabLabelOf(route: Route): String {
+    val title = documentTitleOf(route).removePrefix("Kivra — ").ifEmpty { "Kivra" }
+    return if (title.length > 20) title.take(19) + "…" else title
+}
+
 /*
  * Phase 7 Customization の永続化とキー操作(提案書 §12)。レイアウトとタブはこの端末の
  * ブラウザだけに保存する(localStorage)。読めない・壊れた値は既定に戻し、何も壊さない。

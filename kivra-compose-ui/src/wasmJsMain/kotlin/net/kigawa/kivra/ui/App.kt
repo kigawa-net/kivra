@@ -301,12 +301,30 @@ private fun KivraAppContent(
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
-    // Workspace Shell の開閉状態 (docs/design/19 §4.1)。Inspector の開閉だけを端末に保存する。
+    // Workspace Shell の開閉状態とタブ (docs/design/19 §4.1 / §7 Phase 7)。端末に保存する。
     var shellLayout by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
-    val toggleInspector: () -> Unit = {
-        val next = shellLayout.toggleInspector()
+    val updateShellLayout: (ShellLayout) -> Unit = { next ->
         shellLayout = next
         saveShellLayout(encodeShellLayout(next))
+    }
+    val toggleInspector: () -> Unit = { updateShellLayout(shellLayout.toggleInspector()) }
+    val toggleExplorer: () -> Unit = { updateShellLayout(shellLayout.toggleExplorer()) }
+    var workspaceTabs by remember { mutableStateOf(decodeWorkspaceTabs(loadWorkspaceTabs())) }
+    LaunchedEffect(route) {
+        val next = workspaceTabs.openTab(route.toHash())
+        if (next != workspaceTabs) {
+            workspaceTabs = next
+            saveWorkspaceTabs(encodeWorkspaceTabs(next))
+        }
+    }
+    LaunchedEffect(Unit) {
+        addModifiedKeyListener { key ->
+            when (shellShortcutOf(key)) {
+                ShellShortcut.SEARCH -> searchOpen = true
+                ShellShortcut.TOGGLE_EXPLORER -> toggleExplorer()
+                else -> Unit
+            }
+        }
     }
 
     CompositionLocalProvider(LocalProjects provides projects) {
@@ -325,6 +343,7 @@ private fun KivraAppContent(
                 val showInspector = showsInspector(shellLayout, maxWidth.value) && inspector != null
                 Row(modifier = Modifier.fillMaxSize()) {
                     // サイドナビ: ホーム・プロジェクト一覧、プロジェクト名のリンク、全体の節。プロジェクト配下の項目はダッシュボードのリンクから開く。
+                    if (shellLayout.explorerVisible) {
                     PermanentDrawerSheet(modifier = Modifier.width(200.dp)) {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                             Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
@@ -360,6 +379,7 @@ private fun KivraAppContent(
                     }
                     // Row の中の縦の区切り。HorizontalDivider は幅を残り全部取るので、後ろの weight の本文が幅 0 になっていた。
                     VerticalDivider()
+                    }
 
                     // Main content area
                     Column(modifier = Modifier.weight(1f)) {
@@ -448,6 +468,9 @@ private fun KivraAppContent(
                                     }
                                 }
                             }
+                            TextButton(onClick = toggleExplorer) {
+                                Text(if (shellLayout.explorerVisible) "サイドバーを隠す" else "サイドバーを表示")
+                            }
                             TextButton(onClick = toggleInspector) {
                                 Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
                             }
@@ -459,6 +482,18 @@ private fun KivraAppContent(
                                 modifier = Modifier.padding(start = 8.dp, end = 16.dp)
                             )
                         }
+                        WorkspaceTabBar(
+                            tabs = workspaceTabs,
+                            onSelect = { hash -> navigate(parseRoute(hash)) },
+                            onClose = { hash ->
+                                val next = workspaceTabs.closeTab(hash)
+                                workspaceTabs = next
+                                saveWorkspaceTabs(encodeWorkspaceTabs(next))
+                                if (hash == route.toHash()) {
+                                    navigate(next.selected?.let { parseRoute(it) } ?: Route.Page(NavDestination.Home))
+                                }
+                            },
+                        )
                         HorizontalDivider()
 
                         // 未分類にはダッシュボードが無いので、一覧への入口はここに出す。

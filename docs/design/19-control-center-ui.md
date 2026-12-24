@@ -98,6 +98,9 @@ URL 追加案 (hash、16 §3 の流儀):
   `INSPECTOR_MIN_WIDTH_DP` (1024dp) 未満のときは開いていても出さない (16 §5 のドロワー化の方針を継続)。
   内容は `inspectorOf(route)` が選択中のルートから作り、エンティティの ID・階層と関連画面への導線を出す
   (一覧・ホーム・不正なリンクでは出さない)。
+- Workspace のタブ列 (`WorkspaceTabBar`) とサイドバー開閉を `ShellLayout` に接続 (2026-12-25)。
+  タブは開いたルートを最大 8 件まで並べて端末に保存し、選ぶと移動、× で閉じる。`Ctrl/Cmd+B` で
+  サイドバー、`Ctrl/Cmd+P` で検索ダイアログ。コマンドパレットと `Ctrl/Cmd+J/K` は未配線。
 - 中央のタブ (Overview/Orders/Messages/Perms 等) は `FilterChip`/`TabRow` で実装 (現行 `ProjectLinks` と同じ部品)。
 - 数値 (Orders 12 / Running 4 等) は固定デモ値を置かない。`dashboard` / hierarchy 一覧から数える。読めない項目は「取得できません」(16 §6 と同じ)。
 
@@ -163,7 +166,7 @@ URL 追加案 (hash、16 §3 の流儀):
 | 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
 | 5 Execution | Run 状態概要・停止要求・終了・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
 | 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
-| 7 Customization | レイアウト・タブの端末保存/復元、コマンドパレット、Ctrl+B/J/P/K | `WorkspaceShellRules.kt`（永続化部）、`BrowserBridge.kt` |
+| 7 Customization | レイアウト・タブの端末保存/復元、Ctrl+B (サイドバー開閉)・Ctrl+P (検索)。タブ列は開いたルートを最大 8 件並べ、選ぶ・閉じる (`WorkspaceTabBar`)。コマンドパレット・Ctrl+J/K は未配線 | `WorkspaceShellRules.kt`（永続化部）、`WorkspaceTabBar.kt`、`BrowserBridge.kt` |
 
 バックエンドの制約で UI だけではできないもの: 受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、
 Canvas ノードの直接操作。

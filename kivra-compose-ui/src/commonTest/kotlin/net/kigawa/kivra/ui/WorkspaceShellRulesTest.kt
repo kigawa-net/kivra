@@ -133,4 +133,13 @@ class ShellCustomizationTest {
         assertEquals(ShellShortcut.COMMAND, shellShortcutOf("k"))
         assertNull(shellShortcutOf("x"))
     }
+
+    @Test
+    fun tabLabelsDropTheAppNameAndClamp() {
+        assertEquals("ホーム", tabLabelOf(Route.Page(NavDestination.Home)))
+        assertEquals("Activity", tabLabelOf(Route.Page(NavDestination.Activities)))
+        assertEquals("Run の詳細", tabLabelOf(Route.RunDetail("r1")))
+        assertEquals("Kivra", tabLabelOf(Route.Invalid("#/x")))
+        assertEquals("計画", tabLabelOf(Route.PlanDetail("p".repeat(40))))
+    }
 }

@@ -1,6 +1,7 @@
 package net.kigawa.kivra.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -47,21 +48,26 @@ fun HomeScreen(projects: List<ApiProject>, projectsError: String?, onNavigate: (
             val approvals = all.sumOf { (_, s) -> s?.approvals ?: 0 }
             val attention = all.sumOf { (_, s) -> s?.attention ?: 0L }
             val running = all.sumOf { (_, s) -> s?.running ?: 0L }
+            val waitingMerge = all.sumOf { (_, s) -> s?.waitingMerge ?: 0L }
             val overBudget = all.count { (_, s) -> s?.budget?.softExceeded == true }
-            val needed = approvals + attention
+            // マージ待ち PR も人の対応が要る(利用データでは平均 8 時間ここで止まっていた)。
+            val needed = approvals + attention + waitingMerge
             SelectableText(
                 if (needed == 0L) "対応が必要なものはありません" else "対応が必要: $needed 件",
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.height(12.dp))
             SummaryCard("承認待ち", "$approvals 件", approvals > 0)
+            SummaryCard("マージ待ち PR", "$waitingMerge 件", waitingMerge > 0)
             SummaryCard("失敗 / 要解放の Run", "$attention 件", attention > 0)
             SummaryCard("実行中の Run", "$running 件", false)
             SummaryCard("今月の予算の超過(警告)", "$overBudget 件", overBudget > 0)
             Spacer(Modifier.height(16.dp))
             SelectableText("プロジェクト別", style = MaterialTheme.typography.titleSmall)
             // 要対応の多いプロジェクトを先に出す(同数は一覧の順。未分類は最後)。
-            all.sortedByDescending { (_, s) -> (s?.approvals ?: 0) + (s?.attention ?: 0L) }.forEach { (target, s) ->
+            all.sortedByDescending { (_, s) ->
+                (s?.approvals ?: 0) + (s?.attention ?: 0L) + (s?.waitingMerge ?: 0L)
+            }.forEach { (target, s) ->
                 ProjectHomeRow(target, s, onNavigate)
             }
         }
@@ -91,9 +97,15 @@ private fun ProjectHomeRow(target: HomeTarget, s: ProjectSummary?, onNavigate: (
             if (faint) {
                 SelectableText("未分類のデータはありません", style = MaterialTheme.typography.bodySmall)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 TextButton(onClick = { onNavigate(Route.ProjectPage(target.id, NavDestination.Tasks)) }) {
                     SelectableText("失敗・解放待ち ${s.attention?.toString() ?: "取得できません"}")
+                }
+                TextButton(onClick = { onNavigate(Route.ProjectPage(target.id, NavDestination.Tasks)) }) {
+                    SelectableText("PR 待ち ${s.waitingMerge?.toString() ?: "取得できません"}")
                 }
                 TextButton(onClick = { onNavigate(Route.ProjectPage(target.id, NavDestination.Tasks)) }) {
                     SelectableText("実行中 ${s.running?.toString() ?: "取得できません"}")

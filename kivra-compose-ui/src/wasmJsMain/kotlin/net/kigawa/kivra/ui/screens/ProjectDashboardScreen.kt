@@ -117,6 +117,9 @@ import net.kigawa.kivra.ui.projectRepoFailureText
 import net.kigawa.kivra.ui.projectRepoRemoveExplain
 import net.kigawa.kivra.ui.projectScopeText
 import net.kigawa.kivra.ui.projectStateRows
+import net.kigawa.kivra.ui.nowMillis
+import net.kigawa.kivra.ui.runDurationText
+import net.kigawa.kivra.ui.runWaitNotice
 import net.kigawa.kivra.ui.projectTotalText
 import net.kigawa.kivra.ui.projectRunStateText
 import net.kigawa.kivra.ui.showsProjectOperator
@@ -569,6 +572,9 @@ private fun SectionTitle(text: String) {
 /** 一件の Run の行。作成者は運用者だけに出す(旧 UI の runRow と同じ)。 */
 @Composable
 private fun ProjectRunRow(run: ApiRun, showCreator: Boolean, onClick: () -> Unit) {
+    val now = nowMillis().toLong()
+    val duration = runDurationText(run.state, run.createdAt, run.updatedAt, now)
+    val waitNotice = runWaitNotice(run.state, run.createdAt, now)
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(12.dp)) {
             SelectableText(run.title, style = MaterialTheme.typography.titleSmall)
@@ -578,6 +584,12 @@ private fun ProjectRunRow(run: ApiRun, showCreator: Boolean, onClick: () -> Unit
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (duration.isNotEmpty()) {
+                SelectableText(duration, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (waitNotice.isNotEmpty()) {
+                SelectableText(waitNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }

@@ -831,6 +831,14 @@ private class HierarchyCreateTaskBody(
     suspend fun getHierarchyCosts(activityId: String): List<ApiHierarchyCostEntry> =
         getJson("/api/hierarchy/activities/${percentEncode(activityId)}/costs")
 
+    /** Order 単位の消費集計 (S3b)。上限は無く、通貨別の totals と明細を返す。 */
+    suspend fun getHierarchyOrderCosts(orderId: String): ApiHierarchyExecutorCosts =
+        getJson("/api/hierarchy/orders/${percentEncode(orderId)}/costs")
+
+    /** Task 単位の消費集計 (S3b)。上限は無く、通貨別の totals と明細を返す。 */
+    suspend fun getHierarchyTaskCosts(taskId: String): ApiHierarchyExecutorCosts =
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}/costs")
+
     /** 追加予算申請の一覧。 */
     suspend fun getHierarchyBudgetRequests(activityId: String): List<ApiHierarchyBudgetRequest> =
         getJson("/api/hierarchy/activities/${percentEncode(activityId)}/budget-requests")

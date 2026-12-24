@@ -172,6 +172,26 @@ data class ApiHierarchyCostEntry(
     val createdAt: String,
 )
 
+/** Hierarchy の通貨別集計 (server `HierarchyCostTotalJson`)。金額は最小通貨単位の整数。 */
+@Serializable
+data class ApiHierarchyCostTotal(
+    val currency: String,
+    val amountMinor: Long,
+    val entries: Int,
+)
+
+/**
+ * Hierarchy の実行者単位の消費集計 (server `HierarchyExecutorCostsJson`)。
+ * Order / Task は上限を持たず、消費の集計のみ (docs/design/18 S3b)。
+ */
+@Serializable
+data class ApiHierarchyExecutorCosts(
+    val executorKind: String,
+    val executorId: String,
+    val totals: List<ApiHierarchyCostTotal> = emptyList(),
+    val costs: List<ApiHierarchyCostEntry> = emptyList(),
+)
+
 /** Hierarchy 追加予算申請 (server `HierarchyBudgetRequestJson`)。 */
 @Serializable
 data class ApiHierarchyBudgetRequest(

@@ -39,7 +39,7 @@
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
 | 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
 | Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
-| 予算・消費 | `GET|POST /api/hierarchy/activities/{id}/budgets`、割当・予約・精算・コスト (`.../costs`)、`GET /api/hierarchy/orders|tasks/{id}/costs` (Order/Task の消費集計、2026-12-23) |
+| 予算・消費 | `GET|POST /api/hierarchy/activities/{id}/budgets`、割当・予約・精算・コスト (`.../costs`)、`GET /api/hierarchy/orders|tasks/{id}/costs` (Order/Task の消費集計、2026-12-23)。UI は Order / Task 詳細の Costs タブ (通貨別合計と明細、2026-12-25)。上限は Activity のみのまま |
 | MCP (AI 向け) | `kivra_hierarchy_*` (Activity/Order/Task の get/create/update/delete、子一覧、Message、Modification、Run、Artifact、Bind、Dependency。一覧は docs/design/18 §外部公開 (MCP)) |
 
 制約 (docs/design/18 §暫定):

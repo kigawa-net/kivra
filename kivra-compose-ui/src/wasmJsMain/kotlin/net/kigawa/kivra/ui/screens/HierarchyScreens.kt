@@ -50,12 +50,16 @@ import net.kigawa.kivra.ui.permMatrixRows
 import net.kigawa.kivra.ui.revisionConsistencyText
 import net.kigawa.kivra.ui.orderOverviewRows
 import net.kigawa.kivra.ui.taskOverviewRows
+import net.kigawa.kivra.ui.costEntryText
+import net.kigawa.kivra.ui.executorCostTotalRows
+import net.kigawa.kivra.ui.EXECUTOR_COST_LIMIT_NOTE
 import net.kigawa.kivra.ui.layoutActivityTree
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiHierarchyBinding
 import net.kigawa.kivra.ui.api.ApiHierarchyBudgetOverview
 import net.kigawa.kivra.ui.api.ApiHierarchyArtifact
+import net.kigawa.kivra.ui.api.ApiHierarchyExecutorCosts
 import net.kigawa.kivra.ui.api.ApiHierarchyMessage
 import net.kigawa.kivra.ui.api.ApiHierarchyModification
 import net.kigawa.kivra.ui.api.ApiHierarchyModificationRevision
@@ -712,6 +716,7 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
     val childOrders = rememberLoad<List<ApiHierarchyOrder>>(orderId to reloadChildren) {
         ApiClient.getHierarchyOrderChildren(orderId)
     }
+    val costs = rememberLoad<ApiHierarchyExecutorCosts>(orderId) { ApiClient.getHierarchyOrderCosts(orderId) }
     var tab by remember(orderId) { mutableStateOf("Overview") }
     val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -723,7 +728,7 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
             if (o.description.isNotBlank()) SelectableText(o.description)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Overview", "Children", "Tasks", "Messages", "Perms", "History", "Deps").forEach { name ->
+            listOf("Overview", "Children", "Tasks", "Messages", "Perms", "History", "Deps", "Costs").forEach { name ->
                 FilterChip(selected = tab == name, onClick = { tab = name }, label = { SelectableText(name) })
             }
         }
@@ -806,6 +811,23 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                 onRemove = { ApiClient.removeHierarchyOrderDependency(orderId, it) },
                 canEdit = canCreate,
             )
+            "Costs" -> LoadedView(costs) { c ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    executorCostTotalRows(c).forEach { row -> DetailRow(row.label, row.value) }
+                    if (c.totals.isEmpty()) SelectableText("コスト記録がありません。")
+                    SelectableText(
+                        EXECUTOR_COST_LIMIT_NOTE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (c.costs.isNotEmpty()) {
+                        SelectableText("明細 (${c.costs.size} 件)", style = MaterialTheme.typography.titleSmall)
+                        c.costs.forEach { entry ->
+                            SelectableText(costEntryText(entry), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             else -> LoadedView(order) { o ->
                 PermsView(
                     domainBinds = o.domainBinds,
@@ -832,6 +854,7 @@ fun HierarchyTaskDetailScreen(orderId: String, taskId: String) {
     val runs = rememberLoad<List<ApiHierarchyRun>>(taskId to reloadRuns) { ApiClient.getHierarchyRuns(taskId) }
     val children = rememberLoad<List<ApiHierarchyTask>>(taskId to reloadChildren) { ApiClient.getHierarchyTaskChildren(taskId) }
     val messages = rememberLoad<List<ApiHierarchyMessage>>(taskId to reloadMessages) { ApiClient.getHierarchyMessages("TASK", taskId) }
+    val costs = rememberLoad<ApiHierarchyExecutorCosts>(taskId) { ApiClient.getHierarchyTaskCosts(taskId) }
     var tab by remember(taskId) { mutableStateOf("Overview") }
     val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
     val scope = rememberCoroutineScope()
@@ -845,7 +868,7 @@ fun HierarchyTaskDetailScreen(orderId: String, taskId: String) {
             if (t.description.isNotBlank()) SelectableText(t.description)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Overview", "Runs", "Tasks", "Messages", "Perms", "Deps").forEach { name ->
+            listOf("Overview", "Runs", "Tasks", "Messages", "Perms", "Deps", "Costs").forEach { name ->
                 FilterChip(selected = tab == name, onClick = { tab = name }, label = { SelectableText(name) })
             }
         }
@@ -926,6 +949,23 @@ fun HierarchyTaskDetailScreen(orderId: String, taskId: String) {
                 onRemove = { ApiClient.removeHierarchyTaskDependency(taskId, it) },
                 canEdit = canCreate,
             )
+            "Costs" -> LoadedView(costs) { c ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    executorCostTotalRows(c).forEach { row -> DetailRow(row.label, row.value) }
+                    if (c.totals.isEmpty()) SelectableText("コスト記録がありません。")
+                    SelectableText(
+                        EXECUTOR_COST_LIMIT_NOTE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (c.costs.isNotEmpty()) {
+                        SelectableText("明細 (${c.costs.size} 件)", style = MaterialTheme.typography.titleSmall)
+                        c.costs.forEach { entry ->
+                            SelectableText(costEntryText(entry), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             else -> LoadedView(task) { t ->
                 PermsView(
                     domainBinds = emptyList(),

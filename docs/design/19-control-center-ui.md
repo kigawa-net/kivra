@@ -92,8 +92,12 @@ URL 追加案 (hash、16 §3 の流儀):
 
 ### 4.1 メイン (Control Center)
 
-- 3ペイン (左: Tree / 中央: 選択エンティティ / 右: Inspector) を目標とするが、現行は 2ペイン
-  (`PermanentDrawerSheet` 200.dp + 本文)。右 Inspector は後続で追加し、狭い画面では出さない (16 §5 のドロワー化の方針を継続)。
+- 3ペイン (左: Tree / 中央: 選択エンティティ / 右: Inspector)。左は `PermanentDrawerSheet` 200.dp。
+  右 Inspector (幅 320dp) は 2026-12-25 に追加: ヘッダーの「Inspector を隠す/表示」で開閉し、状態は
+  `ShellLayout` として端末に保存 (`encodeShellLayout` / `decodeShellLayout`)。画面幅が
+  `INSPECTOR_MIN_WIDTH_DP` (1024dp) 未満のときは開いていても出さない (16 §5 のドロワー化の方針を継続)。
+  内容は `inspectorOf(route)` が選択中のルートから作り、エンティティの ID・階層と関連画面への導線を出す
+  (一覧・ホーム・不正なリンクでは出さない)。
 - 中央のタブ (Overview/Orders/Messages/Perms 等) は `FilterChip`/`TabRow` で実装 (現行 `ProjectLinks` と同じ部品)。
 - 数値 (Orders 12 / Running 4 等) は固定デモ値を置かない。`dashboard` / hierarchy 一覧から数える。読めない項目は「取得できません」(16 §6 と同じ)。
 

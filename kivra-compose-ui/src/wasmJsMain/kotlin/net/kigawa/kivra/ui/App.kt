@@ -3,6 +3,7 @@ package net.kigawa.kivra.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -300,6 +301,13 @@ private fun KivraAppContent(
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    // Workspace Shell の開閉状態 (docs/design/19 §4.1)。Inspector の開閉だけを端末に保存する。
+    var shellLayout by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
+    val toggleInspector: () -> Unit = {
+        val next = shellLayout.toggleInspector()
+        shellLayout = next
+        saveShellLayout(encodeShellLayout(next))
+    }
 
     CompositionLocalProvider(LocalProjects provides projects) {
         // フォント(日本語)の読み込みを待ってから描く。テーマは KivraTheme が MaterialTheme に渡す。
@@ -312,6 +320,9 @@ private fun KivraAppContent(
                 )
             }
             Surface(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val inspector = inspectorOf(route, nameOf)
+                val showInspector = showsInspector(shellLayout, maxWidth.value) && inspector != null
                 Row(modifier = Modifier.fillMaxSize()) {
                     // サイドナビ: ホーム・プロジェクト一覧、プロジェクト名のリンク、全体の節。プロジェクト配下の項目はダッシュボードのリンクから開く。
                     PermanentDrawerSheet(modifier = Modifier.width(200.dp)) {
@@ -437,6 +448,9 @@ private fun KivraAppContent(
                                     }
                                 }
                             }
+                            TextButton(onClick = toggleInspector) {
+                                Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
+                            }
                             OutlinedButton(onClick = onRefresh) { Text("更新") }
                             Text(
                                 text = lastRefreshText,
@@ -508,6 +522,15 @@ private fun KivraAppContent(
                             )
                         }
                     }
+                    if (showInspector && inspector != null) {
+                        VerticalDivider()
+                        InspectorPane(
+                            content = inspector,
+                            onNavigate = navigate,
+                            modifier = Modifier.width(INSPECTOR_WIDTH_DP.dp),
+                        )
+                    }
+                }
                 }
             }
         }

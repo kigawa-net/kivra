@@ -9,6 +9,7 @@ import net.kigawa.kivra.ui.api.ApiRun
 import net.kigawa.kivra.ui.attentionRunCountOf
 import net.kigawa.kivra.ui.isUnassigned
 import net.kigawa.kivra.ui.runningCountOf
+import net.kigawa.kivra.ui.waitingMergeCountOf
 
 /**
  * プロジェクトの要約(ホームとプロジェクト一覧に出す件数)。null は読めなかったこと(0 件とは区別して出す)。
@@ -19,6 +20,8 @@ internal data class ProjectSummary(
     val running: Long?,
     val attention: Long?,
     val budget: ApiProjectBudget?,
+    /** マージ待ち PR の件数(状態 PULL_REQUEST)。人がレビュー・マージするのを待っている。 */
+    val waitingMerge: Long? = null,
     /** 未分類だけ: 読めた行の数(Run・目標・order・承認の合計)。0 のときは一覧で薄く出す。読めなければ null。 */
     val unassignedRows: Int? = null,
 )
@@ -48,6 +51,7 @@ internal suspend fun loadProjectSummary(projectId: String): ProjectSummary {
         running = dashboard?.let { runningCountOf(it.tasks.byState) },
         attention = dashboard?.let { attentionRunCountOf(it.tasks.byState) },
         budget = dashboard?.budget,
+        waitingMerge = dashboard?.let { waitingMergeCountOf(it.tasks.byState) },
     )
 }
 
@@ -85,6 +89,7 @@ private suspend fun loadUnassignedSummary(): ProjectSummary {
         running = byState?.let { runningCountOf(it) },
         attention = byState?.let { attentionRunCountOf(it) },
         budget = null,
+        waitingMerge = byState?.let { waitingMergeCountOf(it) },
         unassignedRows = if (counts.all { it == null }) null else counts.sumOf { it ?: 0 },
     )
 }

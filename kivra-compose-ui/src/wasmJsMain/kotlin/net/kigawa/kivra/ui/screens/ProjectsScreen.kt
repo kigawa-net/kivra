@@ -147,13 +147,14 @@ private fun UnassignedCard(onNavigate: (Route) -> Unit) {
 private fun summaryLine(s: ProjectSummary?): String {
     if (s == null) return "要約: 読み込み中"
     val approvals = s.approvals?.let { "承認待ち $it" } ?: "承認待ち 取得できません"
+    val waiting = s.waitingMerge?.let { "PR 待ち $it" } ?: "PR 待ち 取得できません"
     val running = s.running?.let { "実行中 $it" } ?: "実行中 取得できません"
     val attention = s.attention?.let { "失敗・解放待ち $it" } ?: "失敗・解放待ち 取得できません"
     val budget = s.budget?.let { b ->
         "今月 ${yenText(b.committedJpy)}" + (b.monthlyLimitJpy?.let { " / 上限 ${yenText(it)}" } ?: "") +
             if (b.softExceeded) "（超過の警告）" else ""
     }
-    return listOfNotNull(approvals, running, attention, budget).joinToString(" ・ ")
+    return listOfNotNull(approvals, waiting, running, attention, budget).joinToString(" ・ ")
 }
 
 /**

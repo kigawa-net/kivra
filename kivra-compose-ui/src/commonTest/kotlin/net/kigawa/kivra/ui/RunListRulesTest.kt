@@ -86,14 +86,18 @@ class RunListRulesTest {
     }
 
     @Test
-    fun filtersSplitActiveEndedNotOkAndCompleted() {
+    fun filtersSplitActiveWaitingMergeEndedNotOkAndCompleted() {
         assertTrue(runMatchesFilter("DEVELOPING", RunListFilter.ACTIVE))
         assertTrue(runMatchesFilter("UNKNOWN", RunListFilter.ACTIVE))
         assertTrue(runMatchesFilter("NEW_STATE", RunListFilter.ACTIVE))
+        assertTrue(runMatchesFilter("PULL_REQUEST", RunListFilter.ACTIVE))
+        assertTrue(runMatchesFilter("PULL_REQUEST", RunListFilter.WAITING_MERGE))
+        assertFalse(runMatchesFilter("DEVELOPING", RunListFilter.WAITING_MERGE))
+        assertFalse(runMatchesFilter("FAILED", RunListFilter.WAITING_MERGE))
         assertTrue(runMatchesFilter("FAILED", RunListFilter.ENDED_NOT_OK))
         assertTrue(runMatchesFilter("CANCELLED", RunListFilter.ENDED_NOT_OK))
         assertTrue(runMatchesFilter("COMPLETED", RunListFilter.COMPLETED_ONLY))
-        for (state in listOf("CREATED", "DEVELOPING", "UNKNOWN", "FAILED", "CANCELLED", "COMPLETED", "")) {
+        for (state in listOf("CREATED", "DEVELOPING", "UNKNOWN", "PULL_REQUEST", "FAILED", "CANCELLED", "COMPLETED", "")) {
             assertTrue(runMatchesFilter(state, RunListFilter.ALL), state)
         }
         assertFalse(runMatchesFilter("DEVELOPING", RunListFilter.ENDED_NOT_OK))
@@ -108,18 +112,35 @@ class RunListRulesTest {
             run("FAILED"),
             run("CANCELLED"),
             run("DEVELOPING"),
+            run("PULL_REQUEST"),
             run("UNKNOWN"),
         )
         val counts = runFilterCounts(runs)
         assertEquals(RunListFilter.entries.size, counts.size)
-        assertEquals(6, counts[RunListFilter.ALL])
-        assertEquals(2, counts[RunListFilter.ACTIVE])
+        assertEquals(7, counts[RunListFilter.ALL])
+        assertEquals(3, counts[RunListFilter.ACTIVE])
+        assertEquals(1, counts[RunListFilter.WAITING_MERGE])
         assertEquals(3, counts[RunListFilter.ENDED_NOT_OK])
         assertEquals(1, counts[RunListFilter.COMPLETED_ONLY])
         val empty = runFilterCounts(emptyList())
         for (filter in RunListFilter.entries) {
             assertEquals(0, empty[filter], "$filter は空の一覧で 0")
         }
+    }
+
+    @Test
+    fun waitNoticeFiresOnlyForPullRequestWaiting24HoursOrMore() {
+        val created = "2026-12-01T00:00:00Z"
+        val createdMs = parseInstantMillis(created)!!
+        val horizon = createdMs + PULL_REQUEST_STALE_MS
+        assertEquals("", runWaitNotice("PULL_REQUEST", created, horizon - 1))
+        assertEquals("24 時間以上、レビュー・マージ待ちです", runWaitNotice("PULL_REQUEST", created, horizon))
+        // 他の状態では出さない(完了まで長い Run でも)
+        assertEquals("", runWaitNotice("DEVELOPING", created, horizon + 100 * 3_600_000L))
+        assertEquals("", runWaitNotice("COMPLETED", created, horizon + 100 * 3_600_000L))
+        // 時刻が読めないときは出さない
+        assertEquals("", runWaitNotice("PULL_REQUEST", null, horizon))
+        assertEquals("", runWaitNotice("PULL_REQUEST", "bad", horizon))
     }
 
     @Test

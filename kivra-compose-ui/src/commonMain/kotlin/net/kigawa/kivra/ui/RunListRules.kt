@@ -49,20 +49,42 @@ fun runDurationText(state: String, createdAt: String?, updatedAt: String?, nowMs
 }
 
 /**
- * Run の一覧の絞り込み。[label] はチップの表示。[count] はチップに添える件数の受け取り([runFilterCounts] の結果)。
- * 「実行中」は終端でないもの全部(UNKNOWN の解放待ちを含む)。「失敗・中止」は FAILED と CANCELLED。
+ * PR 待ちの放置のしきい値(24 時間)。利用データでは PULL_REQUEST から完了までの平均が 8 時間、放置された PR は
+ * 平均 2 日後に閉じられていたため、平均を大きく超えて待っているものを目立たせる。
+ */
+const val PULL_REQUEST_STALE_MS = 24L * 3_600_000L
+
+/**
+ * PR 待ちの警告の文言。状態が PULL_REQUEST で、作成から [PULL_REQUEST_STALE_MS] 以上経っていれば
+ * 「24 時間以上、レビュー・マージ待ちです」。それ以外・時刻が読めないときは空文字(出さない)。
+ */
+fun runWaitNotice(state: String, createdAt: String?, nowMs: Long): String {
+    if (state != "PULL_REQUEST") return ""
+    val created = parseInstantMillis(createdAt) ?: return ""
+    return if (nowMs - created >= PULL_REQUEST_STALE_MS) "24 時間以上、レビュー・マージ待ちです" else ""
+}
+
+/**
+ * Run の一覧の絞り込み。[label] はチップの表示。
+ * 「実行中」は終端でないもの全部(UNKNOWN の解放待ちを含む)。「PR 待ち」は人がレビュー・マージするのを待つ
+ * PULL_REQUEST。「失敗・中止」は FAILED と CANCELLED。「完了」は COMPLETED。
  */
 enum class RunListFilter(val label: String) {
     ALL("すべて"),
     ACTIVE("実行中"),
+    WAITING_MERGE("PR 待ち"),
     ENDED_NOT_OK("失敗・中止"),
     COMPLETED_ONLY("完了"),
 }
 
-/** Run が [filter] の条件に合うか。知らない状態は終端でないものとして「実行中」に含める(消してしまわないため)。 */
+/**
+ * Run が [filter] の条件に合うか。知らない状態は終端でないものとして「実行中」に含める(消してしまわないため)。
+ * 「PR 待ち」は「実行中」の一部でもある(待っていても終端ではない)。
+ */
 fun runMatchesFilter(state: String, filter: RunListFilter): Boolean = when (filter) {
     RunListFilter.ALL -> true
     RunListFilter.ACTIVE -> !runIsTerminal(state)
+    RunListFilter.WAITING_MERGE -> state == "PULL_REQUEST"
     RunListFilter.ENDED_NOT_OK -> state == "FAILED" || state == "CANCELLED"
     RunListFilter.COMPLETED_ONLY -> state == "COMPLETED"
 }

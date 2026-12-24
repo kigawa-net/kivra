@@ -39,6 +39,7 @@ import net.kigawa.kivra.ui.runMatchesFilter
 import net.kigawa.kivra.ui.runReasonText
 import net.kigawa.kivra.ui.runStateText
 import net.kigawa.kivra.ui.runTitleText
+import net.kigawa.kivra.ui.runWaitNotice
 import net.kigawa.kivra.ui.api.ApiSession
 import net.kigawa.kivra.ui.codePointCount
 import net.kigawa.kivra.ui.effectiveKind
@@ -295,6 +296,7 @@ private fun RunCard(run: ApiRun, showCreator: Boolean, onClick: () -> Unit) {
     val state = runStateText(run.state)
     val reason = runReasonText(run.reasonCode)
     val duration = runDurationText(run.state, run.createdAt, run.updatedAt, nowMillis().toLong())
+    val waitNotice = runWaitNotice(run.state, run.createdAt, nowMillis().toLong())
     Card(modifier = Modifier.fillMaxWidth().padding(8.dp).clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -316,6 +318,12 @@ private fun RunCard(run: ApiRun, showCreator: Boolean, onClick: () -> Unit) {
                 SelectableText(duration,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // 平均を大きく超えて PR を待っている Run(利用データでは放置 PR は平均 2 日で閉じられた)。
+            if (waitNotice.isNotEmpty()) {
+                SelectableText(waitNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
             }
             if (run.projectName != null) {
                 SelectableText("プロジェクト: ${run.projectName}",

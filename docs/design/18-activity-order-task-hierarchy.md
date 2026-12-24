@@ -14,7 +14,7 @@
 | 3 | Domain / Scoped Bind | 独立した権限集合。Scoped ⊆ Domain の制約なし。自身の Domain と Scoped の相互変換も不可。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する |
 | 4 | Task への Bind Perm | 付与しない (Exec のみ) |
 | 5 | 予算上限 | Activity 単位のみ。Order・Task は消費額の集計のみ可、上限は持たない |
-| 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。連携実装は別途 |
+| 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。exkes アダプタは実装済み (`KIVRA_EXKES_BASE_URL` 設定時。未設定は未連携) |
 | 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
 
 - `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
@@ -28,7 +28,9 @@
     `finish(CANCELLED)` を RUNNING から直接不可にし、`RevocationService` は停止要求を出して `CANCELLING` にする。停止確認は exkes 連携 (別途) のポートを待つ。
   - `ModificationApplier` の `CREATE_CHILD` 適用 (JSON payload、サーバー側 ID 導出、通常作成との検証共通化)。
   - exkes 停止連携の port (`RunStop.kt`: `RunStopPort` / `StopDispatch` / `StopConfirm` / `StopDispatchPolicy` / `RunStopNotifier`)
-    と呼び出し側 (`HierarchyRunStopService`)。REST・MCP・revoke の3経路に配線 (2026-12-19。アダプタは別途)。
+    と呼び出し側 (`HierarchyRunStopService`)。REST・MCP・revoke の3経路に配線 (2026-12-19)。
+    exkes アダプタ (`ExkesRunStopPort`、`kivra-run-<runId>` の Workspace / Runtime を停止・観測) を 2026-12-25 に追加
+    (`KIVRA_EXKES_BASE_URL` 設定時のみ接続。未設定は既定の `RunStopPort.None`)。
 
 ## 実装場所
 
@@ -126,7 +128,7 @@
 ## exkes 停止連携 (port)
 
 状態機械は `RUNNING → CANCELLING → (exkes の停止確認) → CANCELLED` (2026-12-19 確定)。停止要求と停止完了を区別し、
-確認前に CANCELLED にしない。連携のアダプタは別途で、ここでは契約 (port) と失敗の扱いだけを固定する。
+確認前に CANCELLED にしない。契約 (port) と失敗の扱いをここで固定し、exkes アダプタ (`ExkesRunStopPort`) を 2026-12-25 に接続した。
 
 - `RunStopPort` (core、`RunStop.kt`): 実行者への停止要求と停止確認の2つの口。
   - `requestStop(run) → StopDispatch`: `Accepted` (受付) / `Absent` (権威的な 404) / `Refused` (確定的な拒否) /
@@ -147,10 +149,20 @@
   - `confirmStop(runId)`: `Confirmed` のときだけ `finish(CANCELLED)`。それ以外は CANCELLING のまま。
   - 失敗の通知は `RunStopNotifier` (既定は warn ログ。hierarchy Message への転送は配線時に追加)。
   - 再試行の待機は既定で 1 秒後・5 秒後 (呼び出し側の待機。ポーリングループは持たない)。
-- 配線: `Application` が `HierarchyRunStopService(hierarchyRunManager)` を作り、REST / MCP / revoke の3経路に渡す。
-  exkes のアダプタ (Runtime/Execution への割り当てと観測) は別途。
+- `ExkesRunStopPort` (kivra-app、`hierarchy/ExkesRunStopPort.kt`): exkes の実アダプタ。
+  Run の実行者側の資源は `KivraNaming.workspaceName` (`kivra-run-<runId>`) の Workspace と Runtime で表す。
+  - `requestStop`: `findWorkspaceByName` で Workspace を引き、生きている Runtime (RUNNING/STOPPING/CREATING/STARTING/DELETING/
+    観測不能な UNRECOGNIZED) を `stopRuntime` する。Workspace なしは `Absent`、全部止まっていれば `Accepted`。
+    未送信 (`Transient`/`Retryable`) は `Retry`、送信済みで結果不明 (`Unknown`/`IdentityMismatch`) は `Unknown` で再送しない。
+    `Unsupported`/`Rejected` はそのまま写像する。
+  - `confirmStop`: Workspace なし / DELETED・ARCHIVED / Runtime が 1 つも生きていないとき `Confirmed`。
+    STOPPING 等が残っていれば `Running`、読めなければ `Unknown`。
+  - Workspace の状態が削除中・削除済み・アーカイブ済みなら、新たな停止は送らず確認経路に進む (`Accepted`)。
+- 配線: `Application` が `HierarchyRunStopService(hierarchyRunManager, port)` を作り、REST / MCP / revoke の3経路に渡す。
+  `KIVRA_EXKES_BASE_URL` があるときは `ExkesAdapter` を包んだ `ExkesRunStopPort`、未設定は `RunStopPort.None` (未連携)。
 - 受入: `RunStopTest` (core、失敗区分と再試行・通知の判定・未連携の既定)、
   `HierarchyRunStopServiceTest` (再試行の上限・未送信のみ再送・結果不明は再送しない・確認でのみ CANCELLED)、
+  `ExkesRunStopPortTest` (停止要求・停止確認・失敗写像・service との結合)、
   `HierarchyRunRoutesTest` (stop 経路が service を通る)。
 
 ## Operation の種類
@@ -491,7 +503,8 @@
   自己辺の失効はカスケード均一適用により全体に及ぶ。`grant` 経路での付与は不可。
 - 権限失効の実行中 Run への反映: 状態遷移は 2026-12-19 に確定。RUNNING は停止要求で `CANCELLING` に遷移し、
   exkes の停止確認を経てから `CANCELLED` にする (停止確認前に CANCELLED にしない)。停止失敗は再試行と通知。
-  権限失効後は新規の権限利用を拒否する。exkes との連携実装は別途 (hierarchy Run は状態遷移のみで、外部プロセスの kill は行わない)。
+  権限失効後は新規の権限利用を拒否する。exkes とは `ExkesRunStopPort` で連携する (`KIVRA_EXKES_BASE_URL` 設定時。
+  階層 Run の実行側の資源は `kivra-run-<runId>` の Workspace / Runtime を前提とする)。
 - 技術スタック: 全体仕様案の Spring Boot / React / NATS JetStream に対し、実装は Ktor / Compose Multiplatform Wasm / ai-scheduler 駆動。
   MariaDB + Flyway・OIDC・Kubernetes・OpenBao/Qorynth 方針は一致。テーブル名は `hierarchy_*` prefix 付きで §15 案を具体化 (V73・V74・V78)。
 - UI: 全体仕様 §13 の Control Center 構想に対し、現状は最小 UI + API 先行。対応付け・差分は `19-control-center-ui.md` に維持し、本書では重複させない。

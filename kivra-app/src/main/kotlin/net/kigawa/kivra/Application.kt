@@ -397,9 +397,20 @@ internal fun Application.appModule(env: Map<String, String>) {
         net.kigawa.kivra.db.DbTaskRunStore(database, java.time.Clock.systemUTC()),
         net.kigawa.kivra.db.DbArtifactStore(database),
     )
-    // exkes 停止連携の呼び出し側 (仕様判断 #6)。既定は RunStopPort.None (未連携): 状態遷移
-    // (CANCELLING) のみを行い、実行者への指示・観測は行わない。具体的なアダプタは別途。
-    val hierarchyRunStops = net.kigawa.kivra.hierarchy.HierarchyRunStopService(hierarchyRunManager)
+    // exkes 停止連携の呼び出し側 (仕様判断 #6)。KIVRA_EXKES_BASE_URL があるときは実アダプタで
+    // 実行者へ停止要求・停止確認を行う。未設定は RunStopPort.None (未連携): 状態遷移 (CANCELLING) のみ。
+    val hierarchyExkesUrl = env["KIVRA_EXKES_BASE_URL"]?.trim()?.takeIf { it.isNotEmpty() }
+    val hierarchyRunStopPort: net.kigawa.kivra.core.hierarchy.RunStopPort = if (hierarchyExkesUrl != null) {
+        net.kigawa.kivra.hierarchy.ExkesRunStopPort(
+            net.kigawa.kivra.exkes.ExkesAdapter(
+                client = io.ktor.client.HttpClient(),
+                config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = hierarchyExkesUrl),
+            ),
+        )
+    } else {
+        net.kigawa.kivra.core.hierarchy.RunStopPort.None
+    }
+    val hierarchyRunStops = net.kigawa.kivra.hierarchy.HierarchyRunStopService(hierarchyRunManager, port = hierarchyRunStopPort)
     // 失効で権限を失った Task の実行中 Run は停止要求で CANCELLED にせず CANCELLING にする (§19 権限失効の実行中 Run への反映)。
     val hierarchyRevocations = net.kigawa.kivra.core.hierarchy.RevocationService(
         hierarchyPermissions, hierarchyActivities, hierarchyOrders, hierarchyTasks, hierarchyRunManager,

@@ -465,6 +465,7 @@ private fun KivraAppContent(
                                 NavDestination.Operations -> OperationsScreen(navigate)
                                 NavDestination.Activities -> ActivitiesScreen(navigate)
                                 NavDestination.Plans -> PlansScreen(navigate)
+                                NavDestination.Messages -> MessagesScreen()
                                 NavDestination.Autopilot -> AutopilotScreen()
                                 NavDestination.Assignees -> AssigneesScreen(null)
                                 else -> Unit

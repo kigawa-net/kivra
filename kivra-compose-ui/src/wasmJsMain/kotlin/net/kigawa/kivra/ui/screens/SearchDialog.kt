@@ -38,8 +38,11 @@ fun SearchDialog(projectId: String?, onDismiss: () -> Unit, onNavigate: (Route) 
                 .forEach { hits += SearchHit(Route.RunDetail(it.runId), "Run", it.title, it.runId, it.state) }
         } catch (e: Exception) { errors += "Run" }
         try {
-            ApiClient.getOrders(projectId).forEach { hits += SearchHit(Route.OrderDetail(it.orderId), "order", it.orderId, it.orderId, it.state) }
-        } catch (e: Exception) { errors += "order" }
+            // Order は Hierarchy の一覧を引き、所属 Activity の階層 Order 詳細へ開く (旧 Project order 画面は retired)。
+            ApiClient.getHierarchyOrders().forEach {
+                hits += SearchHit(Route.HierarchyOrderDetail(it.activityId, it.id), "Order", it.title.ifBlank { it.id }, it.id, it.status)
+            }
+        } catch (e: Exception) { errors += "Order" }
         all = hits
         failed = errors
         loading = false
@@ -58,7 +61,7 @@ fun SearchDialog(projectId: String?, onDismiss: () -> Unit, onNavigate: (Route) 
             Column(Modifier.width(480.dp)) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
-                    label = { SelectableText("Run・order(id / タイトル / 状態)") },
+                    label = { SelectableText("Run・Order(ID / タイトル / 状態)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))

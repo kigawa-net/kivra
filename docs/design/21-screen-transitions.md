@@ -28,7 +28,7 @@
 
 | 部品 | 内容 |
 |---|---|
-| サイドナビ | `Kivra`、プロジェクトの一覧（押すと今の画面種別をそのプロジェクトで開く）、未分類、ホーム / プロジェクト / Activity の 3 項目 |
+| サイドナビ | `Kivra`、Root Operation (Activity の木) と計画の 2 項目（docs/design/19 §3.0、2026-12-23）。他の全体画面は URL のみ |
 | ヘッダー | パンくず、プロジェクト切替（同じ画面種別で切替・一覧へ）、検索、承認待ちの件数、役割、更新 |
 
 サイドナビの 3 項目以外の全体画面（予算・FX、Operation、自動化、担当）は**URL のみ**で開く。プロジェクト配下の画面は、ダッシュボードのカードと、未分類のときだけ出るリンクの列から開く。
@@ -357,8 +357,8 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 ## 4. 実装との食い違い（画面遷移に関係する既知の点）
 
-1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。検索ダイアログは今も order を `Route.OrderDetail` へ送る。実プロジェクトのリンク列は未分類だけなので、実害は限定的だが、リンクを外すか Hierarchy Order へ読み替えるべき。
+1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できるが、`App.kt` の描画は `Unit`（空白）。**解決**（2026-12-25）: 検索ダイアログの Order は Hierarchy Order の一覧 (`GET /api/hierarchy/orders`) を引き、`Route.HierarchyOrderDetail` へ開くように読み替えた。
 2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。**解決**（2026-12-19）: `Route.Page(NavDestination.Activities)`（全体の Activity 一覧）に変更した。クリック時の `IllegalArgumentException` は解消。
-3. **`#/messages` は未実装**。`docs/design/19` は `#/messages` を挙げているが、`Route` に messages は無く、`MessagesScreen` は定義だけ。メッセージは Activities の Messages タブと、各詳細の Messages タブで見る。
-4. **サイドナビは 2 項目だけ**（Root Operation = Activity の木、計画）。2026-12-23 にトップレベルを Root Operation と独立した Plans のみにした (`docs/design/19 §3.0`)。ホーム・プロジェクト・全体の予算・Operation・自動化・担当は URL のみ (旧 URL の互換は残す)。Plan 以外はすべて Activity 配下から辿り、Order / Task / Run は所属 Activity から開く。
+3. **`#/messages` は実装済み**（2026-12-25）。`Route.Page(NavDestination.Messages)` と `MessagesScreen` を接続した。サイドナビには出さない URL のみの全体画面。Activities の Messages タブと各詳細の Messages タブもそのまま使える。
+4. **サイドナビは 2 項目だけ**（Root Operation = Activity の木、計画）。2026-12-23 にトップレベルを Root Operation と独立した Plans のみにした (`docs/design/19 §3.0`)。ホーム・プロジェクト・全体の予算・Operation・自動化・担当・Messages (`#/messages`) は URL のみ (旧 URL の互換は残す)。Plan 以外はすべて Activity 配下から辿り、Order / Task / Run は所属 Activity から開く。
 5. **実プロジェクトの記憶・担当・Operation に画面内リンクが無い**。URL 直打ちで開く。ダッシュボードに入口を足すか、プロジェクトのリンク列を実プロジェクトにも出すかを決める。

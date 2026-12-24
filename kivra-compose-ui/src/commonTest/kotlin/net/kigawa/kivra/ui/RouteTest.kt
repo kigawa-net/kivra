@@ -19,6 +19,7 @@ class RouteTest {
         assertEquals(Route.Page(NavDestination.Budget), parseRoute("#/budget"))
         assertEquals(Route.Page(NavDestination.Autopilot), parseRoute("#/autopilot"))
         assertEquals(Route.Page(NavDestination.Assignees), parseRoute("#/assignees"))
+        assertEquals(Route.Page(NavDestination.Messages), parseRoute("#/messages"))
     }
 
     @Test
@@ -63,6 +64,7 @@ class RouteTest {
             Route.OrderDetail("o1"),
             Route.OrderCycles("o1"),
             Route.Page(NavDestination.Plans),
+            Route.Page(NavDestination.Messages),
             Route.PlanNew,
             Route.PlanDetail("p 1"),
             Route.PlanRevision("p 1", "rev / 1"),
@@ -80,6 +82,7 @@ class RouteTest {
         assertEquals("#/projects", Route.Page(NavDestination.Projects).toHash())
         assertEquals("#/runs/r%2F1", Route.RunDetail("r/1").toHash())
         assertEquals("#/orders/o1/cycles", Route.OrderCycles("o1").toHash())
+        assertEquals("#/messages", Route.Page(NavDestination.Messages).toHash())
     }
 
     @Test

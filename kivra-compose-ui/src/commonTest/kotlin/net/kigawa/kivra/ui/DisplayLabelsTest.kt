@@ -54,6 +54,18 @@ class DisplayLabelsTest {
     }
 
     @Test
+    fun runReasonShortTextKeepsTheFirstSentenceForSummaries() {
+        assertEquals("CLI が異常終了した", runReasonShortText("CODING_CLI_NONZERO"))
+        assertEquals("変更が無く終了しました", runReasonShortText("CODING_EMPTY_PATCH"))
+        assertEquals("PR が閉じられた", runReasonShortText("PR_ABANDONED"))
+        assertEquals("モデル呼び出しの期限が過ぎた", runReasonShortText("DEVELOPER_TIMEOUT"))
+        assertEquals("開発エージェントの結果を使えなかった", runReasonShortText("DEVELOPER_NEW"))
+        assertEquals("NEW_REASON", runReasonShortText("NEW_REASON"))
+        assertEquals("", runReasonShortText(null))
+        assertEquals("", runReasonShortText(""))
+    }
+
+    @Test
     fun runActionUsesTheLegacyLabelsAndKeepsUnknownActions() {
         assertEquals("作成", runActionText("RUN_CREATED"))
         assertEquals("状態の変更", runActionText("RUN_TRANSITION"))

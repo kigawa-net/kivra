@@ -19,6 +19,8 @@ import net.kigawa.kivra.ui.releaseButtonLabel
 import net.kigawa.kivra.ui.releaseKindOf
 import net.kigawa.kivra.ui.releaseTextsOf
 import net.kigawa.kivra.ui.safePullRequestUrl
+import net.kigawa.kivra.ui.nowMillis
+import net.kigawa.kivra.ui.runDurationText
 import net.kigawa.kivra.ui.showsExecutionSection
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiRun
@@ -73,6 +75,10 @@ fun RunDetailScreen(runId: String, onNavigate: (Route) -> Unit) {
                     DetailRow("作成日時（ローカル）", displayTime(run.createdAt))
                     displayUtcTime(run.createdAt).takeIf { it.isNotEmpty() }?.let { DetailRow("作成日時（UTC）", it) }
                     DetailRow("更新日時（ローカル）", displayTime(run.updatedAt))
+                    // 所要時間(終端)・経過時間(実行中)。一覧と同じ [runDurationText]。読めないときは行ごと出さない。
+                    runDurationText(run.state, run.createdAt, run.updatedAt, nowMillis().toLong())
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { DetailRow(it.substringBefore(": "), it.substringAfter(": ")) }
                 }
             }
             Spacer(Modifier.height(12.dp))

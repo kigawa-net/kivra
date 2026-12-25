@@ -681,8 +681,8 @@ private class HierarchyCreateTaskBody(
         getJson("/api/hierarchy/modifications/${percentEncode(requestId)}")
 
     /** 対象の割当記録 (付与元・種別・権限)。kind は "activities" / "orders" / "tasks"。 */
-    suspend fun getHierarchyBindings(kind: String, id: String): List<ApiHierarchyBinding> =
-        getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings")
+    suspend fun getHierarchyBindings(kind: String, id: String, role: String? = null): List<ApiHierarchyBinding> =
+        getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings" + (role?.let { "?role=$it" } ?: ""))
 
     /** 割当の失効 (カスケード)。応答は失効件数と巻き戻したエンティティ。 */
     suspend fun revokeHierarchyBinding(

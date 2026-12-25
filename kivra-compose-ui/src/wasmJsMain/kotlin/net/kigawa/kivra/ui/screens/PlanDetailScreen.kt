@@ -60,7 +60,7 @@ import net.kigawa.kivra.ui.planTypeLabel
 import net.kigawa.kivra.ui.plannerStatusLabel
 import net.kigawa.kivra.ui.projectStatusLabel
 
-private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Revisions", "Review", "Apply")
+private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Proposal", "Decision", "History", "Apply")
 
 /**
  * Plan ワークスペース (`#/plans/<planId>`, docs/design/21 §2.2)。
@@ -279,7 +279,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         }
                     },
                 )
-                "Revisions" -> PlanRevisionsTab(
+                "Proposal" -> PlanRevisionsTab(
                     plan = p,
                     revisions = revisions,
                     planners = planners.value,
@@ -294,7 +294,8 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         }
                     },
                 )
-                "Review" -> PlanReviewTab(plan = p, revisions = revisions.value)
+                "Decision" -> PlanReviewTab(plan = p, revisions = revisions.value)
+                "History" -> PlanHistoryTab(plan = p, revisions = revisions, onNavigate = onNavigate)
                 "Apply" -> PlanApplyTab(plan = p, onNavigate = onNavigate)
             }
         }
@@ -810,6 +811,33 @@ internal fun DefinitionView(d: ApiPlanDefinition) {
     }
 }
 
+/** History: 確定・提案の履歴 (Revision 一覧)。内容は読み取り専用で、詳細 URL へ開く。 */
+@Composable
+private fun PlanHistoryTab(plan: ApiPlan, revisions: Loaded<List<ApiPlanRevision>>, onNavigate: (Route) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SelectableText("Revision 履歴", style = MaterialTheme.typography.titleSmall)
+        LoadedList(revisions, emptyText = "Revision はまだありません。") { rows ->
+            rows.sortedByDescending { it.revision }.forEach { revision ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.PlanRevision(plan.id, revision.id)) },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SelectableText("Revision ${revision.revision} · ${revision.definition.name}", style = MaterialTheme.typography.titleSmall)
+                        SelectableText(
+                            "提案者 ${revision.createdBy} · ${revision.createdAt}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (revision.rationale.isNotBlank()) {
+                            SelectableText(revision.rationale, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Apply: 適用の結果と、作られた Project への入口 (§9, §19)。 */
 @Composable
 private fun PlanApplyTab(plan: ApiPlan, onNavigate: (Route) -> Unit) {
@@ -843,7 +871,16 @@ private fun PlanApplyTab(plan: ApiPlan, onNavigate: (Route) -> Unit) {
 
 @Composable
 private fun AppliedProjectView(projectId: String, updatedAt: String, onNavigate: (Route) -> Unit) {
+    val projectActivities = rememberLoad<List<ApiHierarchyActivity>>(projectId to updatedAt) {
+        ApiClient.getHierarchyActivities(projectId = projectId)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 作成先 Activity (この Project に属する Activity) があればそちらを主導線にする (確定 UI 仕様)。
+        projectActivities.value?.firstOrNull()?.let { activity ->
+            Button(onClick = { onNavigate(Route.ActivityDetail(activity.id)) }) {
+                SelectableText("作成先 Activity を開く (${activity.name})")
+            }
+        }
         Button(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.Dashboard)) }) {
             SelectableText("作られた Project を開く")
         }

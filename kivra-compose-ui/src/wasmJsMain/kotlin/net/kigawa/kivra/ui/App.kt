@@ -375,6 +375,14 @@ private fun KivraAppContent(
                                     )
                                 }
                             }
+                            // Activities コンテキストでは左に Root Operation からの Activity Tree を出す (確定 UI 仕様)。
+                            if (route.nav == NavDestination.Activities) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                ActivityTreeSidebar(
+                                    selectedId = activityContextIdOf(route),
+                                    onNavigate = navigate,
+                                )
+                            }
                         }
                     }
                     // Row の中の縦の区切り。HorizontalDivider は幅を残り全部取るので、後ろの weight の本文が幅 0 になっていた。
@@ -552,7 +560,8 @@ private fun KivraAppContent(
                             is Route.OrderCycles -> Unit
                             is Route.ActivityDetail -> ActivityDetailScreen(r.activityId, navigate)
                             is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
-                            is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.orderId, r.taskId)
+                            is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.activityId, r.orderId, r.taskId, navigate)
+                            is Route.HierarchyRunDetail -> HierarchyRunDetailScreen(r.activityId, r.orderId, r.taskId, r.runId, navigate)
                             is Route.HierarchyModificationDetail -> HierarchyModificationScreen(r.requestId)
                             is Route.PlanNew -> PlanNewScreen(navigate)
                             is Route.PlanDetail -> PlanDetailScreen(r.planId, navigate)

@@ -27,6 +27,9 @@ interface BindingStore {
 class PermissionManager(private val bindings: BindingStore) {
     fun bindingsFor(target: EntityRef): List<PermissionBinding> = bindings.byTarget(target)
 
+    /** このエンティティが付与元になっている割り当て (委譲先の確認用、docs/design/19 §4.4)。 */
+    fun bindingsGrantedBy(granter: EntityRef): List<PermissionBinding> = bindings.grantedBy(granter)
+
     /**
      * §7.3 の範囲検証を通過した割り当てを記録する。範囲超過は拒否し、何も記録しない。
      */

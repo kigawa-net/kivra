@@ -1,8 +1,8 @@
 # 19. Control Center UI (Activity Tree 中心の修正版)
 
 - 対応: ユーザー提案「Kivra UI設計」(2026-12-08) の修正版
-- 状態: ドラフト (docs/design/16-site-structure.md 改訂2 + docs/design/18-activity-order-task-hierarchy.md 実装中を前提)
-- 日付: 2026-12-08
+- 状態: **確定 UI 仕様を反映して Compose Multiplatform (Wasm) に実装済み (2026-12-25)**
+- 日付: 2026-12-25 (初版 2026-12-08)
 - 画面の遷移は [21-screen-transitions.md](21-screen-transitions.md) にまとめた（実装済み UI と Plan / Project の設計案）。
 
 本書は提案書のコンセプト (Activity Graph 中心・チャットを主軸にしない・権限/承認の可視化) を維持し、
@@ -20,8 +20,8 @@
 | ログ xterm.js, エディタ Monaco | 未導入。必要になれば Compose `Text` + 選択 (`SelectableText`) で代替し、JS ライブラリは CSP 審査後に判断 |
 | テーブル TanStack Table | Material3 + 自前 (`ProjectSummaryRules` 等の純粋関数 + screens) |
 | 「バックエンドには接続していない」 | **誤り**。Hierarchy API は実装済み (§2)。未接続なのは Activity Tree の UI だけ |
-| ダークテーマ `#101216` 等の CSS パレット | Material3 `colorScheme` に写像する。Canvas 描画のためブラウザ CSS 変数は使えない (§5) |
-| ナビ 10項目 (Overview/Activities/Orders/.../Resources) | 現行は docs/design/16 §2 のプロジェクト中心 (Home/Projects/Dashboard/Tasks/Goals/Orders/Approvals/Memory/Assignees/Budget + 全体の Budget/Autopilot)。本書 §3 で対応付け |
+| ダークテーマ `#101216` 等の CSS パレット | Material3 の `lightColorScheme` / `darkColorScheme` に写像し、ブラウザの `prefers-color-scheme` に追従する (2026-12-25)。Canvas 描画のため CSS 変数は使わない (§5) |
+| ナビ 10項目 (Overview/Activities/Orders/.../Resources) | トップレベルは Activities (Root Operation) と Plans の2つのみ (2026-12-25 確定 UI 仕様)。Plan 以外はすべて Activity コンテキスト配下 (§3.0) |
 
 ## 2. 使えるバックエンド (実装済み・要認証)
 
@@ -35,7 +35,7 @@
 | 子一覧 | `GET /api/hierarchy/activities/{id}/children`、`GET /api/hierarchy/orders/{id}/children`、`GET /api/hierarchy/tasks/{id}/children` |
 | Message 送信・一覧・受領 | `POST /api/hierarchy/messages`、`GET /api/hierarchy/messages?recipientKind=&recipientId=` / `?conversationId=`、`POST /api/hierarchy/messages/{id}/acknowledge` |
 | Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET /api/hierarchy/modifications?targetKind=&targetId=`、`GET .../{id}`、`GET .../{id}/revisions`、`POST .../{id}/decide`、`POST .../{id}/apply` |
-| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`、`DELETE /api/hierarchy/bindings` |
+| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings` (既定は対象への割当、`?role=granter` でその対象からの委譲先)、`DELETE /api/hierarchy/bindings` |
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
 | 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
 | Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
@@ -51,7 +51,38 @@
 
 ## 3. ナビゲーション対応付け (提案書 §2 → 現行16 + 本書の追加)
 
-### 3.0 トップレベル (2026-12-23 確定)
+### 3.0 確定 UI 仕様 (2026-12-25)
+
+- **トップレベルナビゲーションは Activities (Root Operation) と Plans の2つのみ**。Plan 以外の機能画面はすべて
+  Activity コンテキスト配下に置く。独立 Dashboard / Inbox / Runs / Project / Budget / Settings は設けず、相当機能を
+  Activity 画面へ統合する (認証・アカウントの共通操作は例外)。
+- **Activities は 3 ペイン**: 左に Root Operation からの再帰的な Activity Tree (`ActivityTreeSidebar`、
+  Root Operation からの深さ付きで並べ、行を選ぶと Activity 詳細を開く。Activities 配下のルートでのみ表示)、
+  中央に選択中 Activity の画面、必要時だけ右に詳細パネル (Inspector、1024dp 以上のときだけ)。
+  パンくず・Activity 種別 (USER 青 `#2563EB` / AI 紫 `#818CF8` / SYSTEM オレンジ `#D97706`)・状態を表示する。
+  Root も通常の Activity と同じ画面構成。
+- **Activity タブ**: Overview (配下の稼働状況・予算・最近のイベント) / Activities (子 Activity) / Orders (Order Tree) /
+  Messages / Permissions (Domain と Scoped を独立して表示・割当・付与元/対象リソース/制約/委譲先確認) /
+  Budget (上限・消費・子への配分) / Modifications (申請・承認) / Settings。Root 以外の自己改変は親承認、
+  親による子改変と混同しない。権限のない操作は拒否・無効表示。
+- **Order Tree と Task Tree は別々の階層**で表示。Order 詳細は子 Order / 所属 Task / Message / Bind Perm / 改変申請、
+  Task 詳細は子 Task / 許可された Message / Exec Perm / Run 履歴、Run 詳細は状態 (CANCELLING を含む) / ログ / 成果物。
+  Order / Task に個別予算上限は置かない (上限は Activity のみ)。
+- **Plans は独立トップレベル**。一覧・Activity による新規作成・Planner 招待/開始・Plan Workspace
+  (Discussion / Proposal / Planners / Decision / History)・途中追加・離脱。計画案で Project の親を指定し、
+  決定により Project 作成、作成先 Activity への導線を出す。既存 Project から Replan 可能。
+  既存の Task 分割 Planner と混同しない。計画決定の未確定ルールは固定しない。
+- **ライト/ダーク、レスポンシブ、共通の操作体系、実データ使用**: テーマは `prefers-color-scheme` に追従
+  (`lightColorScheme` / `darkColorScheme`)、狭い画面では Inspector を隠しタブは折り返す。数値は実データから数え、
+  固定のサンプル値を置かない。ロード/空/エラー/権限拒否の状態を各画面で扱う。
+
+実装済み (2026-12-25): 左 Activity Tree (`ActivityTreeSidebar` + `activityTreeRows`)、Activity タブ名と
+Overview の稼働状況・予算・最近のイベント、Permissions の委譲先表示 (`?role=granter`、応答に `target`)、
+Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)、Run 詳細
+(`#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`、`HierarchyRunDetailScreen`)、Plans のタブ
+(Proposal / Decision / History) と適用後の作成先 Activity への導線、ダークモード。
+
+### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 
 - **トップレベルは Root Operation (最上位 Activity の Operation とその階層) と独立した Plans のみ**。
 - **Plan 以外のすべては Activity 配下**にある: Activity / Order / Task / Run / Message / Perm / Budget / 改変承認、および Project (Activity の `projectId` 鎖) も Activity から辿る。
@@ -74,16 +105,17 @@
 | Messages | なし | **追加**: Activity/Order 詳細のタブ + `#/activities/<aid>/messages`。API は `recipientKind+recipientId` / `conversationId` |
 | Approvals | 承認 (`stop-requests`) | Modification 承認 (`decide`/`apply`) を別キューで追加。既存の停止要求承認と混ぜない |
 | Permissions | なし (担当 Assignees のみ) | **追加**: Activity/Order 詳細の Perms タブ。DomainBind / ScopedBind の表示 + `revokeDetailed` 影響範囲 |
-| Runs | Run 詳細 | Task 詳細の Runs タブに接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/stop` (停止要求)、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`)。終了の選択肢は状態ごとに変わる (RUNNING: 成功/失敗、CANCELLING: 取消) |
+| Runs | Run 詳細 | Task 詳細の Runs タブと Run 詳細 (`#/.../runs/<rid>`) に接続済み (`GET|POST /api/hierarchy/tasks/{id}/runs`、`POST .../runs/{id}/stop` (停止要求)、`POST .../runs/{id}/finish`、`GET|POST .../runs/{id}/artifacts`)。終了の選択肢は状態ごとに変わる (RUNNING: 成功/失敗、CANCELLING: 取消)。ログはバックエンド未配線のため、その旨を表示 |
 | Audit | Dashboard activity + `docs/dashboard-audit.md` | 流用。新規 API なし |
 | Resources | 予算 (全体/配下) | 流用。新規 API なし |
 
 URL 追加案 (hash、16 §3 の流儀):
 
 - `#/activities` (全体の Tree)
-- `#/activities/<activityId>` (Activity 詳細: Children/Orders/Messages/Perms/History タブ)
-- `#/activities/<aid>/orders/<oid>` (Order 詳細: 子Order/Task/Message/Bind/改変履歴)
-- `#/activities/<aid>/orders/<oid>/tasks/<tid>` (Task 詳細: 子Task/ExecPerm/Run/ログ/成果物)
+- `#/activities/<activityId>` (Activity 詳細: Overview/Activities/Orders/Messages/Permissions/Budget/Modifications/Settings タブ)
+- `#/activities/<aid>/orders/<oid>` (Order 詳細: Overview/Orders/Tasks/Messages/Permissions/Modifications/Deps/Costs)
+- `#/activities/<aid>/orders/<oid>/tasks/<tid>` (Task 詳細: Overview/Tasks/Runs/Messages/Permissions/Deps/Costs)
+- `#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>` (Run 詳細: 状態 (CANCELLING を含む)・成果物・停止/終了)
 
 `Route.kt` / `Navigation.kt` に追加し、`resolveLegacy`・`breadcrumbs`・`sidebarSections` は 16 の規則に従う。
 詳細 URL は projectId を持たない (hierarchy に projectId が無いため)。
@@ -120,7 +152,7 @@ URL 追加案 (hash、16 §3 の流儀):
 
 - DomainBind / ScopedBind の表は `covers` 判定 (同一 resource + actions 部分集合 + 制約 ⊆) を表示するだけ。割当は `grant` (範囲検証あり) のみ。
 - 親から未割当の権限はチェックボックス無効化 + 付与元・制約・失効影響 (`revokeDetailed` の件数) を表示。失効は Control Plane の安全動作であり自己改変承認は要さない (18 §権限割り当て管理)。
-- Perms タブに割当記録 (`GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`) の一覧と失効 (`DELETE /api/hierarchy/bindings`) を接続済み。失効ボタンは ORDER_MANAGE のみ表示し、結果に失効件数と巻き戻し範囲 (`stripped`) を出す。最終判定はサーバー。
+- Permissions タブに割当記録 (`GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`) の一覧と失効 (`DELETE /api/hierarchy/bindings`) を接続済み。各行に付与元・対象 (target)・割当種別・対象リソース・制約 (`resource:actions [constraints]`) を出し、`?role=granter` でその対象から付与した委譲先も一覧表示する。失効ボタンは ORDER_MANAGE のみ表示し、結果に失効件数と巻き戻し範囲 (`stripped`) を出す。最終判定はサーバー。
 
 ### 4.5 承認画面
 

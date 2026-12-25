@@ -101,6 +101,8 @@
   `ROOT_BOOTSTRAP` の自己辺として記録する (発行元は最初のブートストラップ操作。2026-12-09 に確定)。
 - 読み出し: 記録した割り当ては `GET /api/hierarchy/activities|orders|tasks/{id}/bindings` (REST) /
   `kivra_hierarchy_activity|order|task_binding_list` (MCP) で列挙する (READ)。由来監査用。exec 権限は機械値として常時返す。
+  応答には付与元 (`granter`)・付与先 (`target`)・割当種別・exec 権限 (resource/actions/constraints) を含める。
+  REST は `?role=granter` でそのエンティティが付与元の割当 (委譲先) を返す (2026-12-25、UI Permissions タブ用)。
 - 失効: `DELETE /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_revoke` (MCP、ORDER_MANAGE + write) が
   granter -> target の割り当てを消し、派生を連鎖失効させ、対象エンティティの権限集合を巻き戻す (`RevocationService`)。
   巻き戻しで権限を失った Task の実行中 (RUNNING) の Run には停止要求を出し `CANCELLING` にする (2026-12-19)。

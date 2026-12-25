@@ -59,3 +59,13 @@ internal fun saveWorkspaceTabs(encoded: String) = storageSet(WORKSPACE_TABS_KEY,
  */
 @JsFun("(listener) => { window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && ['b', 'j', 'p', 'k'].includes(e.key.toLowerCase())) { e.preventDefault(); listener(e.key.toLowerCase()); } }); }")
 internal external fun addModifiedKeyListener(listener: (String) -> Unit)
+
+/*
+ * ライト / ダーク (確定 UI 仕様)。ブラウザの prefers-color-scheme に追従する。
+ * 取得できない環境ではライトとして扱う。
+ */
+@JsFun("() => !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)")
+internal external fun prefersDarkScheme(): Boolean
+
+@JsFun("(listener) => { if (!window.matchMedia) return; window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => listener(e.matches)); }")
+internal external fun addDarkSchemeListener(listener: (Boolean) -> Unit)

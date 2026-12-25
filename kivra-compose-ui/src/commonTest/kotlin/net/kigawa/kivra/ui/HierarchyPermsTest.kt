@@ -34,6 +34,16 @@ class HierarchyPermsTest {
     }
 
     @Test
+    fun bindingPermsTextShowsResourceActionsAndConstraints() {
+        val perms = listOf(
+            net.kigawa.kivra.ui.api.ApiHierarchyPerm("repo", listOf("read", "write"), listOf("branch=main")),
+            net.kigawa.kivra.ui.api.ApiHierarchyPerm("issue", listOf("read"), emptyList()),
+        )
+        assertEquals("repo:read+write [branch=main] / issue:read", bindingPermsText(perms))
+        assertEquals("", bindingPermsText(emptyList()))
+    }
+
+    @Test
     fun tooLongValuesAreRejected() {
         val long = "x".repeat(257)
         assertTrue(parsePermLines("$long: read").second!!.startsWith("1行目"))

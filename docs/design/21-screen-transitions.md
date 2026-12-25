@@ -227,8 +227,9 @@ Plan ワークスペースのタブ:
 | Planners | Planner の一覧（Activity、role、状態、参加日時） | 招待、離脱、解除 |
 | Invitations | 招待の一覧（PENDING / ACCEPTED / DECLINED / REVOKED） | 取消（API 追加待ち）、自分宛の承諾・辞退 |
 | Discussion | Plan の議論 | 送信（`POST /api/plans/{id}/messages`。宛先は特定 Planner か全 Planner 共有、docs/design/22） |
-| Revisions | Revision の一覧（番号、作成者、根拠、日時）と提案フォーム | 提案、詳細を開く |
-| Review | Active Revision の内容と差分、確定の対象 | レビューへ、確定 |
+| Proposal (Revisions) | Revision の一覧（番号、作成者、根拠、日時）と提案フォーム | 提案、詳細を開く |
+| Decision (Review) | Active Revision の内容と差分、確定の対象 | レビューへ、確定 |
+| History | Revision 履歴の読み取り専用一覧（詳細 URL へ開く） | 詳細を開く |
 | Apply | 適用の進行と結果（作成 / 更新 / 失敗理由） | 適用、再適用 |
 
 Review / Apply は状態に応じてだけ出す（§2.3）。FINALIZED 以降は Revision の提案フォームを読み取り専用にする。
@@ -313,9 +314,9 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Overview | 招待 | `POST /api/plans/{id}/invitations` | `invite` | `WRONG_STATUS`（SUSPENDED・確定後）、`ALREADY_EXISTS` |
 | Planners | 一覧、離脱 / 解除 | `GET /api/plans/{id}/planners`、`POST .../planners/{plannerId}/leave` / `remove` | `plannersOf` / `leave` / `remove` | `WRONG_STATUS`（終端からの変更） |
 | Invitations | 一覧、承諾、辞退、取消 | `GET /api/plans/{id}/invitations`、`POST .../invitations/{invitationId}/accept` / `decline` | `acceptInvitation` / `declineInvitation` / `revokeInvitation` | `WRONG_STATUS`（PENDING 以外、SUSPENDED・確定後）、`ALREADY_EXISTS` |
-| Revisions | 一覧、提案 | `GET /api/plans/{id}/revisions`、`POST /api/plans/{id}/revisions` | `revisionsOf` / `addRevision` | `WRONG_STATUS`（PLANNING / REVIEWING 以外）、`NOT_PLANNER`、`INVALID_MODIFICATION`（定義の検証）、`CYCLIC_DEPENDENCY`（親 Project） |
-| Review | レビューへ | `POST /api/plans/{id}/review` | `openReview` | `WRONG_STATUS`（Active Revision が無い、遷移不可） |
-| Review | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS` |
+| Proposal | 一覧、提案 | `GET /api/plans/{id}/revisions`、`POST /api/plans/{id}/revisions` | `revisionsOf` / `addRevision` | `WRONG_STATUS`（PLANNING / REVIEWING 以外）、`NOT_PLANNER`、`INVALID_MODIFICATION`（定義の検証）、`CYCLIC_DEPENDENCY`（親 Project） |
+| Decision | レビューへ | `POST /api/plans/{id}/review` | `openReview` | `WRONG_STATUS`（Active Revision が無い、遷移不可） |
+| Decision | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS` |
 | Apply | 適用 / 再適用 | `POST /api/plans/{id}/apply` | `apply` | `WRONG_STATUS`、`REVISION_MISMATCH`、`NO_BASE_REVISION`、`NOT_FOUND`、`CYCLIC_DEPENDENCY`（親） |
 | 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeStatus` | `WRONG_STATUS` |
@@ -343,7 +344,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
 | Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。Identity Selector の操作化（ヘッダの「操作:」）と、Project 状態変更の導線（履歴ページの「状態」、2026-12-19）も対応済み。**未実装の項目なし** |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion / Proposal / Decision / History タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。Identity Selector の操作化（ヘッダの「操作:」）と、Project 状態変更の導線（履歴ページの「状態」、2026-12-19）も対応済み。**未実装の項目なし** |
 
 実装時に決めること:
 

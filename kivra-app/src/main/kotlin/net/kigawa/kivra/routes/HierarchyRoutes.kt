@@ -198,7 +198,12 @@ data class HierarchyRevokeRequest(val granter: EntityRefJson, val target: Entity
 data class HierarchyRevokeResponse(val revoked: Int, val stripped: List<EntityRefJson>, val stoppedRuns: List<String> = emptyList())
 
 @Serializable
-data class HierarchyBindingJson(val granter: EntityRefJson, val assignment: String, val execPerms: List<HierarchyPermJson>)
+data class HierarchyBindingJson(
+    val granter: EntityRefJson,
+    val target: EntityRefJson? = null,
+    val assignment: String,
+    val execPerms: List<HierarchyPermJson>,
+)
 
 @Serializable
 private data class HierarchyApiError(val error: String)
@@ -426,7 +431,8 @@ internal fun Route.configureHierarchyRoutes(
         }
         call.respond(
             HttpStatusCode.OK,
-            permissions.bindingsFor(EntityRef.Activity(ActivityId(id))).map { it.toJson() },
+            (if (call.request.queryParameters["role"] == "granter") permissions.bindingsGrantedBy(EntityRef.Activity(ActivityId(id)))
+            else permissions.bindingsFor(EntityRef.Activity(ActivityId(id)))).map { it.toJson() },
         )
     }
 
@@ -904,7 +910,8 @@ internal fun Route.configureHierarchyRoutes(
         }
         call.respond(
             HttpStatusCode.OK,
-            permissions.bindingsFor(EntityRef.Order(OrderId(id))).map { it.toJson() },
+            (if (call.request.queryParameters["role"] == "granter") permissions.bindingsGrantedBy(EntityRef.Order(OrderId(id)))
+            else permissions.bindingsFor(EntityRef.Order(OrderId(id)))).map { it.toJson() },
         )
     }
 
@@ -1172,7 +1179,8 @@ internal fun Route.configureHierarchyRoutes(
         }
         call.respond(
             HttpStatusCode.OK,
-            permissions.bindingsFor(EntityRef.Task(TaskId(id))).map { it.toJson() },
+            (if (call.request.queryParameters["role"] == "granter") permissions.bindingsGrantedBy(EntityRef.Task(TaskId(id)))
+            else permissions.bindingsFor(EntityRef.Task(TaskId(id)))).map { it.toJson() },
         )
     }
 
@@ -1496,14 +1504,16 @@ private fun Order.toJson() = HierarchyOrderJson(
     scopedBinds = scopedBindPerms.flatMap { it.permissions }.map { it.toJson() },
 )
 
+private fun EntityRef.toJson(): EntityRefJson = when (this) {
+    is EntityRef.Activity -> EntityRefJson("ACTIVITY", id.value)
+    is EntityRef.Order -> EntityRefJson("ORDER", id.value)
+    is EntityRef.Task -> EntityRefJson("TASK", id.value)
+}
+
 private fun PermissionBinding.toJson(): HierarchyBindingJson {
-    val granterRef = granter
     return HierarchyBindingJson(
-        granter = when (granterRef) {
-            is EntityRef.Activity -> EntityRefJson("ACTIVITY", granterRef.id.value)
-            is EntityRef.Order -> EntityRefJson("ORDER", granterRef.id.value)
-            is EntityRef.Task -> EntityRefJson("TASK", granterRef.id.value)
-        },
+        granter = granter.toJson(),
+        target = target.toJson(),
         assignment = assignment.name,
         execPerms = perms.map { HierarchyPermJson(it.resource.value, it.actions.toList(), it.constraints.toList()) },
     )

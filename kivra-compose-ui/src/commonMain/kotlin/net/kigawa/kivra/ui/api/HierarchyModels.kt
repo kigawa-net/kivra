@@ -110,6 +110,8 @@ data class ApiHierarchyBinding(
     val granter: ApiHierarchyEntityRef,
     val assignment: String,
     val execPerms: List<ApiHierarchyPerm> = emptyList(),
+    /** 付与先 (role=granter で引いたときや新サーバーの応答に入る)。 */
+    val target: ApiHierarchyEntityRef? = null,
 )
 
 /** Hierarchy 失効結果 (server `HierarchyRevokeResponse`)。 */

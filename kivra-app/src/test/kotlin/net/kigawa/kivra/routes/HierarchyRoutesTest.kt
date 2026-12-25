@@ -365,6 +365,17 @@ class HierarchyRoutesTest {
             assertEquals(1, orderRows.size)
             assertEquals("ACTIVITY_TO_OWN_ORDER_DOMAIN", orderRows[0].jsonObject.getValue("assignment").jsonPrimitive.content)
             assertEquals(activityId, orderRows[0].jsonObject.getValue("granter").jsonObject.getValue("id").jsonPrimitive.content)
+            // 付与先 (target) も返す。
+            assertEquals("ORDER", orderRows[0].jsonObject.getValue("target").jsonObject.getValue("kind").jsonPrimitive.content)
+            assertEquals(orderId, orderRows[0].jsonObject.getValue("target").jsonObject.getValue("id").jsonPrimitive.content)
+
+            // 付与元としての割当 (委譲先の確認、?role=granter)。
+            val delegated = bindings("/api/hierarchy/activities/$activityId/bindings?role=granter")
+            assertEquals(HttpStatusCode.OK, delegated.status)
+            val delegatedRows = Json.parseToJsonElement(delegated.bodyAsText()).jsonArray
+            assertEquals(1, delegatedRows.size)
+            assertEquals("ORDER", delegatedRows[0].jsonObject.getValue("target").jsonObject.getValue("kind").jsonPrimitive.content)
+            assertEquals(orderId, delegatedRows[0].jsonObject.getValue("target").jsonObject.getValue("id").jsonPrimitive.content)
 
             val taskBinds = bindings("/api/hierarchy/tasks/$taskId/bindings")
             assertEquals(HttpStatusCode.OK, taskBinds.status)

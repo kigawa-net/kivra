@@ -39,10 +39,26 @@ class HierarchyRouteTest {
     }
 
     @Test
+    fun hierarchyRunDetailRoundTrips() {
+        val route = Route.HierarchyRunDetail("a1", "o1", "t1", "r1")
+        assertEquals(route, parseRoute("#/activities/a1/orders/o1/tasks/t1/runs/r1"))
+        assertEquals(route, parseRoute(route.toHash()))
+        assertEquals("#/activities/a1/orders/o1/tasks/t1/runs/r1", route.toHash())
+        assertEquals(NavDestination.Activities, route.nav)
+        assertEquals(null, route.projectIdOrNull)
+        assertEquals(
+            listOf("全体", "Activity", "a1", "o1", "t1", "r1"),
+            route.breadcrumbs().map { it.label },
+        )
+    }
+
+    @Test
     fun brokenHierarchyHashesAreInvalid() {
         assertTrue(parseRoute("#/activities/%ZZ") is Route.Invalid)
         assertTrue(parseRoute("#/activities/a1/orders/%ZZ") is Route.Invalid)
         assertTrue(parseRoute("#/activities/a1/orders/o1/tasks") is Route.Invalid)
+        assertTrue(parseRoute("#/activities/a1/orders/o1/tasks/t1/runs") is Route.Invalid)
+        assertTrue(parseRoute("#/activities/a1/orders/o1/tasks/t1/runs/%ZZ") is Route.Invalid)
         assertTrue(parseRoute("#/activities/a1/extra") is Route.Invalid)
     }
 

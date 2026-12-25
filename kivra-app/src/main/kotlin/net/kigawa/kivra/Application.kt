@@ -410,7 +410,14 @@ internal fun Application.appModule(env: Map<String, String>) {
     } else {
         net.kigawa.kivra.core.hierarchy.RunStopPort.None
     }
-    val hierarchyRunStops = net.kigawa.kivra.hierarchy.HierarchyRunStopService(hierarchyRunManager, port = hierarchyRunStopPort)
+    // 停止失敗は warn ログに加えて hierarchy Message (Task から親 Task / 所属 Order へ NOTIFY) で通知する。
+    val hierarchyRunStops = net.kigawa.kivra.hierarchy.HierarchyRunStopService(
+        hierarchyRunManager,
+        port = hierarchyRunStopPort,
+        notifier = net.kigawa.kivra.hierarchy.HierarchyMessageStopNotifier(
+            hierarchyMessages, hierarchyActivities, hierarchyOrders, hierarchyTasks,
+        ),
+    )
     // 失効で権限を失った Task の実行中 Run は停止要求で CANCELLED にせず CANCELLING にする (§19 権限失効の実行中 Run への反映)。
     val hierarchyRevocations = net.kigawa.kivra.core.hierarchy.RevocationService(
         hierarchyPermissions, hierarchyActivities, hierarchyOrders, hierarchyTasks, hierarchyRunManager,

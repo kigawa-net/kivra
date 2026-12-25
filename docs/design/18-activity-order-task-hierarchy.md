@@ -147,7 +147,9 @@
   - `dispatchStop(runId)`: 既に `CANCELLING` の Run へ送る (失効の巻き戻し = `RevocationService` の停止要求のあと、
     REST の revoke 応答前)。
   - `confirmStop(runId)`: `Confirmed` のときだけ `finish(CANCELLED)`。それ以外は CANCELLING のまま。
-  - 失敗の通知は `RunStopNotifier` (既定は warn ログ。hierarchy Message への転送は配線時に追加)。
+  - 失敗の通知は `RunStopNotifier`。`HierarchyMessageStopNotifier` が warn ログに加えて
+    hierarchy Message (sender = 対象 Task、recipient = 親 Task または所属 Order、type = NOTIFY) を
+    送る (§6.2 の関係が解決できないときは Message を残さずログのみ。2026-12-25)。
   - 再試行の待機は既定で 1 秒後・5 秒後 (呼び出し側の待機。ポーリングループは持たない)。
 - `ExkesRunStopPort` (kivra-app、`hierarchy/ExkesRunStopPort.kt`): exkes の実アダプタ。
   Run の実行者側の資源は `KivraNaming.workspaceName` (`kivra-run-<runId>`) の Workspace と Runtime で表す。

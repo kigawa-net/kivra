@@ -29,6 +29,7 @@ internal fun BottomPanel(
     route: Route,
     connection: String,
     lastRefreshText: String,
+    realtimeStatus: String,
     tabs: WorkspaceTabs,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -44,6 +45,7 @@ internal fun BottomPanel(
         DetailRow("画面", documentTitleOf(route))
         DetailRow("ルート", route.toHash())
         DetailRow("接続", connection)
+        DetailRow("リアルタイム", realtimeStatus)
         DetailRow("最終更新", lastRefreshText)
         DetailRow("セッション", if (ApiSession.expired) "期限切れ" else "有効")
         DetailRow("開いているタブ", tabs.open.size.toString())

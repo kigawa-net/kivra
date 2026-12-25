@@ -129,6 +129,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/projects/{projectId}/requests/{id}/reject" to Permission.REQUEST_DECIDE,
         "POST /api/projects/{projectId}/requests/{id}/cancel" to Permission.REQUEST_SUBMIT,
         // The hierarchy (Activity / Order / Task) reads and creations: reads are READ, creations are operator-only (ORDER_MANAGE).
+        "GET /api/hierarchy/events" to Permission.READ,
         "GET /api/hierarchy/activities" to Permission.READ,
         "POST /api/hierarchy/activities" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/activities/{id}" to Permission.READ,
@@ -460,6 +461,8 @@ class RolesCoverageArchitectureTest {
         "routes/HierarchyCommsRoutes.kt" to 11,
         // The thirty-one hierarchy handlers each resolve the Task API identity once.
         "routes/HierarchyRoutes.kt" to 31,
+        // Hierarchy の変更通知 (SSE) は接続時に 1 回だけ認証する。
+        "routes/HierarchyEventRoutes.kt" to 1,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.

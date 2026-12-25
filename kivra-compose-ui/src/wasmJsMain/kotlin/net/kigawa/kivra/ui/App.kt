@@ -103,6 +103,8 @@ fun KivraApp() {
     var lastAttemptAt by remember { mutableStateOf(0L) }
     var selfDev by remember { mutableStateOf(SelfDevAvailability.LOADING) }
     var autopilot by remember { mutableStateOf(AutopilotAvailability.LOADING) }
+    // Hierarchy 変更通知 (SSE)。受けたら画面を読み直す。接続状態は Bottom Panel に出す。
+    var realtimeStatus by remember { mutableStateOf("unsupported") }
     var health by remember { mutableStateOf(HealthState()) }
     // ナビの出し分け(旧 UI の予算の節・承認の節の表示条件)。予算は読めたときだけ、承認は件数が読めたときだけ。
     var budgetVisible by remember { mutableStateOf(false) }
@@ -111,6 +113,15 @@ fun KivraApp() {
     val refresh: () -> Unit = {
         refreshCount += 1
         lastAttemptAt = nowMillis().toLong()
+    }
+    LaunchedEffect(Unit) {
+        connectHierarchyEvents(
+            onRefresh = {
+                // 非表示・送信中・セッション切れのときは読み直さない (既存の shouldAutoRefresh と同じ条件)。
+                if (!isDocumentHidden() && !ApiSession.expired && ApiSession.holds == 0) refresh()
+            },
+            onStatus = { realtimeStatus = it },
+        )
     }
 
     // 読み直しの度に、自己開発の有無・自律運転の有無と接続を読む(旧 UI の refreshStatus・refreshAutopilot と checkHealth)。
@@ -216,6 +227,7 @@ fun KivraApp() {
             roleHeader = roleHeaderOf(me),
             pendingApprovals = pendingApprovals,
             budgetVisible = budgetVisible,
+            realtimeStatus = realtimeStatusLabel(realtimeStatus),
         )
     }
 }
@@ -230,6 +242,7 @@ private fun KivraAppContent(
     roleHeader: RoleHeader?,
     pendingApprovals: Int?,
     budgetVisible: Boolean,
+    realtimeStatus: String,
     acting: ActingIdentity,
     actingOptions: List<ActingIdentity>,
     onActingChange: (ActingIdentity) -> Unit,
@@ -635,6 +648,7 @@ private fun KivraAppContent(
                                 route = route,
                                 connection = connection,
                                 lastRefreshText = lastRefreshText,
+                                realtimeStatus = realtimeStatus,
                                 tabs = workspaceTabs,
                                 onClose = toggleBottom,
                             )

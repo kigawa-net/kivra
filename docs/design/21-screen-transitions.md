@@ -187,6 +187,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - 既存 Project ページ (`#/projects/<id>/<page>`) の機能は Activity 詳細の Overview「Project」節から開く (`activityProjectLinks`)。トップレベルに Project 項目は置かない。
 - 既存 Project からの再計画は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 選択済みで開く。Activity の Project 節と Project の履歴ページ (`#/projects/<id>/revisions`) から開始できる。
 - 改変 (Modification) の画面では自己改変と子からの改変を区別し、申請者・承認者・対象を表示する（確定 UI 仕様）。
+- Hierarchy の変更は `GET /api/hierarchy/events` (SSE) の `refresh` で UI が即時再読み込みする（2026-12-25、docs/design/19 §6.4）。接続できない場合は従来のポーリングにフォールバックする。
 - 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。ヘッダの「操作:」ドロップダウンで Operator / Root Activity を切り替え、選択中の主体と対象が一致するときだけ本人操作のボタンが出る（`actingMatches`）。選択はメモリのみで、再読み込みで Operator に戻る。
 - API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
 - Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。

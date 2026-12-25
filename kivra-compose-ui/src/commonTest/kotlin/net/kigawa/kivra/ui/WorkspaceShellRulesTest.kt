@@ -142,4 +142,11 @@ class ShellCustomizationTest {
         assertEquals("Kivra", tabLabelOf(Route.Invalid("#/x")))
         assertEquals("計画", tabLabelOf(Route.PlanDetail("p".repeat(40))))
     }
+
+    @Test
+    fun realtimeStatusLabelsDistinguishConnectionStates() {
+        assertEquals("SSE 接続中", realtimeStatusLabel("open"))
+        assertEquals("SSE 再接続中 (ポーリング継続)", realtimeStatusLabel("error"))
+        assertEquals("SSE 未接続 (ポーリング継続)", realtimeStatusLabel("unsupported"))
+    }
 }

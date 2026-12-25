@@ -16,7 +16,7 @@
 | UI Components shadcn/ui / Radix, Styling Tailwind | **Material3** (`KivraTheme`)。Tailwind/shadcn は使わない |
 | Activity Graph React Flow, 自動配置 ELK.js | Compose Canvas で自前描画。React Flow / ELK.js は使わない (Wasm・CSP の制約 §5) |
 | 状態管理 Zustand, APIキャッシュ TanStack Query | `remember` + `LaunchedEffect` + `ApiClient` (現行)。新規ライブラリは足さない |
-| リアルタイム WebSocket / SSE | 現行はポーリング (`ApiClient` + 1秒 tick + `shouldAutoRefresh`)。SSE/WS は後続 |
+| リアルタイム WebSocket / SSE | Hierarchy の変更通知は **SSE** (`GET /api/hierarchy/events`、2026-12-25) を実装。UI は `EventSource` で受けて即時再読み込みし、従来の 30 秒ポーリング (`shouldAutoRefresh`) は予備として残す。WebSocket は未導入 |
 | ログ xterm.js, エディタ Monaco | 未導入。必要になれば Compose `Text` + 選択 (`SelectableText`) で代替し、JS ライブラリは CSP 審査後に判断 |
 | テーブル TanStack Table | Material3 + 自前 (`ProjectSummaryRules` 等の純粋関数 + screens) |
 | 「バックエンドには接続していない」 | **誤り**。Hierarchy API は実装済み (§2)。Activity Tree の UI も `ActivityTreeSidebar` で接続済み |
@@ -38,6 +38,7 @@
 | 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings` (既定は対象への割当、`?role=granter` でその対象からの委譲先)、`DELETE /api/hierarchy/bindings` |
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
 | 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
+| 変更通知 (SSE) | `GET /api/hierarchy/events` (READ。接続直後に `event: ready`、書き込みのたびに `event: refresh`、無通信時は heartbeat コメント)。内容は送らず UI が既存 GET で読み直す | 2026-12-25 |
 | Operation 更新 | `PATCH /api/hierarchy/activities/{id}/operation` |
 | 予算・消費 | `GET|POST /api/hierarchy/activities/{id}/budgets`、割当・予約・精算・コスト (`.../costs`)、`GET /api/hierarchy/orders|tasks/{id}/costs` (Order/Task の消費集計、2026-12-23)。UI は Order / Task 詳細の Costs タブ (通貨別合計と明細、2026-12-25)。上限は Activity のみのまま |
 | MCP (AI 向け) | `kivra_hierarchy_*` (Activity/Order/Task の get/create/update/delete、子一覧、Message、Modification、Run、Artifact、Bind、Dependency。一覧は docs/design/18 §外部公開 (MCP)) |
@@ -89,7 +90,8 @@ Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)�
 (`#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`、`HierarchyRunDetailScreen`)、Plans のタブ
 (Proposal / Decision / History)、計画案の親 Activity 指定 (`parentActivityId`、V86) と適用後の作成先 Activity への導線、
 ダークモード、Activity からの既存 Project ページ導線 (`activityProjectLinks`) と既存 Project からの
-再計画導線 (`Route.PlanReplan`)、改変の自己改変 / 子改変の区別表示 (`modificationOriginLabel` 等)。
+再計画導線 (`Route.PlanReplan`)、改変の自己改変 / 子改変の区別表示 (`modificationOriginLabel` 等)、
+Hierarchy 変更通知の SSE (`GET /api/hierarchy/events` + UI `EventSource`)。
 
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 
@@ -192,9 +194,23 @@ URL 追加案 (hash、16 §3 の流儀):
 2. Activity Tree の永続 Polling / reactive 駆動 (`OperationController` ハンドラ未配線)。
 3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
    → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
-4. SSE/WS への切替 (現行ポーリングの負荷を見て)。バックエンドには既存 Run 実行の管理者向け SSE
-   (`/api/admin/runs/{runId}/execution/stream`) があるが、Hierarchy の一覧・Message 用の SSE/WS は未実装。
-   UI は引き続き 1 秒 tick + `shouldAutoRefresh` のポーリングで、上記の測定後に優先度を判断する。
+4. リアルタイム更新: **Hierarchy 変更通知の SSE を実装済み (2026-12-25)**。
+   - 書き込み側: `HierarchyStores.kt` の永続化書き込みが成功すると `HierarchyChangeHub.publish()` を呼ぶ
+     (Activity / Order / Task / Run / Artifact / Message / Modification / Binding / Budget / Dependency 等)。
+   - サーバー: `GET /api/hierarchy/events` (`HierarchyEventRoutes.kt`)。認証と READ 権限を確認し、
+     接続直後に `event: ready`、変更ごとに `event: refresh` (`{"action":"refresh","seq":N}`)、
+     15 秒無通信なら SSE コメントの heartbeat を返す。エンティティ内容は送らない。
+   - UI: `BrowserBridge.connectHierarchyEvents` が `EventSource('/api/hierarchy/events')` を張り、
+     `refresh` 受信時に `shouldAutoRefresh` と同じ条件 (非表示・送信中・セッション切れでない) で読み直す。
+     接続状態は Bottom Panel の「リアルタイム」に表示する。既存の 1 秒 tick + `shouldAutoRefresh`
+     (30 秒間隔) のポーリングは接続できない環境向けの予備として残す。
+   - **未実装**: WebSocket、複数プロセス間の通知配信 (現状はプロセス内の `SharedFlow`)、
+     Plan / Project 領域の変更通知 (`/api/plans` 等は従来ポーリング)。
+   - 既存 Run 実行の管理者向け SSE (`/api/admin/runs/{runId}/execution/stream`) はそのまま。
+   - 実装確認 (2026-12-25): ローカル検証サーバーで `GET /api/hierarchy/events` が 200 `text/event-stream` を返し、
+     接続直後の `event: ready`、Order 作成 (ストア書き込み) 後の `event: refresh` を受信することを確認。
+     ブラウザでは `window.__kivraHierarchyEvents.readyState === 1`、変更通知後に画面の GET が即時再実行される
+     (1.5 秒以内に `/api/hierarchy/activities` の取得が 2 回増える) ことを確認。
    測定手順 (2026-12-11。実施は運用時): UI は 1 秒 tick で `shouldAutoRefresh` が通るときだけ読み直す
    (`App.kt` の定期更新。非表示・送信中・ダイアログ表示中は止まる)。開いたタブごとの `/api/*` 要求数/分を
    reverse proxy の access log で数え、タブ数で割って 1 画面あたりの負荷を出す。SSE 化の判断はその実測で行う。

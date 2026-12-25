@@ -73,6 +73,7 @@ import net.kigawa.kivra.routes.configureTaskRequestRoutes
 import net.kigawa.kivra.routes.configureHierarchyBudgetRoutes
 import net.kigawa.kivra.routes.configureHierarchyCommsRoutes
 import net.kigawa.kivra.routes.configureHierarchyRoutes
+import net.kigawa.kivra.routes.configureHierarchyEventRoutes
 import net.kigawa.kivra.routes.configureHierarchyRunRoutes
 import net.kigawa.kivra.routes.configurePlanRoutes
 import net.kigawa.kivra.routes.configureOperationApiRoutes
@@ -940,6 +941,10 @@ internal fun Application.appModule(env: Map<String, String>) {
                 taskRuns = hierarchyRunManager,
                 controller = hierarchyOperationController,
                 stops = hierarchyRunStops,
+            )
+            configureHierarchyEventRoutes(
+                taskApiIdentityWithSession,
+                permissionGuard,
             )
             configureHierarchyRunRoutes(
                 hierarchyTasks,

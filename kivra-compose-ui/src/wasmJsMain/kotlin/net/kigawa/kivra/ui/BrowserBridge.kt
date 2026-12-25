@@ -69,3 +69,23 @@ internal external fun prefersDarkScheme(): Boolean
 
 @JsFun("(listener) => { if (!window.matchMedia) return; window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => listener(e.matches)); }")
 internal external fun addDarkSchemeListener(listener: (Boolean) -> Unit)
+
+/*
+ * Hierarchy の変更通知 (SSE、docs/design/19 §6.4)。イベントを受けたら onRefresh を呼ぶ。
+ * 接続状態は onStatus("open" | "error") で返す。未対応/切断時は既存のポーリングが更新を続ける。
+ * 同じページで再接続するときは前の EventSource を閉じる。
+ */
+@JsFun("""(onRefresh, onStatus) => {
+  try {
+    if (window.__kivraHierarchyEvents) { window.__kivraHierarchyEvents.close(); }
+    if (typeof EventSource === 'undefined') { onStatus('unsupported'); return; }
+    const es = new EventSource('/api/hierarchy/events');
+    window.__kivraHierarchyEvents = es;
+    es.addEventListener('ready', () => onStatus('open'));
+    es.addEventListener('refresh', () => { onStatus('open'); onRefresh(); });
+    es.onerror = () => onStatus('error');
+  } catch (e) {
+    onStatus('error');
+  }
+}""")
+internal external fun connectHierarchyEvents(onRefresh: () -> Unit, onStatus: (String) -> Unit)

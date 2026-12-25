@@ -25,6 +25,7 @@
 | Project の同一性 | 既存 `projects` 表の行をそのまま Project とする (ID 空間を共有) | §2 |
 | Project の親 | `projects.parent_id`。Plan 自体は親にならない | 仕様 §9.1 |
 | Project の親 Activity (確定 UI 仕様 2026-12-25) | `ProjectDefinition.parentActivityId` → 適用時に `projects.parent_activity_id` (V86) へ写す。存在しない Activity は `NOT_FOUND` で拒否。未指定は null | docs/design/19 §3.0 |
+| Project からの再計画 (確定 UI 仕様 2026-12-25) | UI は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 指定済みで開く。ドメイン/API は既存の REPLAN (`targetProjectId` + `baseProjectRevisionId`) のまま | docs/design/19 §3.0 |
 | Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
 
 ## 2. Project の同一性 (既存 `projects` との統合)

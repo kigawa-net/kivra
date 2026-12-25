@@ -185,6 +185,8 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - 画面の操作可否は `PlanStatus` / `PlannerStatus` から決める。遷移表に無い操作はボタンを出さない（最終判定はサーバー）。
 - 計画案の `ProjectDefinition.parentActivityId` で Project の親 Activity を指定できる（2026-12-25、V86）。適用後は Plan ワークスペースから作成先 Activity へ遷移する。既存の `parentProjectId` (Project の親) はそのまま残し、存在確認はサーバーで行う。
 - 既存 Project ページ (`#/projects/<id>/<page>`) の機能は Activity 詳細の Overview「Project」節から開く (`activityProjectLinks`)。トップレベルに Project 項目は置かない。
+- 既存 Project からの再計画は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 選択済みで開く。Activity の Project 節と Project の履歴ページ (`#/projects/<id>/revisions`) から開始できる。
+- 改変 (Modification) の画面では自己改変と子からの改変を区別し、申請者・承認者・対象を表示する（確定 UI 仕様）。
 - 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。ヘッダの「操作:」ドロップダウンで Operator / Root Activity を切り替え、選択中の主体と対象が一致するときだけ本人操作のボタンが出る（`actingMatches`）。選択はメモリのみで、再読み込みで Operator に戻る。
 - API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
 - Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。
@@ -330,7 +332,8 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | 画面 | ハッシュ | 備考 |
 |---|---|---|
 | 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19） |
-| 計画の作成 | `#/plans/new` | **実装済み**。`?type=REPLAN&projectId=...` は使わず、画面内のフォームで選ぶ |
+| 計画の作成 | `#/plans/new` | **実装済み**。既定は画面内のフォームで CREATE / REPLAN を選ぶ |
+| 再計画 (Project から) | `#/plans/replan/<projectId>` | **実装済み** (2026-12-25)。`PlanNewScreen` を REPLAN・対象 Project 指定で開く。Activity の Project 節と Project 履歴ページから開始 |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
 | 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ |

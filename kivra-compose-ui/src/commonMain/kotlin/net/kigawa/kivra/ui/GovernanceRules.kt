@@ -1,5 +1,7 @@
 package net.kigawa.kivra.ui
 
+import net.kigawa.kivra.ui.api.ApiHierarchyEntityRef
+import net.kigawa.kivra.ui.api.ApiHierarchyModification
 import net.kigawa.kivra.ui.api.ApiHierarchyPerm
 
 /*
@@ -50,3 +52,17 @@ fun modificationDiffRows(targetPath: String, currentValue: String?, newValue: St
     OverviewRow("現在値", currentValue ?: "取得できません"),
     OverviewRow("新値", newValue.ifBlank { "—" }),
 )
+
+/** 改変の申請者と対象が同じか (自己改変)。Root 以外は親の承認が要る (確定 UI 仕様)。 */
+fun isSelfModification(m: ApiHierarchyModification): Boolean =
+    m.requester.kind == m.target.kind && m.requester.id == m.target.id
+
+/** 自己改変と親による子改変を区別する表示 (確定 UI 仕様)。 */
+fun modificationOriginLabel(m: ApiHierarchyModification): String =
+    if (isSelfModification(m)) "自己改変 (親の承認)" else "子からの改変 (親が承認)"
+
+/** 申請者・承認者・対象の表示。自己改変と子改変の混同を防ぐ。 */
+fun modificationActorsText(m: ApiHierarchyModification): String {
+    fun ref(r: ApiHierarchyEntityRef) = "${r.kind}/${r.id}"
+    return "申請者 ${ref(m.requester)} · 承認者 ${ref(m.approver)} · 対象 ${ref(m.target)}"
+}

@@ -124,6 +124,14 @@ sealed interface Route {
     }
 
     /**
+     * 既存 Project からの再計画 (`#/plans/replan/<projectId>`)。
+     * 作成フォームを REPLAN で開き、対象 Project を選んだ状態にする (確定 UI 仕様)。
+     */
+    data class PlanReplan(val projectId: String) : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
+    /**
      * Plan ワークスペース (`#/plans/<planId>`)。
      * Plan は親を持たず Activity / Project に所属しないため、projectIdOrNull は持たない。
      */
@@ -195,6 +203,11 @@ fun parseRoute(hash: String): Route {
             val revisionId = percentDecode(segments[3])
             if (planId.isNullOrBlank() || revisionId.isNullOrBlank()) return Route.Invalid(hash)
             return Route.PlanRevision(planId, revisionId)
+        }
+        if (segments.size == 3 && segments[1] == "replan") {
+            val projectId = percentDecode(segments[2])
+            if (projectId.isNullOrBlank()) return Route.Invalid(hash)
+            return Route.PlanReplan(projectId)
         }
         return Route.Invalid(hash)
     }
@@ -298,6 +311,7 @@ fun Route.toHash(): String = when (this) {
     is Route.HierarchyRunDetail ->
         "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}/runs/${percentEncode(runId)}"
     is Route.PlanNew -> "#/plans/new"
+    is Route.PlanReplan -> "#/plans/replan/${percentEncode(projectId)}"
     is Route.PlanDetail -> "#/plans/${percentEncode(planId)}"
     is Route.PlanRevision ->
         "#/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}"
@@ -431,6 +445,10 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
         is Route.PlanNew -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
             Crumb("作成", null),
+        )
+        is Route.PlanReplan -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb("再計画", null),
         )
         is Route.PlanDetail -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),

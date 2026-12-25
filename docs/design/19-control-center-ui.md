@@ -65,10 +65,13 @@
   Activities (子 Activity) / Orders (Order Tree) /
   Messages / Permissions (Domain と Scoped を独立して表示・割当・付与元/対象リソース/制約/委譲先確認) /
   Budget (上限・消費・子への配分) / Modifications (申請・承認) / Settings。Root 以外の自己改変は親承認、
-  親による子改変と混同しない。権限のない操作は拒否・無効表示。
+  親による子改変と混同しない (Modifications の各行に自己改変 / 子からの改変の別と、申請者・承認者・対象を表示)。
+  権限のない操作は拒否・無効表示。
   **既存 Project ページの機能は Activity コンテキストへ移行**する: Activity の `projectId` があるとき、
-  Overview の「Project」節にダッシュボード・タスク・記憶・履歴・担当・予算・設定・Operation への導線を出し、
-  既存 `Route.ProjectPage` の画面と機能はそのまま使う (トップレベルに Project 項目は置かない)。
+  Overview の「Project」節にダッシュボード・タスク・記憶・履歴・担当・予算・設定・Operation への導線と
+  「この Project を再計画 (REPLAN)」を出し、既存 `Route.ProjectPage` の画面と機能はそのまま使う
+  (トップレベルに Project 項目は置かない)。再計画は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で
+  Plan 作成フォームを REPLAN・対象 Project 選択済みで開く。Project の履歴ページからも開始できる。
 - **Order Tree と Task Tree は別々の階層**で表示。Order 詳細は子 Order / 所属 Task / Message / Bind Perm / 改変申請、
   Task 詳細は子 Task / 許可された Message / Exec Perm / Run 履歴、Run 詳細は状態 (CANCELLING を含む) / ログ / 成果物。
   Order / Task に個別予算上限は置かない (上限は Activity のみ)。
@@ -85,7 +88,8 @@ Overview の稼働状況・予算・最近のイベント、Permissions の委�
 Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)、Run 詳細
 (`#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`、`HierarchyRunDetailScreen`)、Plans のタブ
 (Proposal / Decision / History)、計画案の親 Activity 指定 (`parentActivityId`、V86) と適用後の作成先 Activity への導線、
-ダークモード、Activity からの既存 Project ページ導線 (`activityProjectLinks`)。
+ダークモード、Activity からの既存 Project ページ導線 (`activityProjectLinks`) と既存 Project からの
+再計画導線 (`Route.PlanReplan`)、改変の自己改変 / 子改変の区別表示 (`modificationOriginLabel` 等)。
 
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 

@@ -67,6 +67,14 @@ fun inspectorOf(route: Route, projectName: (String) -> String? = { null }): Insp
         rows = listOf(InspectorRow("画面", "新規作成")),
         links = listOf(NavItem(NavDestination.Plans, Route.Page(NavDestination.Plans), "計画一覧")),
     )
+    is Route.PlanReplan -> InspectorContent(
+        title = "再計画",
+        rows = listOf(InspectorRow("Project ID", route.projectId)),
+        links = listOf(
+            NavItem(NavDestination.Plans, Route.Page(NavDestination.Plans), "計画一覧"),
+            NavItem(NavDestination.Revisions, Route.ProjectPage(route.projectId, NavDestination.Revisions), "Project の履歴"),
+        ),
+    )
     is Route.PlanDetail -> InspectorContent(
         title = "Plan",
         rows = listOf(InspectorRow("Plan ID", route.planId)),

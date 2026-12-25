@@ -1,5 +1,7 @@
 package net.kigawa.kivra.ui
 
+import net.kigawa.kivra.ui.api.ApiHierarchyEntityRef
+import net.kigawa.kivra.ui.api.ApiHierarchyModification
 import net.kigawa.kivra.ui.api.ApiHierarchyPerm
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,5 +47,39 @@ class GovernanceRulesTest {
         assertEquals("old", rows["現在値"])
         assertEquals("new", rows["新値"])
         assertEquals("取得できません", modificationDiffRows("status", null, "ACTIVE").associate { it.label to it.value }["現在値"])
+    }
+
+    private fun modification(
+        requester: ApiHierarchyEntityRef,
+        target: ApiHierarchyEntityRef,
+    ) = ApiHierarchyModification(
+        id = "m1",
+        target = target,
+        requester = requester,
+        approver = ApiHierarchyEntityRef("ACTIVITY", "parent"),
+        expectedRevision = 0,
+        status = "REQUESTED",
+        modificationKind = "UPDATE",
+        targetPath = "name",
+        newValue = "new",
+        reason = "理由",
+    )
+
+    @Test
+    fun selfModificationIsDistinctFromParentModifyingChild() {
+        val activity = ApiHierarchyEntityRef("ACTIVITY", "a1")
+        val order = ApiHierarchyEntityRef("ORDER", "o1")
+        val self = modification(activity, activity)
+        val child = modification(order, order)
+        val parentOnChild = modification(activity, order)
+        assertEquals(true, isSelfModification(self))
+        assertEquals(true, isSelfModification(child))
+        assertEquals(false, isSelfModification(parentOnChild))
+        assertEquals("自己改変 (親の承認)", modificationOriginLabel(self))
+        assertEquals("子からの改変 (親が承認)", modificationOriginLabel(parentOnChild))
+        assertEquals(
+            "申請者 ACTIVITY/a1 · 承認者 ACTIVITY/parent · 対象 ORDER/o1",
+            modificationActorsText(parentOnChild),
+        )
     }
 }

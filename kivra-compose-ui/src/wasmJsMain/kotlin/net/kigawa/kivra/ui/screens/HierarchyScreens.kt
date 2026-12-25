@@ -53,6 +53,8 @@ import net.kigawa.kivra.ui.hierarchyRunFinishOptions
 import net.kigawa.kivra.ui.hierarchyRunStatusLabel
 import net.kigawa.kivra.ui.hierarchyRunStatusSummary
 import net.kigawa.kivra.ui.modificationDiffRows
+import net.kigawa.kivra.ui.modificationActorsText
+import net.kigawa.kivra.ui.modificationOriginLabel
 import net.kigawa.kivra.ui.permActionsText
 import net.kigawa.kivra.ui.permMatrixRows
 import net.kigawa.kivra.ui.revisionConsistencyText
@@ -218,7 +220,12 @@ private fun ApprovalQueue(onNavigate: (Route) -> Unit) {
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             SelectableText(
-                                "期待 Revision ${m.expectedRevision} · 承認者 ${m.approver.kind}/${m.approver.id}",
+                                "期待 Revision ${m.expectedRevision} · " + modificationOriginLabel(m),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SelectableText(
+                                modificationActorsText(m),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -484,6 +491,11 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                                     SelectableText(item.label ?: item.dest.label)
                                 }
                             }
+                            if (canCreate) {
+                                TextButton(onClick = { onNavigate(Route.PlanReplan(pid)) }) {
+                                    SelectableText("この Project を再計画 (REPLAN)")
+                                }
+                            }
                         }
                     }
                     SelectableText(
@@ -549,6 +561,16 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                         Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) }) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 SelectableText("${m.modificationKind} ${m.targetPath} → ${m.status}", style = MaterialTheme.typography.titleSmall)
+                                SelectableText(
+                                    modificationOriginLabel(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                                SelectableText(
+                                    modificationActorsText(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 if (m.reason.isNotBlank()) SelectableText(m.reason, style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -920,6 +942,16 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                         Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) }) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 SelectableText("${m.modificationKind} ${m.targetPath} → ${m.status}", style = MaterialTheme.typography.titleSmall)
+                                SelectableText(
+                                    modificationOriginLabel(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                                SelectableText(
+                                    modificationActorsText(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 if (m.reason.isNotBlank()) SelectableText(m.reason, style = MaterialTheme.typography.bodySmall)
                             }
                         }

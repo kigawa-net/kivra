@@ -42,7 +42,11 @@ import net.kigawa.kivra.ui.api.ApiHierarchyActivity
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlanNewScreen(onNavigate: (Route) -> Unit) {
+fun PlanNewScreen(
+    onNavigate: (Route) -> Unit,
+    initialType: String = "CREATE",
+    initialProjectId: String? = null,
+) {
     var reload by remember { mutableStateOf(0) }
     val activities = rememberLoad<List<ApiHierarchyActivity>>("activities" to reload) {
         ApiClient.getHierarchyActivities()
@@ -51,11 +55,11 @@ fun PlanNewScreen(onNavigate: (Route) -> Unit) {
     val projects = LocalProjects.current
     val scope = rememberCoroutineScope()
 
-    var type by remember { mutableStateOf("CREATE") }
+    var type by remember(initialType) { mutableStateOf(if (initialType == "REPLAN") "REPLAN" else "CREATE") }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var createdBy by remember { mutableStateOf<String?>(null) }
-    var targetProjectId by remember { mutableStateOf<String?>(null) }
+    var targetProjectId by remember(initialProjectId) { mutableStateOf(initialProjectId) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 

@@ -592,6 +592,7 @@ private fun KivraAppContent(
                             is Route.HierarchyRunDetail -> HierarchyRunDetailScreen(r.activityId, r.orderId, r.taskId, r.runId, navigate)
                             is Route.HierarchyModificationDetail -> HierarchyModificationScreen(r.requestId)
                             is Route.PlanNew -> PlanNewScreen(navigate)
+                            is Route.PlanReplan -> PlanNewScreen(navigate, initialType = "REPLAN", initialProjectId = r.projectId)
                             is Route.PlanDetail -> PlanDetailScreen(r.planId, navigate)
                             is Route.PlanRevision -> PlanRevisionScreen(r.planId, r.revisionId, navigate)
                             is Route.PlanInvitation -> PlanInvitationScreen(r.invitationId, navigate)

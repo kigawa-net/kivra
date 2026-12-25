@@ -197,6 +197,8 @@ URL 追加案 (hash、16 §3 の流儀):
 4. リアルタイム更新: **Hierarchy 変更通知の SSE を実装済み (2026-12-25)**。
    - 書き込み側: `HierarchyStores.kt` の永続化書き込みが成功すると `HierarchyChangeHub.publish()` を呼ぶ
      (Activity / Order / Task / Run / Artifact / Message / Modification / Binding / Budget / Dependency 等)。
+     `PlanStores.kt` (Plan / Planner / Invitation / Revision / PlanMessage / Project / ProjectRevision) も
+     同じ通知を出し、Plan / Project の変更も UI へ届く (2026-12-25 追加)。
    - サーバー: `GET /api/hierarchy/events` (`HierarchyEventRoutes.kt`)。認証と READ 権限を確認し、
      接続直後に `event: ready`、変更ごとに `event: refresh` (`{"action":"refresh","seq":N}`)、
      15 秒無通信なら SSE コメントの heartbeat を返す。エンティティ内容は送らない。
@@ -204,8 +206,7 @@ URL 追加案 (hash、16 §3 の流儀):
      `refresh` 受信時に `shouldAutoRefresh` と同じ条件 (非表示・送信中・セッション切れでない) で読み直す。
      接続状態は Bottom Panel の「リアルタイム」に表示する。既存の 1 秒 tick + `shouldAutoRefresh`
      (30 秒間隔) のポーリングは接続できない環境向けの予備として残す。
-   - **未実装**: WebSocket、複数プロセス間の通知配信 (現状はプロセス内の `SharedFlow`)、
-     Plan / Project 領域の変更通知 (`/api/plans` 等は従来ポーリング)。
+   - **未実装**: WebSocket、複数プロセス間の通知配信 (現状はプロセス内の `SharedFlow`)。
    - 既存 Run 実行の管理者向け SSE (`/api/admin/runs/{runId}/execution/stream`) はそのまま。
    - 実装確認 (2026-12-25): ローカル検証サーバーで `GET /api/hierarchy/events` が 200 `text/event-stream` を返し、
      接続直後の `event: ready`、Order 作成 (ストア書き込み) 後の `event: refresh` を受信することを確認。

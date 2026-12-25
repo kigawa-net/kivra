@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
+import net.kigawa.kivra.hierarchy.HierarchyChangeHub
 import net.kigawa.kivra.core.plan.InvitationStatus
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
@@ -42,6 +43,7 @@ import net.kigawa.kivra.core.hierarchy.parseEntityRef
 import net.kigawa.kivra.core.plan.Requirement
 import net.kigawa.kivra.core.plan.Risk
 import org.jetbrains.exposed.exceptions.ExposedSQLException
+import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -53,6 +55,13 @@ import org.jetbrains.exposed.sql.update
 
 /** JSON codec for the definition column. The stored shape is app-internal; the core model stays serialization-free. */
 private val planJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+/** Plan / Project の書き込み後に Hierarchy SSE (`/api/hierarchy/events`) で通知する。 */
+private fun <T> writeTransaction(database: Database, body: Transaction.() -> T): T {
+    val result = transaction(database) { body() }
+    HierarchyChangeHub.publish()
+    return result
+}
 
 @Serializable
 private data class RequirementJson(val title: String, val detail: String = "")
@@ -220,7 +229,7 @@ class DbPlanStore(private val database: Database) : PlanStore {
             .orderBy(PlansTable.createdAt).map { it.toPlan() }
     }
 
-    override fun put(plan: Plan): Unit = transaction(database) {
+    override fun put(plan: Plan): Unit = writeTransaction(database) {
         val updated = PlansTable.update({ PlansTable.id eq plan.id.value }) {
             it[createdByActivityId] = plan.createdBy.value
             it[type] = plan.type.name
@@ -260,7 +269,7 @@ class DbPlannerStore(private val database: Database) : PlannerStore {
             .orderBy(PlannersTable.joinedAt).map { it.toPlanner() }
     }
 
-    override fun put(planner: Planner): Unit = transaction(database) {
+    override fun put(planner: Planner): Unit = writeTransaction(database) {
         val updated = PlannersTable.update({ PlannersTable.id eq planner.id.value }) {
             it[planId] = planner.planId.value
             it[activityId] = planner.activityId.value
@@ -304,7 +313,7 @@ class DbPlanInvitationStore(private val database: Database) : PlanInvitationStor
             ).map { it.toInvitation() }
     }
 
-    override fun put(invitation: PlanInvitation): Unit = transaction(database) {
+    override fun put(invitation: PlanInvitation): Unit = writeTransaction(database) {
         val updated = PlanInvitationsTable.update({ PlanInvitationsTable.id eq invitation.id.value }) {
             it[planId] = invitation.planId.value
             it[activityId] = invitation.activityId.value
@@ -337,7 +346,7 @@ class DbPlanRevisionStore(private val database: Database) : PlanRevisionStore {
             .orderBy(PlanRevisionsTable.revision).map { it.toPlanRevision() }
     }
 
-    override fun put(revision: PlanRevision): Unit = transaction(database) {
+    override fun put(revision: PlanRevision): Unit = writeTransaction(database) {
         val updated = PlanRevisionsTable.update({ PlanRevisionsTable.id eq revision.id.value }) {
             it[planId] = revision.planId.value
             it[PlanRevisionsTable.revision] = revision.revision
@@ -378,7 +387,7 @@ class DbPlanMessageStore(private val database: Database) : PlanMessageStore {
             }
     }
 
-    override fun put(message: PlanMessage): Unit = transaction(database) {
+    override fun put(message: PlanMessage): Unit = writeTransaction(database) {
         PlanMessagesTable.insert {
             it[id] = message.id.value
             it[planId] = message.planId.value
@@ -425,7 +434,7 @@ class DbProjectStore(private val database: Database) : ProjectStore {
     }
 
     override fun putWithRevision(project: Project, revision: ProjectRevision): Boolean = try {
-        transaction(database) {
+        writeTransaction(database) {
             // The project row goes first: project_revisions.project_id has an FK to it. The reverse pointer
             // (projects.current_revision_id) has no FK, so both rows can be written in one transaction.
             val updated = execUpdate(
@@ -475,7 +484,7 @@ class DbProjectStore(private val database: Database) : ProjectStore {
         if (e.isUniqueViolation()) false else throw e
     }
 
-    override fun put(project: Project): Unit = transaction(database) {
+    override fun put(project: Project): Unit = writeTransaction(database) {
         execUpdate(
             """
             UPDATE projects SET parent_id = ?, parent_activity_id = ?, current_revision_id = ?, status = ?, updated_at = ?

@@ -120,6 +120,9 @@ import net.kigawa.kivra.ui.projectStateRows
 import net.kigawa.kivra.ui.nowMillis
 import net.kigawa.kivra.ui.runDurationText
 import net.kigawa.kivra.ui.runWaitNotice
+import net.kigawa.kivra.ui.runReasonText
+import net.kigawa.kivra.ui.runStateText
+import net.kigawa.kivra.ui.displayTime
 import net.kigawa.kivra.ui.projectTotalText
 import net.kigawa.kivra.ui.projectRunStateText
 import net.kigawa.kivra.ui.showsProjectOperator
@@ -575,15 +578,19 @@ private fun ProjectRunRow(run: ApiRun, showCreator: Boolean, onClick: () -> Unit
     val now = nowMillis().toLong()
     val duration = runDurationText(run.state, run.createdAt, run.updatedAt, now)
     val waitNotice = runWaitNotice(run.state, run.createdAt, now)
+    val reason = runReasonText(run.reasonCode)
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(12.dp)) {
             SelectableText(run.title, style = MaterialTheme.typography.titleSmall)
             SelectableText(
-                "状態: ${run.state} | 作成: ${run.createdAt}" +
+                "状態: ${runStateText(run.state).label} | 作成: ${displayTime(run.createdAt)}" +
                     (if (showCreator) run.createdBy?.let { " | 作成者: $it" } ?: "" else ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (reason.isNotEmpty()) {
+                SelectableText("理由: $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (duration.isNotEmpty()) {
                 SelectableText(duration, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

@@ -21,6 +21,7 @@ import net.kigawa.kivra.ui.releaseTextsOf
 import net.kigawa.kivra.ui.safePullRequestUrl
 import net.kigawa.kivra.ui.nowMillis
 import net.kigawa.kivra.ui.runDurationText
+import net.kigawa.kivra.ui.runWaitNotice
 import net.kigawa.kivra.ui.showsExecutionSection
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiRun
@@ -80,6 +81,11 @@ fun RunDetailScreen(runId: String, onNavigate: (Route) -> Unit) {
                         .takeIf { it.isNotEmpty() }
                         ?.let { DetailRow(it.substringBefore(": "), it.substringAfter(": ")) }
                 }
+            }
+            // 長引いている実装・PR 待ちの注意(一覧と同じ [runWaitNotice])。
+            runWaitNotice(run.state, run.createdAt, nowMillis().toLong()).takeIf { it.isNotEmpty() }?.let { waitNotice ->
+                Spacer(Modifier.height(8.dp))
+                SelectableText(waitNotice, color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(12.dp))
             // 運用者の解放。UNKNOWN、または束縛のない PULL_REQUEST の Run だけ出す(旧 UI と同じ条件)。BUDGET_OVERRIDE の人だけ。

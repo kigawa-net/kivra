@@ -297,4 +297,10 @@ Wasm ビルド (`:kivra-compose-ui:compileKotlinWasmJs`) と UI jvmTest を実�
   8 タブは折り返して表示。PC (1280) は左 200dp・本文・右 Inspector の 3 ペインを維持。
 - ローカル検証サーバー固有の `/api/selfdev/me`・`/api/selfdev/stop-requests` の 404/接続失敗は既知のノイズで、
   Hierarchy / Plan の API 失敗は 0 だった。
-- ソフトキーボード表示・実機タッチ・横向き回転の目視確認は未実施 (CSS px の幅判定と `imePadding()` の実装のみ)。
+- **操作と回転の追加確認 (2026-12-25)**:
+  - 360×800 でヘッダー「メニュー」→全画面ナビ→「計画」で `#/plans` へ遷移し、全画面ナビが閉じることを確認。
+  - 同ナビの Activity Tree 行から `#/activities/<aid>` へ遷移し、ナビが閉じることを確認。
+  - Activity 詳細の「Inspector」でシートが開き、閉じる操作で元画面に戻ることを確認。
+  - Order 詳細の「戻る」で `#/activities/<aid>`、Task 詳細の「戻る」で `#/activities/<aid>/orders/<oid>` へ遷移することを確認。
+  - 320×568・480×800・横向き 844×390、および 390×844 ↔ 844×390 のビューポート変更で、すべて横方向の溢れ 0・ページ例外 0 を確認。
+- ソフトキーボード表示の実機確認と実機タッチの感覚確認は未実施 (`imePadding()` の実装のみ)。

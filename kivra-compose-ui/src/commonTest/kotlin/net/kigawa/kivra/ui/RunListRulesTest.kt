@@ -136,11 +136,46 @@ class RunListRulesTest {
         assertEquals("", runWaitNotice("PULL_REQUEST", created, horizon - 1))
         assertEquals("24 時間以上、レビュー・マージ待ちです", runWaitNotice("PULL_REQUEST", created, horizon))
         // 他の状態では出さない(完了まで長い Run でも)
-        assertEquals("", runWaitNotice("DEVELOPING", created, horizon + 100 * 3_600_000L))
         assertEquals("", runWaitNotice("COMPLETED", created, horizon + 100 * 3_600_000L))
         // 時刻が読めないときは出さない
         assertEquals("", runWaitNotice("PULL_REQUEST", null, horizon))
         assertEquals("", runWaitNotice("PULL_REQUEST", "bad", horizon))
+    }
+
+    @Test
+    fun waitNoticeFiresForDeveloping15MinutesOrMoreOnly() {
+        val created = "2026-12-01T00:00:00Z"
+        val createdMs = parseInstantMillis(created)!!
+        val horizon = createdMs + DEVELOPING_STALE_MS
+        assertEquals("", runWaitNotice("DEVELOPING", created, horizon - 1))
+        assertEquals("15 分以上、実装が終わりません（通常は 2 分程度）", runWaitNotice("DEVELOPING", created, horizon))
+        // 成功時の平均は 2 分なので 5 分では出さない
+        assertEquals("", runWaitNotice("DEVELOPING", created, createdMs + 5 * 60_000L))
+        // DEVELOPING 以外では出さない(PR 待ちは 24 時間のしきい値のまま: 16 分では出さない)
+        assertEquals("", runWaitNotice("PULL_REQUEST", created, createdMs + 16 * 60_000L))
+        assertEquals("", runWaitNotice("PATCH_READY", created, horizon + 3_600_000L))
+    }
+
+    @Test
+    fun waitingMergeIsSortedOldestFirstAndOtherFiltersKeepOrder() {
+        val newer = run("PULL_REQUEST", createdAt = "2026-12-03T00:00:00Z")
+        val oldest = run("PULL_REQUEST", createdAt = "2026-12-01T00:00:00Z")
+        val bad = run("PULL_REQUEST", createdAt = "not-a-time")
+        val middle = run("PULL_REQUEST", createdAt = "2026-12-02T00:00:00Z")
+        val input = listOf(newer, oldest, bad, middle)
+        assertEquals(
+            listOf("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z", "not-a-time"),
+            sortedRunsForFilter(input, RunListFilter.WAITING_MERGE).map { it.createdAt },
+        )
+        // 他の絞り込みは元の順のまま
+        assertEquals(input, sortedRunsForFilter(input, RunListFilter.ALL))
+        assertEquals(input, sortedRunsForFilter(input, RunListFilter.ENDED_NOT_OK))
+        val failedNew = run("FAILED", createdAt = "2026-12-05T00:00:00Z")
+        val failedOld = run("FAILED", createdAt = "2026-12-01T00:00:00Z")
+        assertEquals(
+            listOf(failedNew, failedOld),
+            sortedRunsForFilter(listOf(failedNew, failedOld), RunListFilter.ENDED_NOT_OK),
+        )
     }
 
     @Test

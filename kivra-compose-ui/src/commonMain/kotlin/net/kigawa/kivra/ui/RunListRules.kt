@@ -55,13 +55,26 @@ fun runDurationText(state: String, createdAt: String?, updatedAt: String?, nowMs
 const val PULL_REQUEST_STALE_MS = 24L * 3_600_000L
 
 /**
- * PR 待ちの警告の文言。状態が PULL_REQUEST で、作成から [PULL_REQUEST_STALE_MS] 以上経っていれば
- * 「24 時間以上、レビュー・マージ待ちです」。それ以外・時刻が読めないときは空文字(出さない)。
+ * 実装(DEVELOPING)が長引くしきい値(15 分)。利用データでは成功した実行の中央値が 2 分程度(78 件中 44 件が 2 分未満、
+ * 15 分超は 1 件だけ)なのに対し、CLI 異常終了で失敗した実行は平均 48 分・タイムアウトは平均 30 分掛かっていた。
+ * 15 分を超えたら止まりかけとして目立たせる。
+ */
+const val DEVELOPING_STALE_MS = 15L * 60_000L
+
+/**
+ * Run の注意の文言。状態と作成からの経過で決める。
+ * - PULL_REQUEST で [PULL_REQUEST_STALE_MS] 以上 → 「24 時間以上、レビュー・マージ待ちです」
+ * - DEVELOPING で [DEVELOPING_STALE_MS] 以上 → 「15 分以上、実装が終わりません（通常は 2 分程度）」
+ * それ以外・時刻が読めないときは空文字(出さない)。
  */
 fun runWaitNotice(state: String, createdAt: String?, nowMs: Long): String {
-    if (state != "PULL_REQUEST") return ""
     val created = parseInstantMillis(createdAt) ?: return ""
-    return if (nowMs - created >= PULL_REQUEST_STALE_MS) "24 時間以上、レビュー・マージ待ちです" else ""
+    val elapsed = nowMs - created
+    return when (state) {
+        "PULL_REQUEST" -> if (elapsed >= PULL_REQUEST_STALE_MS) "24 時間以上、レビュー・マージ待ちです" else ""
+        "DEVELOPING" -> if (elapsed >= DEVELOPING_STALE_MS) "15 分以上、実装が終わりません（通常は 2 分程度）" else ""
+        else -> ""
+    }
 }
 
 /**
@@ -103,6 +116,18 @@ fun runFilterCounts(runs: List<ApiRun>): Map<RunListFilter, Int> {
     }
     return counts
 }
+
+/**
+ * 絞り込みのときの並び。PR 待ちは待っている時間が長いもの(作成が早いもの)を先に出し、放置を早く見つけられるようにする
+ * (利用データでは放置された PR は平均 2 日後に閉じられていた)。それ以外の絞り込みは一覧の順(新しい順)のまま。
+ * 作成時刻が読めない Run は後ろに回す(同順位は元の順を保つ)。
+ */
+fun sortedRunsForFilter(runs: List<ApiRun>, filter: RunListFilter): List<ApiRun> =
+    if (filter == RunListFilter.WAITING_MERGE) {
+        runs.sortedBy { parseInstantMillis(it.createdAt) ?: Long.MAX_VALUE }
+    } else {
+        runs
+    }
 
 /** 失敗サマリーの 1 項目(理由の短い表示と件数)。 */
 data class FailureCount(val label: String, val count: Int)

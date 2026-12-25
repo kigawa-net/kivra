@@ -40,6 +40,7 @@ import net.kigawa.kivra.ui.runReasonText
 import net.kigawa.kivra.ui.runStateText
 import net.kigawa.kivra.ui.runTitleText
 import net.kigawa.kivra.ui.runWaitNotice
+import net.kigawa.kivra.ui.sortedRunsForFilter
 import net.kigawa.kivra.ui.api.ApiSession
 import net.kigawa.kivra.ui.codePointCount
 import net.kigawa.kivra.ui.effectiveKind
@@ -122,13 +123,21 @@ fun TasksScreen(projectId: String, onNavigate: (Route) -> Unit) {
                 )
             }
         }
+        // PR 待ちは古い順に並べる(放置を早く見つけられるように)。並びが一覧と違うことを示す。
+        if (filter == RunListFilter.WAITING_MERGE) {
+            SelectableText(
+                "古い順（作成が早い順）に表示しています",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
         // Run list. 残りの高さを使い、フォームを下に残す。
         Column(modifier = Modifier.weight(1f)) {
             LoadedList(loaded, emptyText = "Run が見つかりません") { runs ->
-                val visible = runs.filter { runMatchesFilter(it.state, filter) }
+                val visible = sortedRunsForFilter(runs.filter { runMatchesFilter(it.state, filter) }, filter)
                 if (visible.isEmpty()) {
                     SelectableText("この絞り込みの Run はありません")
                 } else {

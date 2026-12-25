@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -218,6 +220,7 @@ fun KivraApp() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KivraAppContent(
     connection: String,
@@ -303,6 +306,13 @@ private fun KivraAppContent(
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var commandPaletteOpen by remember { mutableStateOf(false) }
+    // スマートフォン/タブレットの全画面ナビと Inspector シート (docs/design/19 §9)。
+    var mobileNavOpen by remember { mutableStateOf(false) }
+    var mobileInspectorOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(route) {
+        mobileNavOpen = false
+        mobileInspectorOpen = false
+    }
     // Workspace Shell の開閉状態とタブ (docs/design/19 §4.1 / §7 Phase 7)。端末に保存する。
     var shellLayout by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
     val updateShellLayout: (ShellLayout) -> Unit = { next ->
@@ -346,6 +356,15 @@ private fun KivraAppContent(
         }
     }
 
+    // サイドナビの節。権限と自律運転・API の結果で隠す項目を外し、残りが無い節は出さない。
+    val navSections = sidebarSections(route).map { section ->
+        section.copy(items = section.items.filter {
+            perms.navVisible(it.dest) &&
+                navVisibleForAutopilot(it.dest, autopilot) &&
+                navVisibleForSections(it.dest, autopilot, budgetVisible, pendingApprovals)
+        })
+    }.filter { it.items.isNotEmpty() }
+
     CompositionLocalProvider(LocalProjects provides projects) {
         // フォント(日本語)の読み込みを待ってから描く。テーマは KivraTheme が MaterialTheme に渡す。
         KivraTheme {
@@ -364,58 +383,31 @@ private fun KivraAppContent(
             }
             Surface(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val widthDp = maxWidth.value
+                val pane = paneLayoutFor(widthDp)
+                val phone = pane == PaneLayout.SINGLE
                 val inspector = inspectorOf(route, nameOf)
-                val showInspector = showsInspector(shellLayout, maxWidth.value) && inspector != null
+                val showInspector = showsInspectorPane(shellLayout, widthDp) && inspector != null
+                val showPermanentExplorer = showsPermanentExplorer(shellLayout, widthDp)
+                // 1 ペイン (スマホ) は全画面の選択画面、2/3 ペインは常設サイドバー (docs/design/19 §9)。
+                Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // サイドナビ: ホーム・プロジェクト一覧、プロジェクト名のリンク、全体の節。プロジェクト配下の項目はダッシュボードのリンクから開く。
-                    if (shellLayout.explorerVisible) {
+                    if (showPermanentExplorer) {
                     PermanentDrawerSheet(modifier = Modifier.width(200.dp)) {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
-                            Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
-                            // トップレベルは Root Operation (Activity の木) と独立した Plans のみ (docs/design/19 §3.0)。
-                            // Plan 以外はすべて Activity 配下から辿る (Order / Task / Run は所属 Activity から)。
-                            HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-                            sidebarSections(route).forEach { section ->
-                                // 権限と自律運転・API の結果で隠す項目を外し、残りが無い節は見出しごと出さない。
-                                val items = section.items.filter {
-                                    perms.navVisible(it.dest) &&
-                                        navVisibleForAutopilot(it.dest, autopilot) &&
-                                        navVisibleForSections(it.dest, autopilot, budgetVisible, pendingApprovals)
-                                }
-                                if (items.isEmpty()) return@forEach
-                                section.title?.let { title ->
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
-                                    )
-                                }
-                                items.forEach { item ->
-                                    NavigationDrawerItem(
-                                        selected = route.nav == item.dest && route.projectIdOrNull == item.target.projectIdOrNull &&
-                                            route.operationParent == item.target.operationParent,
-                                        onClick = { navigate(item.target) },
-                                        label = { Text(item.label ?: item.dest.label) },
-                                    )
-                                }
-                            }
-                            // Activities コンテキストでは左に Root Operation からの Activity Tree を出す (確定 UI 仕様)。
-                            if (route.nav == NavDestination.Activities) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                                ActivityTreeSidebar(
-                                    selectedId = activityContextIdOf(route),
-                                    onNavigate = navigate,
-                                )
-                            }
-                        }
+                        SidebarNavContent(
+                            navSections = navSections,
+                            route = route,
+                            showActivityTree = route.nav == NavDestination.Activities,
+                            selectedActivityId = activityContextIdOf(route),
+                            onNavigate = navigate,
+                        )
                     }
                     // Row の中の縦の区切り。HorizontalDivider は幅を残り全部取るので、後ろの weight の本文が幅 0 になっていた。
                     VerticalDivider()
                     }
 
-                    // Main content area
-                    Column(modifier = Modifier.weight(1f)) {
+                    // Main content area。ソフトキーボード表示時は IME の分だけ余白を確保する (docs/design/19 §9)。
+                    Column(modifier = Modifier.weight(1f).imePadding()) {
                         // セッションが切れた時の案内。入力中の内容は残る(再読み込みするまで送信しない)。
                         if (ApiSession.expired) SessionBanner()
                         // ヘッダーの 1 段目: パンくず(プロジェクト › ページ › 詳細)。全幅にして、長い id は折り返す(右の操作と並べると切れていた)。
@@ -437,20 +429,36 @@ private fun KivraAppContent(
                             )
                         }
                         // ヘッダーの 2 段目: 今いるプロジェクトの切替、検索、承認待ち、役割、更新。
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                        // 横に溢れないよう FlowRow で折り返す (PC でも狭い幅では 2 行になるが、操作はすべて残る)。
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.Center,
                         ) {
+                            if (phone) {
+                                OutlinedButton(
+                                    onClick = { mobileNavOpen = true },
+                                    modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                                ) { Text("メニュー") }
+                                parentRouteOf(route)?.let { parent ->
+                                    TextButton(
+                                        onClick = { navigate(parent) },
+                                        modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                                    ) { Text("戻る") }
+                                }
+                            }
                             // 今いるプロジェクトの切替(絞り込みではない)。全体の画面では「プロジェクトを選ぶ」。
-                            ProjectSelectorDropdown(
-                                currentName = projectId?.let { labelOf(it) },
-                                projects = projects,
-                                onProjectSelected = { id -> navigate(route.inProjectContext(id)) },
-                                onOverview = { navigate(Route.Page(NavDestination.Projects)) },
-                                dropdownExpanded = dropdownExpanded,
-                                onDropdownExpandedChange = { dropdownExpanded = it }
-                            )
+                            // スマートフォンではヘッダーを短く保つため出さない (Project へは Activity の Project 節から開く)。
+                            if (!phone) {
+                                ProjectSelectorDropdown(
+                                    currentName = projectId?.let { labelOf(it) },
+                                    projects = projects,
+                                    onProjectSelected = { id -> navigate(route.inProjectContext(id)) },
+                                    onOverview = { navigate(Route.Page(NavDestination.Projects)) },
+                                    dropdownExpanded = dropdownExpanded,
+                                    onDropdownExpandedChange = { dropdownExpanded = it }
+                                )
+                            }
                             projectsError?.let { message ->
                                 Text(
                                     text = "プロジェクト一覧: $message",
@@ -463,18 +471,20 @@ private fun KivraAppContent(
 
                             TextButton(onClick = { searchOpen = true }) { Text("検索") }
 
-                            Text(
-                                text = connection,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
+                            if (!phone) {
+                                Text(
+                                    text = connection,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
                             // 承認待ちの件数(1 件以上のとき)。プロジェクトの中なら、そのプロジェクトの承認へ。全体ならホームの要対応へ。
                             headerApprovalsText(pendingApprovals)?.let { text ->
                                 // 改変の承認キューは Activities 画面にある (旧プロジェクトの承認画面は P4c で退役)。
                                 TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) { Text(text) }
                             }
-                            // 役割と、判定の状態の補足(読めた時だけ)。
-                            roleHeader?.let { role ->
+                            // 役割と、判定の状態の補足(読めた時だけ)。スマートフォンでは省略する。
+                            if (!phone) roleHeader?.let { role ->
                                 Column(modifier = Modifier.padding(horizontal = 8.dp)) {
                                     Text(role.roleText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     role.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -500,22 +510,38 @@ private fun KivraAppContent(
                                     }
                                 }
                             }
-                            TextButton(onClick = toggleExplorer) {
-                                Text(if (shellLayout.explorerVisible) "サイドバーを隠す" else "サイドバーを表示")
+                            if (!phone) {
+                                TextButton(onClick = toggleExplorer) {
+                                    Text(if (shellLayout.explorerVisible) "サイドバーを隠す" else "サイドバーを表示")
+                                }
                             }
-                            TextButton(onClick = toggleInspector) {
-                                Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
+                            if (phone || pane == PaneLayout.TWO) {
+                                if (inspector != null) {
+                                    TextButton(
+                                        onClick = { mobileInspectorOpen = true },
+                                        modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                                    ) { Text("Inspector") }
+                                }
+                            } else {
+                                TextButton(onClick = toggleInspector) {
+                                    Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
+                                }
                             }
                             TextButton(onClick = toggleBottom) {
                                 Text(if (shellLayout.bottomVisible) "Bottom を隠す" else "Bottom を表示")
                             }
-                            OutlinedButton(onClick = onRefresh) { Text("更新") }
-                            Text(
-                                text = lastRefreshText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp, end = 16.dp)
-                            )
+                            OutlinedButton(
+                                onClick = onRefresh,
+                                modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                            ) { Text("更新") }
+                            if (!phone) {
+                                Text(
+                                    text = lastRefreshText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 8.dp, end = 16.dp)
+                                )
+                            }
                         }
                         WorkspaceTabBar(
                             tabs = workspaceTabs,
@@ -623,6 +649,32 @@ private fun KivraAppContent(
                         )
                     }
                 }
+                // 1/2 ペイン: 全画面ナビ (Activity Tree は Activity コンテキストのときだけ)。
+                if (mobileNavOpen) {
+                    MobileNavigationOverlay(
+                        navSections = navSections,
+                        route = route,
+                        showActivityTree = route.nav == NavDestination.Activities,
+                        selectedActivityId = activityContextIdOf(route),
+                        onNavigate = { target ->
+                            mobileNavOpen = false
+                            navigate(target)
+                        },
+                        onClose = { mobileNavOpen = false },
+                    )
+                }
+                // 1/2 ペイン: Inspector はシート (詳細画面) として開く。
+                if (mobileInspectorOpen && inspector != null) {
+                    MobileInspectorOverlay(
+                        content = inspector,
+                        onNavigate = { target ->
+                            mobileInspectorOpen = false
+                            navigate(target)
+                        },
+                        onClose = { mobileInspectorOpen = false },
+                    )
+                }
+                }
                 }
             }
         }
@@ -714,6 +766,114 @@ internal fun ProjectLinks(items: List<NavItem>, approvalsBadge: String?, current
                 selected = current.nav == item.dest && current.projectIdOrNull == item.target.projectIdOrNull,
                 onClick = { onNavigate(item.target) },
                 label = { Text(if (badge != null) "${item.dest.label} $badge" else item.dest.label) },
+            )
+        }
+    }
+}
+
+/** 共通のサイドバー中身 (常設ドロワーとスマホの全画面ナビで共有する)。 */
+@Composable
+private fun SidebarNavContent(
+    navSections: List<NavSection>,
+    route: Route,
+    showActivityTree: Boolean,
+    selectedActivityId: String?,
+    onNavigate: (Route) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
+        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+        navSections.forEach { section ->
+            section.title?.let { title ->
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                )
+            }
+            section.items.forEach { item ->
+                NavigationDrawerItem(
+                    selected = route.nav == item.dest && route.projectIdOrNull == item.target.projectIdOrNull &&
+                        route.operationParent == item.target.operationParent,
+                    onClick = { onNavigate(item.target) },
+                    label = { Text(item.label ?: item.dest.label) },
+                    modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                )
+            }
+        }
+        if (showActivityTree) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            ActivityTreeSidebar(
+                selectedId = selectedActivityId,
+                onNavigate = onNavigate,
+            )
+        }
+    }
+}
+
+/** スマートフォン (1 ペイン) の全画面ナビ。トップレベルは Activities / Plans の 2 つだけ (docs/design/19 §9)。 */
+@Composable
+private fun MobileNavigationOverlay(
+    navSections: List<NavSection>,
+    route: Route,
+    showActivityTree: Boolean,
+    selectedActivityId: String?,
+    onNavigate: (Route) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("メニュー", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                ) { Text("閉じる") }
+            }
+            HorizontalDivider()
+            SidebarNavContent(
+                navSections = navSections,
+                route = route,
+                showActivityTree = showActivityTree,
+                selectedActivityId = selectedActivityId,
+                onNavigate = onNavigate,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+}
+
+/** スマートフォン/タブレットの Inspector シート (詳細画面)。 */
+@Composable
+private fun MobileInspectorOverlay(
+    content: InspectorContent,
+    onNavigate: (Route) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SelectableText("Inspector", style = MaterialTheme.typography.titleMedium)
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                ) { SelectableText("閉じる") }
+            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            InspectorPane(
+                content = content,
+                onNavigate = onNavigate,
+                modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
     }

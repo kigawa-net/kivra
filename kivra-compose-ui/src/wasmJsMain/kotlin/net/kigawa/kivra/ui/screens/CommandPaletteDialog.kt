@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -36,7 +36,7 @@ internal fun CommandPaletteDialog(onCommand: (PaletteCommand) -> Unit, onDismiss
         confirmButton = { TextButton(onClick = onDismiss) { SelectableText("閉じる") } },
         title = { SelectableText("コマンドパレット") },
         text = {
-            Column(Modifier.width(480.dp)) {
+            Column(Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

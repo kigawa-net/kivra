@@ -3,6 +3,7 @@ package net.kigawa.kivra.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import net.kigawa.kivra.ui.ActivityTreeRow
 import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
+import net.kigawa.kivra.ui.TOUCH_TARGET_MIN_DP
 import net.kigawa.kivra.ui.activityTreeRows
 import net.kigawa.kivra.ui.activityTypeColor
 import net.kigawa.kivra.ui.api.ApiClient
@@ -46,6 +48,7 @@ private fun ActivityTreeItem(row: ActivityTreeRow, selected: Boolean, onNavigate
     Row(
         modifier = Modifier.fillMaxWidth()
             .padding(start = (level * 10).dp)
+            .defaultMinSize(minHeight = TOUCH_TARGET_MIN_DP.dp)
             .clickable { onNavigate(Route.ActivityDetail(row.activity.id)) }
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

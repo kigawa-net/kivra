@@ -58,7 +58,7 @@ fun SearchDialog(projectId: String?, onDismiss: () -> Unit, onNavigate: (Route) 
         confirmButton = { TextButton(onClick = onDismiss) { SelectableText("閉じる") } },
         title = { SelectableText("検索") },
         text = {
-            Column(Modifier.width(480.dp)) {
+            Column(Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     label = { SelectableText("Run・Order(ID / タイトル / 状態)") },

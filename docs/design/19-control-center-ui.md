@@ -236,3 +236,65 @@ Activity→自 Order / Order→子 Order / Order→自 Task の割当種別を�
 - 既存画面の回帰巡回 (`crawl.mjs` 全画面): 新規失敗なし。`proj-dashboard` の `/api/.../chat` 404×2 は
   チャットセッション未作成の正常応答 (シード対象外) で、本差分の範囲外。
 - 権限の出し分けは UX のみ (`CallerPermissions`、ORDER_MANAGE 相当)。最終判定はサーバー。
+
+## 9. モバイル UI 仕様 (スマートフォン対応、2026-12-25 追加)
+
+確定 UI 仕様 (Activities / Plans の 2 トップレベル、Activity コンテキスト中心) を維持したまま、
+Compose Multiplatform (Wasm) の画面幅に応じたレイアウトを追加した。判定はすべて画面幅 (dp / CSS px) だけで行い、
+縦横回転しても同じルールが再計算される (`ResponsiveRules.kt`)。
+
+### 9.1 幅別のペイン構成
+
+| 幅 | レイアウト | 左ナビ (Top-level + Activity Tree) | Inspector | 対象端末の例 |
+|---|---|---|---|---|
+| 0〜599 | **1 ペイン** (`SINGLE`) | 常設せず、ヘッダーの「メニュー」で**全画面の選択画面**を開く | **シート** (全画面の詳細オーバーレイ) | 320〜480 CSS px のスマートフォン (360×800 / 390×844 など) |
+| 600〜1023 | **2 ペイン** (`TWO`) | 常設ドロワー (既存 200dp) | シート | タブレット (768 など) |
+| 1024〜 | **3 ペイン** (`THREE`) | 常設ドロワー | 常設ペイン (既存 320dp、開閉設定に従う) | PC (従来どおり) |
+
+- 境界は `TABLET_MIN_WIDTH_DP = 600f` / `DESKTOP_MIN_WIDTH_DP = 1024f` (既存の Inspector 境界を維持)。
+- 1 ペインでは `ShellLayout` の `explorerVisible` に関係なく常設サイドバーを出さない。2/3 ペインでは従来どおり
+  開閉設定 (端末保存) に従う。
+- Inspector は 3 ペインのときだけ常設し、1/2 ペインではヘッダーの「Inspector」から全画面シートで開く
+  (選択中のルートから `inspectorOf` が作る内容と同じ。リンクを選ぶとシートを閉じて遷移)。
+- トップレベルはスマホでも **Activities (Root Operation) と Plans の 2 つのみ**。全画面ナビは
+  常設ドロワーと同じ `SidebarNavContent` を使い、Activity コンテキストでは Activity Tree も出す。
+
+### 9.2 モバイルでの操作・表現
+
+- **ヘッダー**: 1 ペインでは「メニュー」「戻る (親がある画面のみ)」を追加し、他の操作 (プロジェクト切替・検索・
+  操作主体・更新・Bottom 等) は `FlowRow` で折り返す。2/3 ペインの操作は従来のまま (PC レイアウトを壊さない)。
+- **戻る・パンくず**: パンくずは既存どおり `FlowRow` で折り返す。「戻る」はブラウザ履歴ではなく
+  `parentRouteOf(route)` (`ResponsiveRules.kt`) で親ルートへ遷移する (Order→Activity、Task→Order、Run→Task、
+  Activity→Root Operation 一覧、Plan→Plans、Project ページ→ダッシュボード等)。ブラウザ戻る/進む・直接 URL・
+  ハッシュルーティングは従来どおり (`addHashChangeListener` / `toHash` / `parseRoute`) 維持する。
+- **タブ**: Activity 8 タブ、Order/Task タブ、Plan Workspace 8 タブは既存の `FlowRow` + `FilterChip` で折り返す
+  (横スクロールにしない)。狭い幅でも画面外に欠けない。
+- **フォーム・表・ログ**: 入力欄は `fillMaxWidth` の縦積み。`DetailRow` は内容幅 360dp 未満で
+  ラベルと値を縦積みにする (`detailRowStacks`)。一覧はカード/縦積みで、長い ID・長文は折り返す。
+  Bottom Panel は `heightIn(max = 200.dp)` の領域内だけで縦スクロールする。
+- **ダイアログ**: 検索・コマンドパレットは `fillMaxWidth().widthIn(max = 480.dp)` にして 320px 幅でも収める。
+- **タッチ・キーボード**: ナビ項目と Activity Tree の行は最小高さ 48dp (`TOUCH_TARGET_MIN_DP`)、
+  ヘッダーの主要モバイルボタンも 48dp。本文領域に `imePadding()` を付け、ソフトキーボード表示時の
+  入力欄の見切れを抑える。ライト/ダークは `prefers-color-scheme` 追従のまま。
+- **状態**: ローディング/空/エラー/権限拒否は既存の `Loaded*` / `CallerPermissions` をそのまま使い、
+  実データ/API のみで表示する (サンプル値なし)。ナビ/Inspector の開閉は画面遷移で閉じる。
+
+### 9.3 純粋ルールとテスト
+
+`kivra-compose-ui/src/commonMain/.../ResponsiveRules.kt` に幅判定・ペイン表示判定・詳細行の縦積み・
+親ルートを置き、`ResponsiveRulesTest.kt` で 320/360/375/390/414/480/599/600/768/820/1023/1024/1280/1440/
+1920 の境界、1/2/3 ペイン、常設サイドバー/Inspector の表示、親ルートを回帰テストする。
+Wasm ビルド (`:kivra-compose-ui:compileKotlinWasmJs`) と UI jvmTest を実行する。
+
+### 9.4 実ブラウザ確認 (2026-12-25)
+
+ローカル検証サーバー (`scripts/compose-ui-crawl/run-local-server.sh`、空の H2 DB に API で Activity / Order / Task / Run / Plan を
+実データとして作成) と headless Chrome (puppeteer-core) で、360×800・390×844・1280×800 の各ビューポートに対して
+`#/activities`・Activity 詳細・Order 詳細・Task 詳細・`#/plans`・Plan 詳細・`#/plans/new` の 21 画面を確認した。
+
+- 全 21 画面でページ例外 0、横方向の溢れ (`documentElement.scrollWidth > clientWidth` / Canvas のはみ出し) 0。
+- スマートフォン (360/390) は常設サイドバーと Inspector が出ず、ヘッダーは FlowRow で折り返し、
+  8 タブは折り返して表示。PC (1280) は左 200dp・本文・右 Inspector の 3 ペインを維持。
+- ローカル検証サーバー固有の `/api/selfdev/me`・`/api/selfdev/stop-requests` の 404/接続失敗は既知のノイズで、
+  Hierarchy / Plan の API 失敗は 0 だった。
+- ソフトキーボード表示・実機タッチ・横向き回転の目視確認は未実施 (CSS px の幅判定と `imePadding()` の実装のみ)。

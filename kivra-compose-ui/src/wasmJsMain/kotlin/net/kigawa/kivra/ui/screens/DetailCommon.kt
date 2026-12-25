@@ -1,5 +1,7 @@
 package net.kigawa.kivra.ui.screens
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import net.kigawa.kivra.ui.api.ApiException
+import net.kigawa.kivra.ui.detailRowStacks
 import net.kigawa.kivra.ui.loadFailureText
 
 /**
@@ -22,16 +25,32 @@ internal fun loadErrorMessage(e: Throwable): String {
     return loadFailureText(e.status, e.detail)
 }
 
-/** One label / value line of a detail screen. */
+/**
+ * One label / value line of a detail screen.
+ * スマートフォン幅では縦積みにして、140dp のラベル列と長い ID/値が横に溢れないようにする (PC では従来の 2 列)。
+ */
 @Composable
 internal fun DetailRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        SelectableText(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(140.dp),
-        )
-        SelectableText(text = value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        if (detailRowStacks(maxWidth.value)) {
+            Column {
+                SelectableText(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SelectableText(text = value, style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                SelectableText(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(140.dp),
+                )
+                SelectableText(text = value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }

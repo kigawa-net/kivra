@@ -117,9 +117,10 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         LoadedView(plan) { p ->
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
                 SelectableText(p.name, style = MaterialTheme.typography.headlineSmall)
                 SelectableText(
@@ -128,7 +129,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     color = planStatusColor(p.status),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SelectableText(
                     "PLAN ${p.id.take(12)}",
                     style = MaterialTheme.typography.bodySmall,
@@ -440,7 +441,11 @@ private fun PlanOverviewTab(plan: ApiPlan, planners: List<ApiPlanPlanner>?, revi
 
 @Composable
 internal fun overviewRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // 狭い幅ではラベルと値を折り返して縦に近い形にする (横に溢れない)。
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         SelectableText(
             label,
             style = MaterialTheme.typography.bodySmall,
@@ -505,9 +510,9 @@ private fun PlanPlannersTab(
             rows.forEach { planner ->
                 Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectableText(planner.activityId, style = MaterialTheme.typography.bodyMedium)
                             SelectableText(
@@ -520,7 +525,7 @@ private fun PlanPlannersTab(
                                 },
                             )
                         }
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -565,16 +570,16 @@ private fun PlanInvitationsTab(
         rows.forEach { invitation ->
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(modifier = Modifier.padding(8.dp)) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SelectableText(invitation.activityId, style = MaterialTheme.typography.bodyMedium)
                         SelectableText(invitationStatusLabel(invitation.status), style = MaterialTheme.typography.labelMedium)
                     }
                     if (canManage && invitation.status == "PENDING") {
                         val allowed = canActAs(invitation.activityId)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onAccept(invitation) },
                                 enabled = allowed,
@@ -739,9 +744,9 @@ private fun PlanRevisionsTab(
                         .clickable { onNavigate(Route.PlanRevision(plan.id, revision.id)) },
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectableText(
                                 "Revision ${revision.revision}" +

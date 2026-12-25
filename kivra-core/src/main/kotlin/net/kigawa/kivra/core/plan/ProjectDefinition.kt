@@ -29,6 +29,8 @@ data class ProjectDefinition(
     val description: String = "",
     /** 生成・改変後の Project の親。null は Root Project。 */
     val parentProjectId: ProjectId? = null,
+    /** Project の親 Activity (確定 UI 仕様: 計画案で親 Activity を指定する)。null は親 Activity なし。 */
+    val parentActivityId: ActivityId? = null,
     val requirements: List<Requirement> = emptyList(),
     val architecture: String = "",
     val scope: String = "",

@@ -24,6 +24,7 @@
 | 確定と適用 | 別操作。確定 (`finalize`) の後に適用 (`apply`) が必要 | 仕様 §12, §19 |
 | Project の同一性 | 既存 `projects` 表の行をそのまま Project とする (ID 空間を共有) | §2 |
 | Project の親 | `projects.parent_id`。Plan 自体は親にならない | 仕様 §9.1 |
+| Project の親 Activity (確定 UI 仕様 2026-12-25) | `ProjectDefinition.parentActivityId` → 適用時に `projects.parent_activity_id` (V86) へ写す。存在しない Activity は `NOT_FOUND` で拒否。未指定は null | docs/design/19 §3.0 |
 | Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
 
 ## 2. Project の同一性 (既存 `projects` との統合)
@@ -34,6 +35,8 @@ Kivra には既に V38 の `projects` 表があり、Run・Task・Memory・Chat�
 Project の正本とし、V84 で列を追加する**。
 
 - 追加列: `parent_id` (自己参照 FK)、`current_revision_id` (Project Revision への参照)、`status`。
+  V86 で `parent_activity_id` (nullable、`hierarchy_activities.id` への参照値。FK は張らない) を追加。
+  計画案の Project Definition で指定した親 Activity を適用時に写し、Activity コンテキストから作成先 Project へ辿れるようにする。
 - Plan を経ずに作られた既存行: `parent_id = NULL`、`current_revision_id = NULL`、`status = 'ACTIVE'`。
 - Plan が作った行: `status = 'CREATED'`、Revision 1 から始まる。
 - `name` / `description` は従来画面との互換のため、適用時に確定 Definition から写す。
@@ -60,9 +63,9 @@ Project の正本とし、V84 で列を追加する**。
 | `PlanInvitation` | PENDING → ACCEPTED / DECLINED / REVOKED |
 | `PlanRevision` | revision は 1 以上。`definition` と `rationale` を持つ |
 | `ProjectStatus` | CREATED / ACTIVE / SUSPENDED / COMPLETED / CANCELLED / ARCHIVED |
-| `Project` | `parentId`、`currentRevisionId`、`status`。`currentRevisionId = null` は Plan を経ない既存行 |
+| `Project` | `parentId`、`parentActivityId`、`currentRevisionId`、`status`。`currentRevisionId = null` は Plan を経ない既存行 |
 | `ProjectRevision` | `sourcePlanId` + `sourcePlanRevisionId`、`previousRevisionId`、revision、definition。revision 1 と previous の有無を init で対応付ける |
-| `ProjectDefinition` | name / description / parent / requirements / architecture / scope / strategy / participants / budget / milestones / completionCriteria / risks |
+| `ProjectDefinition` | name / description / parentProjectId / parentActivityId / requirements / architecture / scope / strategy / participants / budget / milestones / completionCriteria / risks |
 
 状態遷移は `PlanRules.kt` の純粋関数 (`checkPlanStatusTransition` など) で固定する。
 遷移表にない変更は `WRONG_STATUS` で拒否する。仕様 §14 の状態はすべて定義した。

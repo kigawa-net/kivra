@@ -140,6 +140,7 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         put("name", d.name)
         put("description", d.description)
         d.parentProjectId?.let { put("parentProjectId", it.value) }
+        d.parentActivityId?.let { put("parentActivityId", it.value) }
         putJsonArray("requirements") {
             d.requirements.forEach { r -> add(buildJsonObject { put("title", r.title); put("detail", r.detail) }) }
         }

@@ -220,6 +220,18 @@ class ProjectScopedRouteTest {
     }
 
     @Test
+    fun activityProjectLinksOpenExistingProjectPagesFromActivityContext() {
+        val links = activityProjectLinks("p1")
+        assertEquals(NavDestination.Dashboard, links.first().dest)
+        assertTrue(links.any { it.dest == NavDestination.Tasks })
+        assertTrue(links.any { it.dest == NavDestination.Revisions })
+        assertTrue(links.any { it.dest == NavDestination.ProjectBudget })
+        assertTrue(links.any { it.dest == NavDestination.ProjectSettings })
+        assertTrue(links.none { it.dest in retiredProjectPages })
+        assertTrue(links.all { it.target == Route.ProjectPage("p1", it.dest) })
+    }
+
+    @Test
     fun projectLinksForOmitsRetiredScreens() {
         assertEquals(setOf(NavDestination.Orders, NavDestination.Approvals), retiredProjectPages)
         val links = projectLinksFor("p1")

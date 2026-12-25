@@ -634,6 +634,7 @@ private fun PlanRevisionsTab(
                     var name by remember(plan.id) { mutableStateOf(latest?.definition?.name ?: plan.name) }
                     var description by remember(plan.id) { mutableStateOf(latest?.definition?.description ?: plan.description) }
                     var parent by remember(plan.id) { mutableStateOf(latest?.definition?.parentProjectId ?: "") }
+                    var parentActivity by remember(plan.id) { mutableStateOf(latest?.definition?.parentActivityId ?: "") }
                     var strategy by remember(plan.id) { mutableStateOf(latest?.definition?.strategy ?: "") }
                     var criteria by remember(plan.id) {
                         mutableStateOf((latest?.definition?.completionCriteria ?: emptyList()).joinToString("\n"))
@@ -657,6 +658,12 @@ private fun PlanRevisionsTab(
                         value = description,
                         onValueChange = { description = it },
                         label = { SelectableText("説明") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    OutlinedTextField(
+                        value = parentActivity,
+                        onValueChange = { parentActivity = it },
+                        label = { SelectableText("親 Activity id (空なら指定なし)") },
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
                     OutlinedTextField(
@@ -693,6 +700,7 @@ private fun PlanRevisionsTab(
                                 name = name.trim(),
                                 description = description.trim(),
                                 parentProjectId = parent.trim().ifBlank { null },
+                                parentActivityId = parentActivity.trim().ifBlank { null },
                                 strategy = strategy.trim(),
                                 completionCriteria = criteria.lines().map { it.trim() }.filter { it.isNotEmpty() },
                             )
@@ -874,22 +882,24 @@ private fun AppliedProjectView(projectId: String, updatedAt: String, onNavigate:
     val projectActivities = rememberLoad<List<ApiHierarchyActivity>>(projectId to updatedAt) {
         ApiClient.getHierarchyActivities(projectId = projectId)
     }
+    val project = rememberLoad<ApiPlanProject>(projectId to updatedAt) { ApiClient.getPlanProject(projectId) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // 作成先 Activity (この Project に属する Activity) があればそちらを主導線にする (確定 UI 仕様)。
-        projectActivities.value?.firstOrNull()?.let { activity ->
-            Button(onClick = { onNavigate(Route.ActivityDetail(activity.id)) }) {
-                SelectableText("作成先 Activity を開く (${activity.name})")
+        // 計画案で指定した親 Activity へ遷移する (確定 UI 仕様)。無ければ Project に属する Activity を探す。
+        val parentActivityId = project.value?.parentActivityId ?: projectActivities.value?.firstOrNull()?.id
+        if (parentActivityId != null) {
+            Button(onClick = { onNavigate(Route.ActivityDetail(parentActivityId)) }) {
+                SelectableText("作成先 Activity を開く")
             }
         }
         Button(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.Dashboard)) }) {
             SelectableText("作られた Project を開く")
         }
-        val project = rememberLoad<ApiPlanProject>(projectId to updatedAt) { ApiClient.getPlanProject(projectId) }
         LoadedView(project) { p ->
             overviewRow("Project", p.id)
             overviewRow("状態", projectStatusLabel(p.status))
             overviewRow("現在 Revision", p.currentRevisionId ?: "—")
             overviewRow("親", p.parentId ?: "(Root)")
+            overviewRow("親 Activity", p.parentActivityId ?: "—")
         }
         val projectRevisions = rememberLoad<List<ApiPlanProjectRevision>>(projectId to updatedAt) {
             ApiClient.getPlanProjectRevisions(projectId)

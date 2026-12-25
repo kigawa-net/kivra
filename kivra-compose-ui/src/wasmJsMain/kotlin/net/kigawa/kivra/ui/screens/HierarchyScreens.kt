@@ -34,6 +34,7 @@ import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.activityOverviewRows
+import net.kigawa.kivra.ui.activityProjectLinks
 import net.kigawa.kivra.ui.activityTypeColor
 import net.kigawa.kivra.ui.activityTypeLabel
 import net.kigawa.kivra.ui.hierarchyOrderTreeRows
@@ -470,6 +471,19 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) },
                             )
+                        }
+                    }
+                    // Project の既存ページは Activity コンテキストから開く (確定 UI 仕様)。
+                    // トップレベルの Project 項目は設けず、Activity の projectId があるときだけ導線を出す。
+                    a.projectId?.let { pid ->
+                        SelectableText("Project", style = MaterialTheme.typography.titleSmall)
+                        SelectableText("Project ID: $pid", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            activityProjectLinks(pid).forEach { item ->
+                                TextButton(onClick = { onNavigate(item.target) }) {
+                                    SelectableText(item.label ?: item.dest.label)
+                                }
+                            }
                         }
                     }
                     SelectableText(

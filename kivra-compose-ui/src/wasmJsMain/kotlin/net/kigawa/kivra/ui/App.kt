@@ -34,6 +34,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -301,6 +302,7 @@ private fun KivraAppContent(
     }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var commandPaletteOpen by remember { mutableStateOf(false) }
     // Workspace Shell の開閉状態とタブ (docs/design/19 §4.1 / §7 Phase 7)。端末に保存する。
     var shellLayout by remember { mutableStateOf(decodeShellLayout(loadShellLayout())) }
     val updateShellLayout: (ShellLayout) -> Unit = { next ->
@@ -309,6 +311,8 @@ private fun KivraAppContent(
     }
     val toggleInspector: () -> Unit = { updateShellLayout(shellLayout.toggleInspector()) }
     val toggleExplorer: () -> Unit = { updateShellLayout(shellLayout.toggleExplorer()) }
+    val toggleBottom: () -> Unit = { updateShellLayout(shellLayout.toggleBottom()) }
+    val latestShellLayout by rememberUpdatedState(shellLayout)
     var workspaceTabs by remember { mutableStateOf(decodeWorkspaceTabs(loadWorkspaceTabs())) }
     LaunchedEffect(route) {
         val next = workspaceTabs.openTab(route.toHash())
@@ -321,9 +325,24 @@ private fun KivraAppContent(
         addModifiedKeyListener { key ->
             when (shellShortcutOf(key)) {
                 ShellShortcut.SEARCH -> searchOpen = true
-                ShellShortcut.TOGGLE_EXPLORER -> toggleExplorer()
+                ShellShortcut.COMMAND -> commandPaletteOpen = true
+                ShellShortcut.TOGGLE_EXPLORER -> updateShellLayout(latestShellLayout.toggleExplorer())
+                ShellShortcut.TOGGLE_BOTTOM -> updateShellLayout(latestShellLayout.toggleBottom())
                 else -> Unit
             }
+        }
+    }
+    val onCommand: (PaletteCommand) -> Unit = { command ->
+        when (command) {
+            PaletteCommand.OPEN_ACTIVITIES -> navigate(Route.Page(NavDestination.Activities))
+            PaletteCommand.OPEN_PLANS -> navigate(Route.Page(NavDestination.Plans))
+            PaletteCommand.NEW_PLAN -> navigate(Route.PlanNew)
+            PaletteCommand.OPEN_MESSAGES -> navigate(Route.Page(NavDestination.Messages))
+            PaletteCommand.OPEN_SEARCH -> searchOpen = true
+            PaletteCommand.TOGGLE_EXPLORER -> toggleExplorer()
+            PaletteCommand.TOGGLE_INSPECTOR -> toggleInspector()
+            PaletteCommand.TOGGLE_BOTTOM -> toggleBottom()
+            PaletteCommand.REFRESH -> onRefresh()
         }
     }
 
@@ -335,6 +354,12 @@ private fun KivraAppContent(
                     projectId = projectId,
                     onDismiss = { searchOpen = false },
                     onNavigate = navigate
+                )
+            }
+            if (commandPaletteOpen) {
+                CommandPaletteDialog(
+                    onCommand = onCommand,
+                    onDismiss = { commandPaletteOpen = false },
                 )
             }
             Surface(modifier = Modifier.fillMaxSize()) {
@@ -481,6 +506,9 @@ private fun KivraAppContent(
                             TextButton(onClick = toggleInspector) {
                                 Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
                             }
+                            TextButton(onClick = toggleBottom) {
+                                Text(if (shellLayout.bottomVisible) "Bottom を隠す" else "Bottom を表示")
+                            }
                             OutlinedButton(onClick = onRefresh) { Text("更新") }
                             Text(
                                 text = lastRefreshText,
@@ -572,6 +600,16 @@ private fun KivraAppContent(
                                 text = "このリンクは開けません。一覧から選び直してください。",
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                        if (shellLayout.bottomVisible) {
+                            HorizontalDivider()
+                            BottomPanel(
+                                route = route,
+                                connection = connection,
+                                lastRefreshText = lastRefreshText,
+                                tabs = workspaceTabs,
+                                onClose = toggleBottom,
                             )
                         }
                     }

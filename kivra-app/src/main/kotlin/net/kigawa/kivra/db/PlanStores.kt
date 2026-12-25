@@ -71,6 +71,7 @@ private data class DefinitionJson(
     val name: String,
     val description: String = "",
     val parentProjectId: String? = null,
+    val parentActivityId: String? = null,
     val requirements: List<RequirementJson> = emptyList(),
     val architecture: String = "",
     val scope: String = "",
@@ -87,6 +88,7 @@ private fun ProjectDefinition.toJson(): DefinitionJson = DefinitionJson(
     name = name,
     description = description,
     parentProjectId = parentProjectId?.value,
+    parentActivityId = parentActivityId?.value,
     requirements = requirements.map { RequirementJson(it.title, it.detail) },
     architecture = architecture,
     scope = scope,
@@ -103,6 +105,7 @@ private fun DefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
     name = name,
     description = description,
     parentProjectId = parentProjectId?.let(::ProjectId),
+    parentActivityId = parentActivityId?.let(::ActivityId),
     requirements = requirements.map { Requirement(it.title, it.detail) },
     architecture = architecture,
     scope = scope,
@@ -187,9 +190,10 @@ private fun java.sql.ResultSet.toProject(): Project = Project(
     status = ProjectStatus.valueOf(getString("status")),
     createdAt = getObject("created_at", LocalDateTime::class.java).toInstantUtc(),
     updatedAt = getObject("updated_at", LocalDateTime::class.java).toInstantUtc(),
+    parentActivityId = getString("parent_activity_id")?.let(::ActivityId),
 )
 
-private val PROJECT_COLUMNS = "project_id, parent_id, current_revision_id, status, created_at, updated_at"
+private val PROJECT_COLUMNS = "project_id, parent_id, current_revision_id, status, parent_activity_id, created_at, updated_at"
 
 private fun ResultRow.toProjectRevision(): ProjectRevision = ProjectRevision(
     id = ProjectRevisionId(this[ProjectRevisionsTable.id]),
@@ -426,10 +430,11 @@ class DbProjectStore(private val database: Database) : ProjectStore {
             // (projects.current_revision_id) has no FK, so both rows can be written in one transaction.
             val updated = execUpdate(
                 """
-                UPDATE projects SET parent_id = ?, current_revision_id = ?, status = ?, name = ?, description = ?, updated_at = ?
+                UPDATE projects SET parent_id = ?, parent_activity_id = ?, current_revision_id = ?, status = ?, name = ?, description = ?, updated_at = ?
                 WHERE project_id = ?
                 """.trimIndent(),
                 project.parentId?.value,
+                project.parentActivityId?.value,
                 project.currentRevisionId?.value,
                 project.status.name,
                 revision.definition.name,
@@ -440,11 +445,12 @@ class DbProjectStore(private val database: Database) : ProjectStore {
             if (updated == 0) {
                 execUpdate(
                     """
-                    INSERT INTO projects (project_id, parent_id, current_revision_id, status, name, description, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO projects (project_id, parent_id, parent_activity_id, current_revision_id, status, name, description, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent(),
                     project.id.value,
                     project.parentId?.value,
+                    project.parentActivityId?.value,
                     project.currentRevisionId?.value,
                     project.status.name,
                     revision.definition.name,
@@ -472,10 +478,11 @@ class DbProjectStore(private val database: Database) : ProjectStore {
     override fun put(project: Project): Unit = transaction(database) {
         execUpdate(
             """
-            UPDATE projects SET parent_id = ?, current_revision_id = ?, status = ?, updated_at = ?
+            UPDATE projects SET parent_id = ?, parent_activity_id = ?, current_revision_id = ?, status = ?, updated_at = ?
             WHERE project_id = ?
             """.trimIndent(),
             project.parentId?.value,
+            project.parentActivityId?.value,
             project.currentRevisionId?.value,
             project.status.name,
             project.updatedAt.toDb(),

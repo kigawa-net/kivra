@@ -66,6 +66,7 @@ data class ApiPlanDefinition(
     val name: String,
     val description: String = "",
     val parentProjectId: String? = null,
+    val parentActivityId: String? = null,
     val requirements: List<ApiPlanRequirement> = emptyList(),
     val architecture: String = "",
     val scope: String = "",
@@ -95,6 +96,7 @@ data class ApiPlanRevision(
 data class ApiPlanProject(
     val id: String,
     val parentId: String? = null,
+    val parentActivityId: String? = null,
     val currentRevisionId: String? = null,
     val status: String,
     val createdAt: String = "",

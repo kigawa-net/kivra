@@ -5,6 +5,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.random.Random
 import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStore
 import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Refusal
@@ -68,6 +69,8 @@ class PlanManager(
     private val newMessageId: () -> String = { UUID.randomUUID().toString() },
     /** Plan 内の議論 (Discussion)。指定しないときはテスト用のインメモリ。本番配線は DB Store を渡す。 */
     private val messages: PlanMessageStore = InMemoryPlanMessageStore(),
+    /** 親 Activity 指定の存在確認に使う。未配線のときは parentActivityId 付きの定義を拒否する (fail-closed)。 */
+    private val activities: ActivityStore? = null,
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -446,6 +449,7 @@ class PlanManager(
                     status = ProjectStatus.CREATED,
                     createdAt = now,
                     updatedAt = now,
+                    parentActivityId = definition.parentActivityId,
                 )
                 Prepared.Ready(project, projectRevision)
             }
@@ -472,6 +476,7 @@ class PlanManager(
                     parentId = definition.parentProjectId,
                     currentRevisionId = projectRevision.id,
                     updatedAt = now,
+                    parentActivityId = definition.parentActivityId,
                 )
                 Prepared.Ready(project, projectRevision)
             }
@@ -479,6 +484,10 @@ class PlanManager(
     }
 
     private fun checkDefinitionParent(plan: Plan, definition: ProjectDefinition): Decision {
+        // 親 Activity 指定 (確定 UI 仕様)。存在しない Activity は fail-closed で拒否する。
+        definition.parentActivityId?.let { parentActivity ->
+            if (activities?.get(parentActivity) == null) return refused(Refusal.NOT_FOUND)
+        }
         val parentId = definition.parentProjectId ?: return allowed()
         if (plan.type == PlanType.CREATE) {
             return if (projects.get(parentId) == null) refused(Refusal.NOT_FOUND) else allowed()

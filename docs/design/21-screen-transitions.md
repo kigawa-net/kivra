@@ -141,7 +141,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 | 画面 | タブ / 主要セクション | URL |
 |---|---|---|
 | Activities | Hierarchy / Messages / Permissions / Execution / Budget、承認待ちキュー、Activity の作成 | 変えない |
-| Activity 詳細 | Overview / Children / Orders / Messages / Perms / Budget / History / Operation | 変えない |
+| Activity 詳細 | Overview / Activities / Orders / Messages / Permissions / Budget / Modifications / Settings。Overview から関連 Project ページへ | 2026-12-25 確定 UI 仕様 |
 | Hierarchy Order 詳細 | Overview / Children / Tasks / Messages / Perms / History / Deps | 変えない |
 | Hierarchy Task 詳細 | Overview / Runs / Tasks / Messages / Perms / Deps | 変えない |
 | 改変要求 詳細 | 承認 / 却下 / 適用、Revision 履歴、差分 | 変えない |
@@ -183,6 +183,8 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - Plan は Project の子ではなく、**親を持たない独立した計画空間**（設計仕様 §5）。したがって `#/plans/...` をトップレベルに置き、Project の下には置かない。
 - Project は Plan の確定 Revision を適用してできる（CREATE）、または既存 Project を改変する（REPLAN）。画面は「Plan を進める」と「Project の Revision を見る／再計画する」の 2 系統。
 - 画面の操作可否は `PlanStatus` / `PlannerStatus` から決める。遷移表に無い操作はボタンを出さない（最終判定はサーバー）。
+- 計画案の `ProjectDefinition.parentActivityId` で Project の親 Activity を指定できる（2026-12-25、V86）。適用後は Plan ワークスペースから作成先 Activity へ遷移する。既存の `parentProjectId` (Project の親) はそのまま残し、存在確認はサーバーで行う。
+- 既存 Project ページ (`#/projects/<id>/<page>`) の機能は Activity 詳細の Overview「Project」節から開く (`activityProjectLinks`)。トップレベルに Project 項目は置かない。
 - 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。ヘッダの「操作:」ドロップダウンで Operator / Root Activity を切り替え、選択中の主体と対象が一致するときだけ本人操作のボタンが出る（`actingMatches`）。選択はメモリのみで、再読み込みで Operator に戻る。
 - API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
 - Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。

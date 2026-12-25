@@ -97,3 +97,11 @@ fun projectLinkTargets(projectId: String): List<NavItem> =
 /** 画面に出すプロジェクトのリンク。退役した画面 ([retiredProjectPages]) を除く。 */
 fun projectLinksFor(projectId: String): List<NavItem> =
     projectLinkTargets(projectId).filter { it.dest !in retiredProjectPages }
+
+/**
+ * Activity コンテキストから開く Project の画面 (確定 UI 仕様: 既存 Project ページの機能は Activity 配下へ移行する)。
+ * ダッシュボードを先頭に、退役した画面を除いた Project の各ページを並べる。
+ */
+fun activityProjectLinks(projectId: String): List<NavItem> =
+    listOf(NavItem(NavDestination.Dashboard, Route.ProjectPage(projectId, NavDestination.Dashboard))) +
+        projectLinksFor(projectId)

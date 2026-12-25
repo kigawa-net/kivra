@@ -19,7 +19,7 @@
 | リアルタイム WebSocket / SSE | 現行はポーリング (`ApiClient` + 1秒 tick + `shouldAutoRefresh`)。SSE/WS は後続 |
 | ログ xterm.js, エディタ Monaco | 未導入。必要になれば Compose `Text` + 選択 (`SelectableText`) で代替し、JS ライブラリは CSP 審査後に判断 |
 | テーブル TanStack Table | Material3 + 自前 (`ProjectSummaryRules` 等の純粋関数 + screens) |
-| 「バックエンドには接続していない」 | **誤り**。Hierarchy API は実装済み (§2)。未接続なのは Activity Tree の UI だけ |
+| 「バックエンドには接続していない」 | **誤り**。Hierarchy API は実装済み (§2)。Activity Tree の UI も `ActivityTreeSidebar` で接続済み |
 | ダークテーマ `#101216` 等の CSS パレット | Material3 の `lightColorScheme` / `darkColorScheme` に写像し、ブラウザの `prefers-color-scheme` に追従する (2026-12-25)。Canvas 描画のため CSS 変数は使わない (§5) |
 | ナビ 10項目 (Overview/Activities/Orders/.../Resources) | トップレベルは Activities (Root Operation) と Plans の2つのみ (2026-12-25 確定 UI 仕様)。Plan 以外はすべて Activity コンテキスト配下 (§3.0) |
 
@@ -61,10 +61,14 @@
   中央に選択中 Activity の画面、必要時だけ右に詳細パネル (Inspector、1024dp 以上のときだけ)。
   パンくず・Activity 種別 (USER 青 `#2563EB` / AI 紫 `#818CF8` / SYSTEM オレンジ `#D97706`)・状態を表示する。
   Root も通常の Activity と同じ画面構成。
-- **Activity タブ**: Overview (配下の稼働状況・予算・最近のイベント) / Activities (子 Activity) / Orders (Order Tree) /
+- **Activity タブ**: Overview (配下の稼働状況・予算・最近のイベント・関連 Project への導線) /
+  Activities (子 Activity) / Orders (Order Tree) /
   Messages / Permissions (Domain と Scoped を独立して表示・割当・付与元/対象リソース/制約/委譲先確認) /
   Budget (上限・消費・子への配分) / Modifications (申請・承認) / Settings。Root 以外の自己改変は親承認、
   親による子改変と混同しない。権限のない操作は拒否・無効表示。
+  **既存 Project ページの機能は Activity コンテキストへ移行**する: Activity の `projectId` があるとき、
+  Overview の「Project」節にダッシュボード・タスク・記憶・履歴・担当・予算・設定・Operation への導線を出し、
+  既存 `Route.ProjectPage` の画面と機能はそのまま使う (トップレベルに Project 項目は置かない)。
 - **Order Tree と Task Tree は別々の階層**で表示。Order 詳細は子 Order / 所属 Task / Message / Bind Perm / 改変申請、
   Task 詳細は子 Task / 許可された Message / Exec Perm / Run 履歴、Run 詳細は状態 (CANCELLING を含む) / ログ / 成果物。
   Order / Task に個別予算上限は置かない (上限は Activity のみ)。
@@ -80,7 +84,8 @@
 Overview の稼働状況・予算・最近のイベント、Permissions の委譲先表示 (`?role=granter`、応答に `target`)、
 Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)、Run 詳細
 (`#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`、`HierarchyRunDetailScreen`)、Plans のタブ
-(Proposal / Decision / History) と適用後の作成先 Activity への導線、ダークモード。
+(Proposal / Decision / History)、計画案の親 Activity 指定 (`parentActivityId`、V86) と適用後の作成先 Activity への導線、
+ダークモード、Activity からの既存 Project ページ導線 (`activityProjectLinks`)。
 
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 
@@ -88,6 +93,7 @@ Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)�
 - **Plan 以外のすべては Activity 配下**にある: Activity / Order / Task / Run / Message / Perm / Budget / 改変承認、および Project (Activity の `projectId` 鎖) も Activity から辿る。
 - **Order / Task / Run は所属 Activity から開く** (`#/activities/<aid>` → `#/activities/<aid>/orders/<oid>` → `#/activities/<aid>/orders/<oid>/tasks/<tid>`)。トップレベルの一覧 (旧 Project の `orders` / `tasks` 画面) は入口にしない。
 - Plans は親を持たない独立した計画空間なのでトップレベルのまま (`#/plans`、docs/design/20 §1)。
+- Project の既存ページは Activity の `projectId` から開く (`activityProjectLinks`)。Activity 詳細の Overview の「Project」節が入口。
 
 実装済み (2026-12-23): `sidebarSections` は 2 項目 (Root Operation = Activities、ラベル "Root Operation" / 計画) を返し、
 `App.kt` のサイドナビからプロジェクト一覧・ホーム・プロジェクトの項目を外した。Activities / Hierarchy Order / Task / 改変の各画面は
@@ -132,7 +138,10 @@ URL 追加案 (hash、16 §3 の流儀):
   (一覧・ホーム・不正なリンクでは出さない)。
 - Workspace のタブ列 (`WorkspaceTabBar`) とサイドバー開閉を `ShellLayout` に接続 (2026-12-25)。
   タブは開いたルートを最大 8 件まで並べて端末に保存し、選ぶと移動、× で閉じる。`Ctrl/Cmd+B` で
-  サイドバー、`Ctrl/Cmd+P` で検索ダイアログ。コマンドパレットと `Ctrl/Cmd+J/K` は未配線。
+  サイドバー、`Ctrl/Cmd+P` で検索ダイアログ、`Ctrl/Cmd+K` でコマンドパレット (`CommandPaletteDialog` +
+  `filterPaletteCommands`: Activities / Plans / 新規 Plan / Messages / 検索 / 各ペイン切替 / 更新)、
+  `Ctrl/Cmd+J` で Bottom Panel (`BottomPanel`: 現在のルート・接続・セッション・開いているタブの実状態) を切替。
+  開閉状態は `ShellLayout` に保存する。
 - 中央のタブ (Overview/Orders/Messages/Perms 等) は `FilterChip`/`TabRow` で実装 (現行 `ProjectLinks` と同じ部品)。
 - 数値 (Orders 12 / Running 4 等) は固定デモ値を置かない。`dashboard` / hierarchy 一覧から数える。読めない項目は「取得できません」(16 §6 と同じ)。
 
@@ -179,7 +188,9 @@ URL 追加案 (hash、16 §3 の流儀):
 2. Activity Tree の永続 Polling / reactive 駆動 (`OperationController` ハンドラ未配線)。
 3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
    → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
-4. SSE/WS への切替 (現行ポーリングの負荷を見て)。
+4. SSE/WS への切替 (現行ポーリングの負荷を見て)。バックエンドには既存 Run 実行の管理者向け SSE
+   (`/api/admin/runs/{runId}/execution/stream`) があるが、Hierarchy の一覧・Message 用の SSE/WS は未実装。
+   UI は引き続き 1 秒 tick + `shouldAutoRefresh` のポーリングで、上記の測定後に優先度を判断する。
    測定手順 (2026-12-11。実施は運用時): UI は 1 秒 tick で `shouldAutoRefresh` が通るときだけ読み直す
    (`App.kt` の定期更新。非表示・送信中・ダイアログ表示中は止まる)。開いたタブごとの `/api/*` 要求数/分を
    reverse proxy の access log で数え、タブ数で割って 1 画面あたりの負荷を出す。SSE 化の判断はその実測で行う。
@@ -198,7 +209,7 @@ URL 追加案 (hash、16 §3 の流儀):
 | 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
 | 5 Execution | Run 状態概要・停止要求・終了・成果物名検査（ログ/Terminal/Diff は未配線の旨を表示） | `HierarchyRunRules.kt` |
 | 6 Visualization | Message/Permission の強調辺、詳細へ遷移 | `GraphRules.kt` |
-| 7 Customization | レイアウト・タブの端末保存/復元、Ctrl+B (サイドバー開閉)・Ctrl+P (検索)。タブ列は開いたルートを最大 8 件並べ、選ぶ・閉じる (`WorkspaceTabBar`)。コマンドパレット・Ctrl+J/K は未配線 | `WorkspaceShellRules.kt`（永続化部）、`WorkspaceTabBar.kt`、`BrowserBridge.kt` |
+| 7 Customization | レイアウト・タブの端末保存/復元、Ctrl+B (サイドバー開閉)・Ctrl+P (検索)・Ctrl+K (コマンドパレット)・Ctrl+J (Bottom Panel)。タブ列は開いたルートを最大 8 件並べ、選ぶ・閉じる (`WorkspaceTabBar`) | `WorkspaceShellRules.kt`（永続化部）、`WorkspaceTabBar.kt`、`CommandPaletteRules.kt`、`CommandPaletteDialog.kt`、`BottomPanel.kt`、`BrowserBridge.kt` |
 
 バックエンドの制約で UI だけではできないもの: 受け入れ条件項目、Run のログ/Terminal/Diff/実行環境、
 Canvas ノードの直接操作。

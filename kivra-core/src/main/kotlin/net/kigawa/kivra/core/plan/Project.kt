@@ -1,6 +1,7 @@
 package net.kigawa.kivra.core.plan
 
 import java.time.Instant
+import net.kigawa.kivra.core.hierarchy.ActivityId
 
 /** Project の状態 (§14)。Replan は Project 自身の状態ではなく、関連する Plan の存在で表す。 */
 enum class ProjectStatus { CREATED, ACTIVE, SUSPENDED, COMPLETED, CANCELLED, ARCHIVED }
@@ -38,6 +39,8 @@ data class Project(
     val status: ProjectStatus,
     val createdAt: Instant,
     val updatedAt: Instant,
+    /** Project の親 Activity (確定 UI 仕様)。null は親 Activity なし。 */
+    val parentActivityId: ActivityId? = null,
 )
 
 /**

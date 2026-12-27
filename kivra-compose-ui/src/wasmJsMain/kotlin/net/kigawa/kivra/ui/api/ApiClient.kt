@@ -684,6 +684,22 @@ private class HierarchyCreateTaskBody(
     suspend fun getHierarchyBindings(kind: String, id: String, role: String? = null): List<ApiHierarchyBinding> =
         getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings" + (role?.let { "?role=$it" } ?: ""))
 
+    /** 割当の失効影響 (変更しないプレビュー)。DELETE と同じ形で件数・巻き戻し・停止対象 Run を返す。 */
+    suspend fun previewHierarchyRevoke(
+        granterKind: String,
+        granterId: String,
+        targetKind: String,
+        targetId: String,
+    ): ApiHierarchyRevokeResult {
+        val query = listOf(
+            "granterKind=${percentEncode(granterKind)}",
+            "granterId=${percentEncode(granterId)}",
+            "targetKind=${percentEncode(targetKind)}",
+            "targetId=${percentEncode(targetId)}",
+        ).joinToString("&")
+        return getJson("/api/hierarchy/bindings/impact?$query")
+    }
+
     /** 割当の失効 (カスケード)。応答は失効件数と巻き戻したエンティティ。 */
     suspend fun revokeHierarchyBinding(
         granterKind: String,

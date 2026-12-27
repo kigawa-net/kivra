@@ -78,6 +78,29 @@ class PermissionManager(private val bindings: BindingStore) {
     }
 
     /**
+     * [revokeDetailed] と同じ走査で、消される割り当ての一覧を変更せずに返す (失効影響のプレビュー)。
+     * 呼び出し側の表示用。実際の失効は [revokeDetailed] / [RevocationService.revoke] が行う。
+     */
+    fun revokeImpact(granterRef: EntityRef, targetRef: EntityRef): List<PermissionBinding> {
+        val matched = mutableListOf<PermissionBinding>()
+        val queue = ArrayDeque<Pair<EntityRef, EntityRef>>()
+        queue.add(granterRef to targetRef)
+        val visited = mutableSetOf<Pair<EntityRef, EntityRef>>()
+        while (queue.isNotEmpty()) {
+            val (g, t) = queue.removeFirst()
+            if (!visited.add(g to t)) continue
+            for (b in bindings.byTarget(t).filter { it.granter == g }) {
+                if (b.id == null) continue
+                matched.add(b)
+            }
+            for (b in bindings.grantedBy(t)) {
+                queue.add(t to b.target)
+            }
+        }
+        return matched
+    }
+
+    /**
      * エンティティの削除に伴う割り当て記録の掃除。対象が granter または target の
      * 行をすべて消す。現状の記録は作成時の親→子割り当てのみであり、leaf 削除では
      * target 側の行だけが存在するはずだが、将来の grant API に備えて両方向を消す。

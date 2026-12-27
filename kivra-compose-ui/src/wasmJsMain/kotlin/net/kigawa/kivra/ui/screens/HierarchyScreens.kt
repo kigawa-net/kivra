@@ -2,6 +2,8 @@ package net.kigawa.kivra.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +62,7 @@ import net.kigawa.kivra.ui.modificationOriginLabel
 import net.kigawa.kivra.ui.permActionsText
 import net.kigawa.kivra.ui.permMatrixRows
 import net.kigawa.kivra.ui.revisionConsistencyText
+import net.kigawa.kivra.ui.unassignedParentPerms
 import net.kigawa.kivra.ui.orderOverviewRows
 import net.kigawa.kivra.ui.taskOverviewRows
 import net.kigawa.kivra.ui.costEntryText
@@ -628,16 +632,28 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                 }
             }
             "Budget" -> BudgetTab(activityId)
-            "Permissions" -> LoadedView(activity) { a ->
-                PermsView(
-                    domainBinds = a.domainBinds,
-                    scopedBinds = a.scopedBinds,
-                    execPerms = emptyList(),
-                    note = "親から割り当てられた範囲のみ表示。Domain と Scoped は独立。最終判定はサーバー。",
-                    bindingsKind = "activities",
-                    targetKind = "ACTIVITY",
-                    targetId = activityId,
-                )
+            "Permissions" -> Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                LoadedView(activity) { a ->
+                    val parent = rememberLoad<ApiHierarchyActivity?>(a.parentId to a.revision) {
+                        a.parentId?.let { ApiClient.getHierarchyActivity(it) }
+                    }
+                    PermsView(
+                        domainBinds = a.domainBinds,
+                        scopedBinds = a.scopedBinds,
+                        execPerms = emptyList(),
+                        note = "親から割り当てられた範囲のみ表示。Domain と Scoped は独立。最終判定はサーバー。",
+                        bindingsKind = "activities",
+                        targetKind = "ACTIVITY",
+                        targetId = activityId,
+                        parentUnassigned = if (a.parentId != null) {
+                            unassignedParentPerms(parent.value?.scopedBinds.orEmpty(), a.domainBinds + a.scopedBinds)
+                        } else {
+                            emptyList()
+                        },
+                        parentGranter = a.parentId?.let { "ACTIVITY/$it" },
+                        parentError = if (a.parentId != null) parent.error else null,
+                    )
+                }
             }
             else -> SelectableText("不明なタブです。")
         }
@@ -710,6 +726,10 @@ internal fun PermsView(
     bindingsKind: String? = null,
     targetKind: String? = null,
     targetId: String? = null,
+    /** 親が保持しているが、この対象からは未割当の権限 (docs/design/19 §4.4)。 */
+    parentUnassigned: List<ApiHierarchyPerm> = emptyList(),
+    parentGranter: String? = null,
+    parentError: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectableText(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -722,6 +742,35 @@ internal fun PermsView(
                 row.resource,
                 "Domain: ${permActionsText(row.domainActions)} / Scoped: ${permActionsText(row.scopedActions)}",
             )
+        }
+        if (parentGranter != null) {
+            SelectableText("親から未割当の権限", style = MaterialTheme.typography.titleSmall)
+            when {
+                parentError != null -> SelectableText(
+                    "親の権限を取得できません: $parentError",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                parentUnassigned.isEmpty() -> SelectableText(
+                    "親から未割当の権限はありません。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> parentUnassigned.forEach { perm ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = false, onCheckedChange = null, enabled = false)
+                        Column(modifier = Modifier.padding(start = 8.dp)) {
+                            SelectableText(bindingPermsText(listOf(perm)), style = MaterialTheme.typography.bodySmall)
+                            SelectableText(
+                                "付与元: $parentGranter · 制約: " +
+                                    if (perm.constraints.isEmpty()) "なし" else perm.constraints.joinToString(", "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
         SelectableText(
             "親からの割当は表示のみ。付与は子への Domain/Scoped と Order 直下の Exec、失効は記録から行える。最終判定はサーバー。",
@@ -779,8 +828,8 @@ private fun BindingsSection(bindingsKind: String, targetKind: String, targetId: 
             }
         }
         LoadedList(bindings, emptyText = "割当記録がありません。") { rows ->
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(rows, key = { it.granter.kind + "/" + it.granter.id + "/" + it.assignment }) { b ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rows.forEach { b ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             SelectableText(
@@ -798,6 +847,13 @@ private fun BindingsSection(bindingsKind: String, targetKind: String, targetId: 
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            BindingRevokeImpact(
+                                granterKind = b.granter.kind,
+                                granterId = b.granter.id,
+                                targetKind = targetKind,
+                                targetId = targetId,
+                                reload = reload,
+                            )
                             if (canRevoke) {
                                 TextButton(
                                     enabled = busyId == null,
@@ -847,6 +903,32 @@ private fun BindingsSection(bindingsKind: String, targetKind: String, targetId: 
             }
         }
     }
+}
+
+/** 失効影響のプレビュー (docs/design/19 §4.4)。変更せずに件数・巻き戻し・停止対象 Run を表示する。 */
+@Composable
+private fun BindingRevokeImpact(
+    granterKind: String,
+    granterId: String,
+    targetKind: String,
+    targetId: String,
+    reload: Int,
+) {
+    val impact = rememberLoad(granterKind to granterId to targetKind to targetId, reload = reload) {
+        ApiClient.previewHierarchyRevoke(granterKind, granterId, targetKind, targetId)
+    }
+    val v = impact.value
+    val text = when {
+        impact.error != null -> "失効影響: 取得できません"
+        v == null -> "失効影響: 読み込み中…"
+        v.revoked == 0 -> "失効影響: なし"
+        else -> {
+            val stripped = if (v.stripped.isEmpty()) "なし" else v.stripped.joinToString(", ") { it.kind + "/" + it.id }
+            val stopped = if (v.stoppedRuns.isEmpty()) "" else " · 停止対象 Run ${v.stoppedRuns.size} 件"
+            "失効影響: ${v.revoked} 件 (巻き戻し: $stripped$stopped)"
+        }
+    }
+    SelectableText(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -1016,16 +1098,32 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                     }
                 }
             }
-            "Permissions" -> LoadedView(order) { o ->
-                PermsView(
-                    domainBinds = o.domainBinds,
-                    scopedBinds = o.scopedBinds,
-                    execPerms = emptyList(),
-                    note = "親から割り当てられた範囲のみ表示。Domain と Scoped は独立。最終判定はサーバー。",
-                    bindingsKind = "orders",
-                    targetKind = "ORDER",
-                    targetId = orderId,
-                )
+            "Permissions" -> Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                LoadedView(order) { o ->
+                    val parentOrder = rememberLoad<ApiHierarchyOrder?>(o.parentId to o.revision) {
+                        o.parentId?.let { ApiClient.getHierarchyOrder(it) }
+                    }
+                    val ownerActivity = rememberLoad<ApiHierarchyActivity?>(if (o.parentId == null) o.activityId else null) {
+                        if (o.parentId == null) ApiClient.getHierarchyActivity(o.activityId) else null
+                    }
+                    val source = if (o.parentId != null) {
+                        parentOrder.value?.scopedBinds.orEmpty()
+                    } else {
+                        ownerActivity.value?.let { it.domainBinds + it.scopedBinds }.orEmpty()
+                    }
+                    PermsView(
+                        domainBinds = o.domainBinds,
+                        scopedBinds = o.scopedBinds,
+                        execPerms = emptyList(),
+                        note = "親から割り当てられた範囲のみ表示。Domain と Scoped は独立。最終判定はサーバー。",
+                        bindingsKind = "orders",
+                        targetKind = "ORDER",
+                        targetId = orderId,
+                        parentUnassigned = unassignedParentPerms(source, o.domainBinds + o.scopedBinds),
+                        parentGranter = if (o.parentId != null) "ORDER/${o.parentId}" else "ACTIVITY/${o.activityId}",
+                        parentError = if (o.parentId != null) parentOrder.error else ownerActivity.error,
+                    )
+                }
             }
             else -> SelectableText("不明なタブです。")
         }
@@ -1175,16 +1273,24 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
                     }
                 }
             }
-            "Permissions" -> LoadedView(task) { t ->
-                PermsView(
-                    domainBinds = emptyList(),
-                    scopedBinds = emptyList(),
-                    execPerms = t.execPerms,
-                    note = "Order の Domain 範囲で検証された実行権限のみ表示。最終判定はサーバー。",
-                    bindingsKind = "tasks",
-                    targetKind = "TASK",
-                    targetId = taskId,
-                )
+            "Permissions" -> Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                LoadedView(task) { t ->
+                    val ownerOrder = rememberLoad<ApiHierarchyOrder?>(t.orderId to t.revision) {
+                        ApiClient.getHierarchyOrder(t.orderId)
+                    }
+                    PermsView(
+                        domainBinds = emptyList(),
+                        scopedBinds = emptyList(),
+                        execPerms = t.execPerms,
+                        note = "Order の Domain 範囲で検証された実行権限のみ表示。最終判定はサーバー。",
+                        bindingsKind = "tasks",
+                        targetKind = "TASK",
+                        targetId = taskId,
+                        parentUnassigned = unassignedParentPerms(ownerOrder.value?.domainBinds.orEmpty(), t.execPerms),
+                        parentGranter = "ORDER/${t.orderId}",
+                        parentError = ownerOrder.error,
+                    )
+                }
             }
             else -> SelectableText("不明なタブです。")
         }

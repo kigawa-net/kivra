@@ -37,6 +37,59 @@ fun permMatrixRows(domain: List<ApiHierarchyPerm>, scoped: List<ApiHierarchyPerm
 fun permActionsText(actions: List<String>): String = if (actions.isEmpty()) "—" else actions.joinToString(", ")
 
 /**
+ * 要求された 1 権限が、付与元の権限集合のいずれかに包含されるか。
+ * core の `covers` と同じ条件 (同一 resource、actions 部分集合、付与側制約 ⊆ 要求側制約)。
+ * 表示用の判定であり、付与の最終判定はサーバー。
+ */
+fun permCovers(granted: List<ApiHierarchyPerm>, requested: ApiHierarchyPerm): Boolean =
+    granted.any { g ->
+        g.resource == requested.resource &&
+            requested.actions.all { it in g.actions } &&
+            g.constraints.all { it in requested.constraints }
+    }
+
+/** 要求した権限 1 行の、付与元によるカバー判定。 */
+data class PermCoverageRow(val requested: ApiHierarchyPerm, val covered: Boolean)
+
+/** 要求した各行が付与元の権限でカバーされるか (範囲の表示用)。 */
+fun permCoverageRows(granted: List<ApiHierarchyPerm>, requested: List<ApiHierarchyPerm>): List<PermCoverageRow> =
+    requested.map { PermCoverageRow(it, permCovers(granted, it)) }
+
+/**
+ * 割当種別ごとに、付与元のどちらの権限集合が範囲の基準になるか (core `checkBindAssignment` と同じ)。
+ * Domain = 自身の管理領域、Scoped = 子への引き継ぎ範囲。
+ */
+fun grantSourceKind(assignment: String): String = when (assignment) {
+    "ACTIVITY_TO_OWN_ORDER_DOMAIN", "ORDER_TO_OWN_TASK_EXEC" -> "Domain"
+    "ACTIVITY_TO_CHILD_DOMAIN", "ACTIVITY_TO_CHILD_SCOPED",
+    "ACTIVITY_TO_OWN_ORDER_SCOPED",
+    "ORDER_TO_CHILD_DOMAIN", "ORDER_TO_CHILD_SCOPED",
+    -> "Scoped"
+    else -> "—"
+}
+
+/** 割当種別に対応する付与元の保有権限 (Domain または Scoped)。 */
+fun grantSourcePerms(
+    assignment: String,
+    domain: List<ApiHierarchyPerm>,
+    scoped: List<ApiHierarchyPerm>,
+): List<ApiHierarchyPerm> = when (grantSourceKind(assignment)) {
+    "Domain" -> domain
+    "Scoped" -> scoped
+    else -> emptyList()
+}
+
+/**
+ * 親が保持しているが、この対象がまだ持っていない権限 (「親から未割当」の表示用)。
+ * 対象が親の権限を部分的にしか持たない場合も、その親側の行を未割当として出す。
+ */
+fun unassignedParentPerms(
+    parentSource: List<ApiHierarchyPerm>,
+    held: List<ApiHierarchyPerm>,
+): List<ApiHierarchyPerm> =
+    parentSource.filter { source -> !permCovers(held, source) }.distinct()
+
+/**
  * 改変要求の revision の一致表示。期待 revision と現在の revision を比べる。
  * 現在値が読めていないときは「取得できません」。最終判定はサーバーが行う。
  */

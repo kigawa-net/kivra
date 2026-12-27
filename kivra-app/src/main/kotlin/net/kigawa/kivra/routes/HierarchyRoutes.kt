@@ -1354,6 +1354,46 @@ internal fun Route.configureHierarchyRoutes(
         }
     }
 
+    get("/api/hierarchy/bindings/impact") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_binding_impact")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@get
+        }
+        val granter = parseEntityRef(
+            call.request.queryParameters["granterKind"].orEmpty(),
+            call.request.queryParameters["granterId"].orEmpty(),
+        )
+        val target = parseEntityRef(
+            call.request.queryParameters["targetKind"].orEmpty(),
+            call.request.queryParameters["targetId"].orEmpty(),
+        )
+        if (granter == null || target == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid entity"))
+            return@get
+        }
+        // 失効影響のプレビュー (変更しない)。実際の失効は DELETE /api/hierarchy/bindings。
+        val preview = revocations.preview(granter, target)
+        call.respond(
+            HttpStatusCode.OK,
+            HierarchyRevokeResponse(
+                revoked = preview.revoked.size,
+                stripped = preview.stripped.map {
+                    when (it) {
+                        is EntityRef.Activity -> EntityRefJson("ACTIVITY", it.id.value)
+                        is EntityRef.Order -> EntityRefJson("ORDER", it.id.value)
+                        is EntityRef.Task -> EntityRefJson("TASK", it.id.value)
+                    }
+                },
+                stoppedRuns = preview.stoppedRuns.map { it.value },
+            ),
+        )
+    }
+
     post("/api/hierarchy/bindings") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {

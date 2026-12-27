@@ -35,7 +35,7 @@
 | 子一覧 | `GET /api/hierarchy/activities/{id}/children`、`GET /api/hierarchy/orders/{id}/children`、`GET /api/hierarchy/tasks/{id}/children` |
 | Message 送信・一覧・受領 | `POST /api/hierarchy/messages`、`GET /api/hierarchy/messages?recipientKind=&recipientId=` / `?conversationId=`、`POST /api/hierarchy/messages/{id}/acknowledge` |
 | Modification 要求・決定・適用 | `POST /api/hierarchy/modifications`、`GET /api/hierarchy/modifications?targetKind=&targetId=`、`GET .../{id}`、`GET .../{id}/revisions`、`POST .../{id}/decide`、`POST .../{id}/apply` |
-| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings` (既定は対象への割当、`?role=granter` でその対象からの委譲先)、`DELETE /api/hierarchy/bindings` |
+| 割当記録・失効 | `GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings` (既定は対象への割当、`?role=granter` でその対象からの委譲先)、`GET /api/hierarchy/bindings/impact` (失効影響のプレビュー、READ・変更なし)、`DELETE /api/hierarchy/bindings` |
 | 依存関係 | `GET|POST|DELETE /api/hierarchy/orders/{id}/dependencies`、`GET|POST|DELETE /api/hierarchy/tasks/{id}/dependencies` |
 | 実行・成果物 | `GET|POST /api/hierarchy/tasks/{id}/runs`、`POST /api/hierarchy/runs/{id}/stop` (停止要求)、`POST /api/hierarchy/runs/{id}/finish`、`GET|POST /api/hierarchy/runs/{id}/artifacts` |
 | 変更通知 (SSE) | `GET /api/hierarchy/events` (READ。接続直後に `event: ready`、書き込みのたびに `event: refresh`、無通信時は heartbeat コメント)。内容は送らず UI が既存 GET で読み直す | 2026-12-25 |
@@ -172,6 +172,7 @@ URL 追加案 (hash、16 §3 の流儀):
 - DomainBind / ScopedBind の表は `covers` 判定 (同一 resource + actions 部分集合 + 制約 ⊆) を表示するだけ。割当は `grant` (範囲検証あり) のみ。
 - 親から未割当の権限はチェックボックス無効化 + 付与元・制約・失効影響 (`revokeDetailed` の件数) を表示。失効は Control Plane の安全動作であり自己改変承認は要さない (18 §権限割り当て管理)。
 - Permissions タブに割当記録 (`GET /api/hierarchy/{activities|orders|tasks}/{id}/bindings`) の一覧と失効 (`DELETE /api/hierarchy/bindings`) を接続済み。各行に付与元・対象 (target)・割当種別・対象リソース・制約 (`resource:actions [constraints]`) を出し、`?role=granter` でその対象から付与した委譲先も一覧表示する。失効ボタンは ORDER_MANAGE のみ表示し、結果に失効件数と巻き戻し範囲 (`stripped`) を出す。最終判定はサーバー。
+- 権限エディタの表示 (2026-12-27): 付与フォームは付与元の保有権限 (割当種別に応じた Domain/Scoped) と要求行ごとの `covers` 判定を表示し、付与元が保持していない行を「親から未割当」として赤字にし付与ボタンを無効化する (取得できないときはサーバー判定に委ねる)。各詳細の Permissions タブは親 (Activity は親 Activity の Scoped、Order は親 Order の Scoped または所属 Activity の Domain+Scoped、Task は所属 Order の Domain) が保持しているが対象が持っていない権限を、無効チェックボックス + 付与元 + 制約付きで表示する。割当記録の各行は `GET /api/hierarchy/bindings/impact` (`RevocationService.preview`、変更なし) で `revokeDetailed` と同じ走査の失効件数・巻き戻し対象・停止対象 Run 件数を表示する。
 
 ### 4.5 承認画面
 

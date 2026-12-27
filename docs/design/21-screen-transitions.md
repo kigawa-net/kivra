@@ -140,7 +140,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 
 | 画面 | タブ / 主要セクション | URL |
 |---|---|---|
-| Activities | Hierarchy / Messages / Permissions / Execution / Budget、承認待ちキュー、Activity の作成 | 変えない |
+| Activities | Root Operation の Activity 詳細 (8 タブ、Overview に全体の承認待ち) + 「全体グラフ」切替 (Hierarchy / Messages / Permissions / Execution / Budget、Activity の作成) | 2026-12-25 確定 UI 仕様 |
 | Activity 詳細 | Overview / Activities / Orders / Messages / Permissions / Budget / Modifications / Settings。Overview から関連 Project ページへ | 2026-12-25 確定 UI 仕様 |
 | Hierarchy Order 詳細 | Overview / Children / Tasks / Messages / Perms / History / Deps | 変えない |
 | Hierarchy Task 詳細 | Overview / Runs / Tasks / Messages / Perms / Deps | 変えない |
@@ -159,7 +159,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 |---|---|
 | ホーム | `#/` |
 | プロジェクト一覧 | `#/projects` |
-| Activity（全体） | `#/activities` |
+| Activity（全体・Root 詳細） | `#/activities` |
 | 全体の予算・FX | `#/budget` ※URL のみ |
 | Operation（全体） | `#/operations` ※URL のみ |
 | 自動化 | `#/autopilot` ※URL のみ |

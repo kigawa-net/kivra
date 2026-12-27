@@ -61,7 +61,9 @@
   Root Operation からの深さ付きで並べ、行を選ぶと Activity 詳細を開く。Activities 配下のルートでのみ表示)、
   中央に選択中 Activity の画面、必要時だけ右に詳細パネル (Inspector、1024dp 以上のときだけ)。
   パンくず・Activity 種別 (USER 青 `#2563EB` / AI 紫 `#818CF8` / SYSTEM オレンジ `#D97706`)・状態を表示する。
-  Root も通常の Activity と同じ画面構成。
+  Root も通常の Activity と同じ画面構成。`#/activities` の中央は Root Operation の Activity 詳細
+  (`rootActivityOf` で決定) にし、Overview に全体の承認待ちキューを出す。従来の全体グラフは
+  「全体グラフ」チップで切り替え、Root が無いときは作成画面にする。
 - **Activity タブ**: Overview (配下の稼働状況・予算・最近のイベント・関連 Project への導線) /
   Activities (子 Activity) / Orders (Order Tree) /
   Messages / Permissions (Domain と Scoped を独立して表示・割当・付与元/対象リソース/制約/委譲先確認) /
@@ -89,9 +91,11 @@ Overview の稼働状況・予算・最近のイベント、Permissions の委�
 Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)、Run 詳細
 (`#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`、`HierarchyRunDetailScreen`)、Plans のタブ
 (Proposal / Decision / History)、計画案の親 Activity 指定 (`parentActivityId`、V86) と適用後の作成先 Activity への導線、
-ダークモード、Activity からの既存 Project ページ導線 (`activityProjectLinks`) と既存 Project からの
-再計画導線 (`Route.PlanReplan`)、改変の自己改変 / 子改変の区別表示 (`modificationOriginLabel` 等)、
-Hierarchy 変更通知の SSE (`GET /api/hierarchy/events` + UI `EventSource`)。
+ダークモード、`#/activities` の Root 詳細化 (確定 UI 仕様) と全体グラフ切替、Activity からの既存 Project ページ導線
+(`activityProjectLinks`) と既存 Project からの再計画導線 (`Route.PlanReplan`)、改変の自己改変 / 子改変の区別表示
+(`modificationOriginLabel` 等)、Hierarchy / Plan / Project 変更通知の SSE (`GET /api/hierarchy/events` + UI `EventSource`)。
+実ブラウザ確認 (2026-12-25): `#/activities` を PC 1280×800 とスマホ 360×800 で開き、既定が Root の
+Activity 詳細であること、「全体グラフ」チップで従来の Graph 画面に戻ること、横方向の溢れ 0・ページ例外 0 を確認。
 
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 

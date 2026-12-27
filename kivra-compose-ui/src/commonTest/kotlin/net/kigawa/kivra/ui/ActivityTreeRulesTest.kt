@@ -5,6 +5,7 @@ import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiHierarchyOrder
 import net.kigawa.kivra.ui.api.ApiHierarchyTask
 import kotlin.test.Test
+import kotlin.test.assertNull
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -65,6 +66,20 @@ class ActivityTreeRulesTest {
         assertEquals(listOf("t2" to 0, "t3" to 1), hierarchyTaskTreeRows(tasks, underId = "t2").map { it.id to it.level })
         // 別の木のノードは部分木に混ざらない。
         assertTrue(hierarchyOrderTreeRows(orders, underId = "t1").isEmpty())
+    }
+
+    @Test
+    fun rootActivityIsDeterministicAndIsNullWithoutARoot() {
+        assertNull(rootActivityOf(emptyList()))
+        assertNull(rootActivityOf(listOf(activity("child", "root"))))
+        val first = activity("Root A")
+        val second = activity("root-b")
+        assertEquals("Root A", rootActivityOf(listOf(activity("child", "root-b"), second, first))?.name)
+        // 同名のときは ID の順で決める (サーバーの一覧順に依存しない)。
+        assertEquals(
+            "a1",
+            rootActivityOf(listOf(activity("same", parentId = null).copy(id = "a2"), activity("same", parentId = null).copy(id = "a1")))?.id,
+        )
     }
 
     @Test

@@ -114,3 +114,10 @@ fun activityContextIdOf(route: Route): String? = when (route) {
     is Route.HierarchyRunDetail -> route.activityId
     else -> null
 }
+
+/**
+ * Root Operation (親のいない Activity) の既定の選択先。`#/activities` の中央に置く画面を決める。
+ * 複数あるときは名前→ID の順で最初の 1 つを選ぶ (サーバーの一覧順に依存しない)。
+ */
+fun rootActivityOf(activities: List<ApiHierarchyActivity>): ApiHierarchyActivity? =
+    activities.filter { it.parentId == null }.minWithOrNull(compareBy({ it.name }, { it.id }))

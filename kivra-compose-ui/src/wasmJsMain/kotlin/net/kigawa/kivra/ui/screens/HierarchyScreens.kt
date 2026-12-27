@@ -35,6 +35,7 @@ import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.activityOverviewRows
 import net.kigawa.kivra.ui.activityProjectLinks
+import net.kigawa.kivra.ui.rootActivityOf
 import net.kigawa.kivra.ui.activityTypeColor
 import net.kigawa.kivra.ui.activityTypeLabel
 import net.kigawa.kivra.ui.hierarchyOrderTreeRows
@@ -110,6 +111,9 @@ fun ProjectActivitiesScreen(projectId: String, onNavigate: (Route) -> Unit) {
 }
 /**
  * Activity Tree の入口 (docs/design/19 §3 `#/activities`)。
+ * Root Operation は通常の Activity と同じ画面構成にする (確定 UI 仕様)。既定は Root の
+ * Activity 詳細 (Overview / Activities / Orders / Messages / Permissions / Budget / /
+ * Modifications / Settings) で、全体グラフはチップで切り替える。Root が無いときは作成から始める。
  * 固定デモ値は置かない。一覧 API から数え、読めない項目は「取得できません」。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -117,6 +121,32 @@ fun ProjectActivitiesScreen(projectId: String, onNavigate: (Route) -> Unit) {
 fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
     var reload by remember { mutableStateOf(0) }
     val loaded = rememberLoad<List<ApiHierarchyActivity>>(reload) { ApiClient.getHierarchyActivities() }
+    var central by remember { mutableStateOf("Root") }
+    val root = loaded.value?.let { rootActivityOf(it) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (root != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
+                FilterChip(selected = central == "Root", onClick = { central = "Root" }, label = { SelectableText("Root Operation") })
+                FilterChip(selected = central == "Graph", onClick = { central = "Graph" }, label = { SelectableText("全体グラフ") })
+            }
+        }
+        if (root != null && central == "Root") {
+            // Root も通常の Activity と同じ 8 タブ構成 (確定 UI 仕様)。左の Activity Tree で選び直せる。
+            ActivityDetailScreen(root.id, onNavigate)
+        } else {
+            ActivitiesGraphScreen(loaded, { reload++ }, onNavigate)
+        }
+    }
+}
+
+/** 全体の Activity Graph と一覧 (docs/design/19 §4.2)。Root が無いときは `#/activities` の既定画面。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActivitiesGraphScreen(
+    loaded: Loaded<List<ApiHierarchyActivity>>,
+    reload: () -> Unit,
+    onNavigate: (Route) -> Unit,
+) {
     var mode by remember { mutableStateOf("Hierarchy") }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
@@ -127,7 +157,7 @@ fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        CreateToggle("Activity を作成", canCreate) { ActivityCreateForm(parentId = null) { reload++ } }
+        CreateToggle("Activity を作成", canCreate) { ActivityCreateForm(parentId = null) { reload() } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Hierarchy", "Messages", "Permissions", "Execution", "Budget").forEach { name ->
                 FilterChip(selected = mode == name, onClick = { mode = name }, label = { SelectableText(name) })
@@ -479,6 +509,10 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                                 modifier = Modifier.clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) },
                             )
                         }
+                    }
+                    // Root の Overview には全体の承認待ちキューも出す (旧 Activities 画面からの統合)。
+                    if (a.parentId == null) {
+                        ApprovalQueue(onNavigate)
                     }
                     // Project の既存ページは Activity コンテキストから開く (確定 UI 仕様)。
                     // トップレベルの Project 項目は設けず、Activity の projectId があるときだけ導線を出す。

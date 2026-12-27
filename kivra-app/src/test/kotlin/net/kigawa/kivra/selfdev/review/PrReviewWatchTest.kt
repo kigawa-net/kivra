@@ -87,6 +87,7 @@ private class MemoryStore : PrReviewStore {
     private fun key(repo: RepoRef, number: Int, head: String) = "$repo#$number@$head"
 
     override fun pullRequestRunIds(limit: Int): List<RunId> = runs.take(limit)
+    override fun latestForRun(runId: RunId): PrReviewSummary? = null
     override fun binding(runId: RunId): PrReviewBinding? = bindings[runId]
     override fun task(runId: RunId): PrReviewTask = PrReviewTask("Improve the docs", "Body of the task")
 

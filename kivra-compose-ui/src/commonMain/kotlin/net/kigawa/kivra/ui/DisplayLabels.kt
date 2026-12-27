@@ -1,6 +1,7 @@
 package net.kigawa.kivra.ui
 
 import net.kigawa.kivra.ui.api.ApiBudget
+import net.kigawa.kivra.ui.api.ApiPrReview
 
 /*
  * 状態・理由コードの日本語の説明(表示だけ)。旧 UI(kivra-app/src/main/resources/ui/app.js)の STATES / REASONS /
@@ -224,6 +225,25 @@ fun runReasonShortText(code: String?): String {
 fun pullRequestText(repository: String?, number: Long?): String {
     if (number == null || number <= 0) return "-"
     return (repository?.let { "$it " } ?: "") + "#$number"
+}
+
+/**
+ * PR の AI レビューの結果の文言。利用データ(dev DB)では 61 件中 POSTED PASS 45・CONCERNS 7・FAILED 9・INVALID 2 で、
+ * レビューが失敗している PR を「通過待ち」と誤解しないよう、結果の状態と指摘数を出す。
+ * 知らない状態はコードを出さず「不明な状態」とする(生のコードは見せない)。
+ */
+fun prReviewText(review: ApiPrReview): String = when (review.state) {
+    "POSTED" -> when (review.verdict) {
+        "PASS" -> "通過（指摘 ${review.findingCount} 件）"
+        "CONCERNS" -> "要確認（指摘 ${review.findingCount} 件）"
+        else -> "結果あり（指摘 ${review.findingCount} 件）"
+    }
+    "FAILED" -> "レビューに失敗（結果なし）"
+    "INVALID" -> "レビューの出力が不正（結果なし）"
+    "UNKNOWN" -> "レビュー結果が不明"
+    "CLAIMED" -> "レビュー実行中"
+    "SKIPPED" -> "レビュー対象外"
+    else -> "不明な状態（この画面に説明はありません）"
 }
 
 /** Run の出来事(action)の名前。表に無いものはそのまま。 */

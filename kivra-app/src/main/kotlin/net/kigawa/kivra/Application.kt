@@ -195,6 +195,8 @@ internal fun Application.appModule(env: Map<String, String>) {
         audit,
         if (selfDevSettings.enabled) deferredPrMerge else NoPrMergeAuthority,
     )
+    // The AI review rows (V45) for the Run detail view (read only; the writer lives in buildSelfDev when the review is enabled).
+    val prReviewStore = net.kigawa.kivra.selfdev.review.DbPrReviewStore(database, runs, SelfDevOperatorRepository(database), audit)
     // Working Memory (V64, design #6 section 5.5): durable per-execution scratch space. It is a rebuildable working
     // area, never a source of truth, and never goes to recl.
     val workingMemory = net.kigawa.kivra.db.DbWorkingMemoryStore(database)
@@ -893,7 +895,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureDevTaskSubmitRoutes()
         }
         if (taskApiIdentityWithSession != null) {
-            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo)
+            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo, prReviews = prReviewStore)
             configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo)
             configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard)
             configureHierarchyRoutes(
@@ -956,7 +958,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureUiRoutes()
             configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
             configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
-            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo)
+            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo, prReviews = prReviewStore)
             if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes)
             if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes)
             if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes)

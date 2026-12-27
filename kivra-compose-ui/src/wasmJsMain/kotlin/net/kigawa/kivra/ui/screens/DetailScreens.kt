@@ -42,6 +42,7 @@ import net.kigawa.kivra.ui.api.ApiRunEvent
 import net.kigawa.kivra.ui.api.ApiSession
 import net.kigawa.kivra.ui.displayTime
 import net.kigawa.kivra.ui.displayUtcTime
+import net.kigawa.kivra.ui.prReviewText
 import net.kigawa.kivra.ui.pullRequestText
 import net.kigawa.kivra.ui.runActionText
 import net.kigawa.kivra.ui.runKindText
@@ -270,6 +271,8 @@ private fun PullRequestSection(run: ApiRun) {
             } else {
                 DetailRow("リポジトリ", repo ?: "—")
                 DetailRow("番号", number?.let { "#$it" } ?: "—")
+                // PR の AI レビューの最新の結果(利用データ: PASS 45 / CONCERNS 7 / FAILED 9 / INVALID 2)。未実行の Run では出さない。
+                run.prReview?.let { DetailRow("AI レビュー", prReviewText(it)) }
                 if (url != null) {
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(onClick = { uriHandler.openUri(url) }) { SelectableText("PR を開く") }

@@ -21,6 +21,7 @@ import net.kigawa.kivra.db.REQUEST_RUN_KEY_PREFIX
 import net.kigawa.kivra.db.SELF_DEV_TASK_PREFIX
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.github.RepoRef
+import net.kigawa.kivra.selfdev.review.PrReviewStore
 
 /**
  * Task API (Issue #112): authenticated, persisted Task submission. Every Run here is SIMULATED and CREATED only. No
@@ -45,6 +46,9 @@ data class SubmitCommentRequest(val body: String, val idempotencyKey: String)
  *
  * [taskBody] is the manual task body (V17) of a self-development run. It is included only in a detail response (with [events]),
  * never in a list, and shown with the same visibility as [title].
+ *
+ * [prReview] is the latest AI review of the run's pull request (`selfdev_pr_reviews`, V45). It is included only in a detail
+ * response, never in a list.
  */
 @Serializable
 data class TaskRunResponse(
@@ -52,6 +56,7 @@ data class TaskRunResponse(
     val taskId: String,
     val title: String,
     val taskBody: String? = null,
+    val prReview: TaskRunPrReview? = null,
     val state: String,
     val mode: String,
     val executed: Boolean?,
@@ -73,6 +78,10 @@ data class TaskRunResponse(
     /** The project name the run belongs to, or null when unassigned. */
     val projectName: String? = null,
 )
+
+/** The latest AI review of a run's pull request: the row state (`POSTED` / `FAILED` / `INVALID` / `UNKNOWN` / `CLAIMED` / `SKIPPED`), the verdict (`PASS` / `CONCERNS`, only for `POSTED`) and the finding count. */
+@Serializable
+data class TaskRunPrReview(val state: String, val verdict: String? = null, val findingCount: Int = 0)
 
 /** One audit event of a run. [toState] and [reasonCode] are set only for a state transition. Actors and payloads are not shown. */
 @Serializable
@@ -121,6 +130,7 @@ internal fun DevelopmentRun.toTaskRunResponse(
     events: List<RunEventResponse>? = null,
     projectName: String? = null,
     taskBody: String? = null,
+    prReview: TaskRunPrReview? = null,
 ): TaskRunResponse {
     val selfDev = isSelfDev()
     return TaskRunResponse(
@@ -128,6 +138,7 @@ internal fun DevelopmentRun.toTaskRunResponse(
         taskId = taskId,
         title = taskTitle.orEmpty(),
         taskBody = taskBody,
+        prReview = prReview,
         state = state.name,
         mode = if (selfDev) "SELF_DEV" else "SIMULATED",
         executed = if (selfDev) null else false,
@@ -153,7 +164,7 @@ internal fun pullRequestUrlOf(binding: PullRequestBinding, targetRepo: RepoRef?)
     return "https://github.com/${targetRepo.owner}/${targetRepo.repo}/pull/${binding.prNumber}"
 }
 
-/** Builds the view of a run from the database: its binding (self-development only) and, for a detail, its audit events and task body. */
+/** Builds the view of a run from the database: its binding (self-development only) and, for a detail, its audit events, task body and AI review. */
 internal fun DevelopmentRunRepository.viewOf(
     run: DevelopmentRun,
     targetRepo: RepoRef?,
@@ -161,13 +172,18 @@ internal fun DevelopmentRunRepository.viewOf(
     withEvents: Boolean = false,
     projectRepo: ProjectRepository? = null,
     includeTaskBody: Boolean = false,
+    prReview: TaskRunPrReview? = null,
 ): TaskRunResponse {
     val binding = if (run.isSelfDev()) loadPullRequestBinding(run.runId) else null
     val events = if (withEvents) auditTrail(run.runId).map { it.toRunEventResponse() } else null
     val projectName = run.projectId?.let { projectRepo?.get(it)?.name }
     val taskBody = if (includeTaskBody) run.taskBody else null
-    return run.toTaskRunResponse(binding, targetRepo, createdBy, events, projectName, taskBody)
+    return run.toTaskRunResponse(binding, targetRepo, createdBy, events, projectName, taskBody, prReview)
 }
+
+/** The detail view of the latest AI review of [runId] (null when the run was never reviewed or the store is not wired). */
+internal fun PrReviewStore?.reviewViewOf(runId: RunId): TaskRunPrReview? =
+    this?.latestForRun(runId)?.let { TaskRunPrReview(it.state, it.verdict, it.findingCount) }
 
 private fun AuditTrailEntry.toRunEventResponse(): RunEventResponse = RunEventResponse(
     seq = seq,
@@ -178,7 +194,7 @@ private fun AuditTrailEntry.toRunEventResponse(): RunEventResponse = RunEventRes
     reasonCode = reasonCode,
 )
 
-internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identity: TaskApiIdentity, targetRepo: RepoRef? = null, guard: PermissionGuard = offPermissionGuard(), projectRepo: ProjectRepository? = null) {
+internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identity: TaskApiIdentity, targetRepo: RepoRef? = null, guard: PermissionGuard = offPermissionGuard(), projectRepo: ProjectRepository? = null, prReviews: PrReviewStore? = null) {
     post("/api/tasks") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -227,7 +243,7 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
         val access = guard.resolve(principal, legacyAdmin = true)
         if (run != null) guard.recordReadShadow(access, listOf(run.projectId), "task_get")
         if (run == null || !guard.readScope(access).sees(run.projectId)) call.respond(HttpStatusCode.NotFound, TaskApiError("run not found"))
-        else call.respond(runs.viewOf(run, targetRepo, withEvents = true, projectRepo = projectRepo, includeTaskBody = true))
+        else call.respond(runs.viewOf(run, targetRepo, withEvents = true, projectRepo = projectRepo, includeTaskBody = true, prReview = prReviews.reviewViewOf(run.runId)))
     }
 
     get("/api/runs") {

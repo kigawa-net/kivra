@@ -95,6 +95,8 @@ data class ApiRun(
     val title: String,
     /** 手動の本文(自己開発のみ)。詳細(GET /api/runs/{id} または /api/admin/runs/{id})にだけ入る。一覧では null。 */
     val taskBody: String? = null,
+    /** PR の AI レビューの最新の結果。詳細にだけ入る。一覧・レビュー未実施の Run では null。 */
+    val prReview: ApiPrReview? = null,
     val state: String,
     val mode: String,
     val executed: Boolean?,
@@ -112,6 +114,10 @@ data class ApiRun(
     /** Only in a detail response (`GET /api/runs/{id}`): the run's audit events, in order. Null in a list. */
     val events: List<ApiRunEvent>? = null,
 )
+
+/** PR の AI レビューの最新の結果。state は POSTED / FAILED / INVALID / UNKNOWN / CLAIMED / SKIPPED、verdict は POSTED のとき PASS / CONCERNS。 */
+@Serializable
+data class ApiPrReview(val state: String, val verdict: String? = null, val findingCount: Int = 0)
 
 /** Server `RunEventResponse`: one audit event of a run. [toState] and [reasonCode] are set only for a state transition. */
 @Serializable

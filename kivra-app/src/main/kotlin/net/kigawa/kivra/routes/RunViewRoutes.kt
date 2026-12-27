@@ -128,6 +128,6 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.NotFound, RunViewError("run not found"))
             return@get
         }
-        call.respond(runs.viewOf(run, targetRepo, createdBy = run.principal, withEvents = true, projectRepo = projectRepo))
+        call.respond(runs.viewOf(run, targetRepo, createdBy = run.principal, withEvents = true, projectRepo = projectRepo, includeTaskBody = true))
     }
 }

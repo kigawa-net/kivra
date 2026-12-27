@@ -36,6 +36,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 
 private const val SECRET_TITLE = "SECRET-TITLE-MARKER <script>alert(1)</script>"
+private const val SECRET_BODY = "SECRET-BODY-MARKER <script>alert(2)</script>"
 private const val SECRET_RELEASE_REASON = "SECRET-RELEASE-REASON-MARKER"
 private const val SECRET_GITHUB_TOKEN = "ghp_SECRET_TEST_VALUE_1234"
 private const val SECRET_ANTHROPIC_KEY = "sk-ant-SECRET_TEST_VALUE_5678"
@@ -71,6 +72,9 @@ class RunViewRoutesTest {
 
     private fun TestDb.selfDev(principal: String, key: String, title: String = SECRET_TITLE): String =
         (runs.submitTask(principal, key, title, selfDev = true, maxActiveSelfDev = 100) as TaskSubmitResult.Created).run.runId.value
+
+    private fun TestDb.selfDevWithBody(principal: String, key: String, body: String): String =
+        (runs.submitTask(principal, key, SECRET_TITLE, selfDev = true, maxActiveSelfDev = 100, body = body) as TaskSubmitResult.Created).run.runId.value
 
     private fun TestDb.simulated(principal: String, key: String, title: String = "通知の文言を直す"): String =
         (runs.submitTask(principal, key, title) as TaskSubmitResult.Created).run.runId.value
@@ -112,6 +116,29 @@ class RunViewRoutesTest {
             for (path in listOf("/api/runs", "/api/admin/runs", "/api/admin/runs/01ARZ3NDEKTSV4RRFFQ69G5FAV", "/api/selfdev/status")) {
                 assertEquals(HttpStatusCode.Unauthorized, read(path, null).status, path)
             }
+        }
+    }
+
+    @Test
+    fun `the task body is in detail views only, never in lists or for another user`() = TestDb().use { db ->
+        testApplication {
+            setUp(db, enabledSettings())
+            val runId = db.selfDevWithBody("alice", "k1", SECRET_BODY)
+
+            val ownerDetail = read("/api/runs/$runId", "alice")
+            assertEquals(HttpStatusCode.OK, ownerDetail.status)
+            assertEquals(SECRET_BODY, ownerDetail.obj()["taskBody"]!!.jsonPrimitive.content)
+
+            val adminDetail = read("/api/admin/runs/$runId", "carol")
+            assertEquals(HttpStatusCode.OK, adminDetail.status)
+            assertEquals(SECRET_BODY, adminDetail.obj()["taskBody"]!!.jsonPrimitive.content)
+
+            assertFalse(SECRET_BODY in read("/api/runs", "alice").bodyAsText(), "the owner's list omits the body")
+            assertFalse(SECRET_BODY in read("/api/admin/runs", "carol").bodyAsText(), "the operator's list omits the body")
+            // Another user still gets the same 404, with no body.
+            val other = read("/api/runs/$runId", "bob")
+            assertEquals(HttpStatusCode.NotFound, other.status)
+            assertFalse(SECRET_BODY in other.bodyAsText())
         }
     }
 

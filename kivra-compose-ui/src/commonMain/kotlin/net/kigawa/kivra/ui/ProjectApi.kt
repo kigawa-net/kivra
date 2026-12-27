@@ -48,6 +48,15 @@ object ProjectApi {
     fun runSubmit(projectId: String): String =
         if (isUnassigned(projectId)) "/api/selfdev/tasks" else "/api/projects/${percentEncode(projectId)}/runs"
 
+    /** Run の詳細(自分の Run)。`GET /api/runs/{id}`。 */
+    fun runDetail(runId: String): String = "/api/runs/${percentEncode(runId)}"
+
+    /**
+     * Run の詳細(運用者向け。他 principal の Run も読める)。`GET /api/admin/runs/{id}`。
+     * 自分の Run が本人向けの経路で 404 のときのフォールバックに使う。
+     */
+    fun adminRunDetail(runId: String): String = "/api/admin/runs/${percentEncode(runId)}"
+
     /** 担当の一覧。 */
     fun assignees(projectId: String?): String = under(projectId, "/api/selfdev/assignees", "assignees")
 

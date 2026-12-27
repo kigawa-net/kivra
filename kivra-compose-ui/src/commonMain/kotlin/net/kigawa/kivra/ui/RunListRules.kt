@@ -129,6 +129,25 @@ fun sortedRunsForFilter(runs: List<ApiRun>, filter: RunListFilter): List<ApiRun>
         runs
     }
 
+/**
+ * 再投入できる Run の内容(タイトルと本文)。失敗・解放(CANCELLED)された自己開発の Run だけ。
+ * 利用データでは 135 Run 中 33 件が同じタイトルの再投入で、同じ題名を 5〜7 回出し直した例もあった。
+ * 未分類(疑似プロジェクト)や題名・本文が検査を通らない Run は対象外(null)。
+ */
+data class RunResubmit(val title: String, val body: String)
+
+private val RESUBMITTABLE_STATES = setOf("FAILED", "CANCELLED")
+
+fun runResubmitContent(run: ApiRun): RunResubmit? {
+    if (run.mode != "SELF_DEV") return null
+    if (run.state !in RESUBMITTABLE_STATES) return null
+    val projectId = run.projectId ?: return null
+    if (isUnassigned(projectId)) return null
+    val title = validatedTaskTitle(run.title) ?: return null
+    val body = validatedBody(run.taskBody.orEmpty()) ?: return null
+    return RunResubmit(title, body)
+}
+
 /** 失敗サマリーの 1 項目(理由の短い表示と件数)。 */
 data class FailureCount(val label: String, val count: Int)
 

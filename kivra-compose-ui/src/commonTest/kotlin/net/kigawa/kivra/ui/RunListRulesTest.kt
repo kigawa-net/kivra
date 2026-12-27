@@ -209,6 +209,33 @@ class RunListRulesTest {
     }
 
     @Test
+    fun resubmitContentIsForFailedOrCancelledSelfDevRunsInAProjectOnly() {
+        val failed = run("FAILED", createdAt = "2026-12-01T00:00:00Z").copy(
+            mode = "SELF_DEV",
+            projectId = "01M60ZK1HCMFPQNC4ZZNVZNVZ5",
+            taskBody = "本文",
+        )
+        assertEquals(RunResubmit("題名", "本文"), runResubmitContent(failed))
+        // CANCELLED(解放)も再投入できる。本文が無い Run は空の本文で再投入する。
+        assertEquals(
+            RunResubmit("題名", ""),
+            runResubmitContent(failed.copy(state = "CANCELLED", taskBody = null)),
+        )
+        // 終端でも完了した Run は対象外
+        assertNull(runResubmitContent(failed.copy(state = "COMPLETED")))
+        // 実行中も対象外
+        assertNull(runResubmitContent(failed.copy(state = "DEVELOPING")))
+        assertNull(runResubmitContent(failed.copy(state = "UNKNOWN")))
+        // シミュレーションは自己開発ではないので対象外
+        assertNull(runResubmitContent(failed.copy(mode = "SIMULATED")))
+        // プロジェクトが無い・未分類は投入先が無いので対象外
+        assertNull(runResubmitContent(failed.copy(projectId = null)))
+        assertNull(runResubmitContent(failed.copy(projectId = UNASSIGNED_PROJECT_ID)))
+        // 空の題名は検査を通らない
+        assertNull(runResubmitContent(failed.copy(title = "   ")))
+    }
+
+    @Test
     fun failureSummaryIsStableWhenCountsTie() {
         val runs = listOf(
             run("FAILED", "ZZZ_UNKNOWN"),

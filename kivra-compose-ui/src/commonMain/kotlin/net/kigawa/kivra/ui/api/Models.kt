@@ -93,6 +93,8 @@ data class ApiRun(
     val runId: String,
     val taskId: String,
     val title: String,
+    /** 手動の本文(自己開発のみ)。詳細(GET /api/runs/{id} または /api/admin/runs/{id})にだけ入る。一覧では null。 */
+    val taskBody: String? = null,
     val state: String,
     val mode: String,
     val executed: Boolean?,

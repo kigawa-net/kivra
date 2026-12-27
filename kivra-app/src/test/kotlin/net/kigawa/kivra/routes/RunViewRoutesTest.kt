@@ -26,11 +26,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.core.RunId
+import net.kigawa.kivra.db.AuditRepository
 import net.kigawa.kivra.db.DevelopmentRunsTable
+import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.github.RepoRef
 import net.kigawa.kivra.selfdev.SelfDevSettings
+import net.kigawa.kivra.selfdev.review.DbPrReviewStore
+import net.kigawa.kivra.selfdev.review.PrReviewState
+import net.kigawa.kivra.selfdev.review.PrReviewVerdict
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
@@ -61,11 +66,12 @@ class RunViewRoutesTest {
     private val identity = TaskApiIdentity { headers -> headers["X-Test-Principal"]?.takeIf { it.isNotBlank() } }
 
     private fun ApplicationTestBuilder.setUp(db: TestDb, settings: SelfDevSettings = SelfDevSettings.disabled()) {
+        val reviews = DbPrReviewStore(db.database, db.runs, SelfDevOperatorRepository(db.database), AuditRepository())
         application {
             install(ContentNegotiation) { json() }
             routing {
-                configureTaskApiRoutes(db.runs, identity, settings.config?.repo)
-                configureRunViewRoutes(db.runs, identity, settings)
+                configureTaskApiRoutes(db.runs, identity, settings.config?.repo, prReviews = reviews)
+                configureRunViewRoutes(db.runs, identity, settings, prReviews = reviews)
             }
         }
     }
@@ -116,6 +122,47 @@ class RunViewRoutesTest {
             for (path in listOf("/api/runs", "/api/admin/runs", "/api/admin/runs/01ARZ3NDEKTSV4RRFFQ69G5FAV", "/api/selfdev/status")) {
                 assertEquals(HttpStatusCode.Unauthorized, read(path, null).status, path)
             }
+        }
+    }
+
+    @Test
+    fun `the latest AI review is in detail views only, never in lists`() = TestDb().use { db ->
+        testApplication {
+            setUp(db, enabledSettings())
+            val runId = db.selfDev("alice", "k1")
+            db.bindPullRequest(runId, "kigawa-net/kivra", 7)
+            val reviews = DbPrReviewStore(db.database, db.runs, SelfDevOperatorRepository(db.database), AuditRepository())
+            reviews.claim(TARGET, 7, "a".repeat(40), RunId(runId))
+            reviews.finish(TARGET, 7, "a".repeat(40), PrReviewState.POSTED, PrReviewVerdict.CONCERNS, 3)
+
+            val ownerDetail = read("/api/runs/$runId", "alice")
+            assertEquals(HttpStatusCode.OK, ownerDetail.status)
+            val ownerReview = ownerDetail.obj().getValue("prReview").jsonObject
+            assertEquals("POSTED", ownerReview.getValue("state").jsonPrimitive.content)
+            assertEquals("CONCERNS", ownerReview.getValue("verdict").jsonPrimitive.content)
+            assertEquals("3", ownerReview.getValue("findingCount").jsonPrimitive.content)
+
+            val adminDetail = read("/api/admin/runs/$runId", "carol")
+            assertEquals(HttpStatusCode.OK, adminDetail.status)
+            assertEquals("CONCERNS", adminDetail.obj().getValue("prReview").jsonObject.getValue("verdict").jsonPrimitive.content)
+
+            val ownerListed = read("/api/runs", "alice").arr()
+                .first { it.jsonObject["runId"]!!.jsonPrimitive.content == runId }.jsonObject
+            assertEquals(JsonNull, ownerListed["prReview"], "the owner's list omits the review")
+            val adminListed = read("/api/admin/runs", "carol").arr()
+                .first { it.jsonObject["runId"]!!.jsonPrimitive.content == runId }.jsonObject
+            assertEquals(JsonNull, adminListed["prReview"], "the operator's list omits the review")
+        }
+    }
+
+    @Test
+    fun `a run that was never reviewed has no prReview value`() = TestDb().use { db ->
+        testApplication {
+            setUp(db, enabledSettings())
+            val runId = db.selfDev("alice", "k1")
+            val detail = read("/api/admin/runs/$runId", "carol")
+            assertEquals(HttpStatusCode.OK, detail.status)
+            assertEquals(JsonNull, detail.obj()["prReview"])
         }
     }
 

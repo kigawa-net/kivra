@@ -3,6 +3,7 @@ package net.kigawa.kivra.ui
 import net.kigawa.kivra.ui.api.ApiBudget
 import net.kigawa.kivra.ui.api.ApiBudgetPathAmount
 import net.kigawa.kivra.ui.api.ApiBudgetPaths
+import net.kigawa.kivra.ui.api.ApiPrReview
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -63,6 +64,19 @@ class DisplayLabelsTest {
         assertEquals("NEW_REASON", runReasonShortText("NEW_REASON"))
         assertEquals("", runReasonShortText(null))
         assertEquals("", runReasonShortText(""))
+    }
+
+    @Test
+    fun prReviewTextShowsVerdictAndFindingCount() {
+        assertEquals("通過（指摘 0 件）", prReviewText(ApiPrReview("POSTED", "PASS", 0)))
+        assertEquals("要確認（指摘 3 件）", prReviewText(ApiPrReview("POSTED", "CONCERNS", 3)))
+        assertEquals("結果あり（指摘 2 件）", prReviewText(ApiPrReview("POSTED", "OTHER", 2)))
+        assertEquals("レビューに失敗（結果なし）", prReviewText(ApiPrReview("FAILED")))
+        assertEquals("レビューの出力が不正（結果なし）", prReviewText(ApiPrReview("INVALID")))
+        assertEquals("レビュー結果が不明", prReviewText(ApiPrReview("UNKNOWN", "PASS")))
+        assertEquals("レビュー実行中", prReviewText(ApiPrReview("CLAIMED")))
+        assertEquals("レビュー対象外", prReviewText(ApiPrReview("SKIPPED")))
+        assertEquals("不明な状態（この画面に説明はありません）", prReviewText(ApiPrReview("NEW_STATE")))
     }
 
     @Test

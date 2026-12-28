@@ -87,6 +87,45 @@ class DisplayLabelsTest {
     }
 
     @Test
+    fun everyAuditActionSeenInRunEventsHasAJapaneseLabel() {
+        val seen = listOf(
+            "AUTO_MERGE_JUDGED", "AUTO_MERGE_SHADOW_PAUSED", "AUTO_MERGE_REQUESTED", "AUTO_MERGE_MERGED",
+            "AUTO_MERGE_REFUSED", "AUTO_MERGE_HALTED", "CODING_CLAIMED", "CODING_RESULT_RECEIVED",
+            "CODING_RESULT_REJECTED", "CODING_FAILED", "PR_AI_REVIEW", "PR_REBASE_ATTEMPTED", "PR_REBASE_REBOUND",
+            "PR_REBASE_HELD", "PR_ABANDON_CLOSE_ATTEMPTED", "PR_ABANDON_COMMENTED", "PR_ABANDON_CLOSED",
+            "PR_ABANDON_CLOSE_GAVE_UP", "RUN_TASK_REFERENCE_RESOLVED",
+        )
+        for (code in seen) {
+            assertEquals(false, runActionText(code) == code, "$code has a Japanese label")
+        }
+        assertEquals("自動マージの判定", runActionText("AUTO_MERGE_JUDGED"))
+        assertEquals("PR の AI レビュー", runActionText("PR_AI_REVIEW"))
+    }
+
+    @Test
+    fun runResultTranslatesKnownCodesAndKeepsUnknownOnes() {
+        assertEquals("成功", runResultText("OK"))
+        assertEquals("失敗", runResultText("FAILED"))
+        assertEquals("対象外", runResultText("REFUSE"))
+        assertEquals("拒否", runResultText("REFUSED"))
+        assertEquals("保留", runResultText("HOLD"))
+        assertEquals("保留", runResultText("HELD"))
+        assertEquals("条件を満たす", runResultText("ELIGIBLE"))
+        assertEquals("投稿済み", runResultText("POSTED"))
+        assertEquals("マージ済み", runResultText("MERGED"))
+        assertEquals("一時停止", runResultText("PAUSED"))
+        assertEquals("要求済み", runResultText("REQUESTED"))
+        assertEquals("不正な出力", runResultText("INVALID"))
+        assertEquals("不明", runResultText("UNKNOWN"))
+        assertEquals("NEW_RESULT", runResultText("NEW_RESULT"))
+    }
+
+    @Test
+    fun githubAuthHasAnExplanation() {
+        assertEquals("GitHub の認証に失敗した（運用者が確認する）（GITHUB_AUTH）", runReasonText("GITHUB_AUTH"))
+    }
+
+    @Test
     fun runTitleIsHiddenForAnUnknownKindAndClippedAt200() {
         assertEquals("（非表示：種別が不明）", runTitleText("NEW", "題名"))
         assertEquals("題名", runTitleText("SIMULATED", "題名"))

@@ -47,8 +47,12 @@ import net.kigawa.kivra.ui.pullRequestText
 import net.kigawa.kivra.ui.runActionText
 import net.kigawa.kivra.ui.runKindText
 import net.kigawa.kivra.ui.runReasonText
+import net.kigawa.kivra.ui.runResultText
 import net.kigawa.kivra.ui.runStateText
+import net.kigawa.kivra.ui.runTimeline
 import net.kigawa.kivra.ui.runTitleText
+import net.kigawa.kivra.ui.AUTO_MERGE_JUDGED_ACTION
+import net.kigawa.kivra.ui.RunTimelineEntry
 
 /*
  * 詳細画面。Run 詳細は UNKNOWN などの Run に運用者の解放を出す。
@@ -131,7 +135,13 @@ fun RunDetailScreen(runId: String, onNavigate: (Route) -> Unit) {
             } else if (events.isEmpty()) {
                 SelectableText("記録がありません")
             } else {
-                events.forEach { EventLine(it) }
+                // 自動マージの判定の連投は 1 行にまとめる(利用データでは 1 Run に最大 48 件あった)。
+                runTimeline(events).forEach { entry ->
+                    when (entry) {
+                        is RunTimelineEntry.Event -> EventLine(entry.event)
+                        is RunTimelineEntry.AutoMergeJudgements -> AutoMergeJudgementLine(entry)
+                    }
+                }
             }
         }
     }
@@ -287,7 +297,18 @@ private fun EventLine(event: ApiRunEvent) {
     val transition = event.toState?.let { " → $it" } ?: ""
     val reason = runReasonText(event.reasonCode).takeIf { it.isNotEmpty() }?.let { "（$it）" } ?: ""
     SelectableText(
-        text = "${displayTime(event.occurredAt)}  ${runActionText(event.action)}$transition$reason  [${event.result}]",
+        text = "${displayTime(event.occurredAt)}  ${runActionText(event.action)}$transition$reason  [${runResultText(event.result)}]",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
+}
+
+/** まとめた自動マージの判定の 1 行。件数・結果の内訳・期間を出す。 */
+@Composable
+private fun AutoMergeJudgementLine(entry: RunTimelineEntry.AutoMergeJudgements) {
+    val results = entry.results.joinToString("・") { (code, count) -> "${runResultText(code)} $count 回" }
+    SelectableText(
+        text = "${displayTime(entry.lastAt)}  ${runActionText(AUTO_MERGE_JUDGED_ACTION)} ${entry.count} 回（$results、${displayTime(entry.firstAt)} から）",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(vertical = 2.dp),
     )

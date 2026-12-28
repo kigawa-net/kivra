@@ -90,6 +90,7 @@ private val RUN_REASONS = mapOf(
     "OPERATOR_RELEASED_STUCK" to "運用者が解放した（開発が止まっていた）",
     "AUTO_RELEASED_ORPHAN" to "実行の期限切れ（結果不明）が猶予を過ぎ、自動で解放した（GitHub への書き込みは無い）",
     "AUTO_RELEASED_NEEDS_HUMAN" to "人の判断が必要と報告された実行が猶予を過ぎ、自動で解放した（GitHub への書き込みは無い）",
+    "GITHUB_AUTH" to "GitHub の認証に失敗した（運用者が確認する）",
 )
 
 private val RUN_ACTIONS = mapOf(
@@ -97,6 +98,45 @@ private val RUN_ACTIONS = mapOf(
     "RUN_TRANSITION" to "状態の変更",
     "RUN_PR_BOUND" to "PR と結び付け",
     "RUN_RELEASED" to "運用者が解放",
+    "RUN_TASK_REFERENCE_RESOLVED" to "依頼文の参照を解決",
+    "CODING_CLAIMED" to "実装を開始（エージェントが取得）",
+    "CODING_RESULT_RECEIVED" to "変更の結果を受け取った",
+    "CODING_RESULT_REJECTED" to "変更の結果を拒否した",
+    "CODING_FAILED" to "実装が失敗した",
+    "PR_AI_REVIEW" to "PR の AI レビュー",
+    "PR_REBASE_ATTEMPTED" to "PR をリベースする試行",
+    "PR_REBASE_REBOUND" to "PR をリベースして結び直した",
+    "PR_REBASE_HELD" to "PR のリベースを保留",
+    "PR_ABANDON_CLOSE_ATTEMPTED" to "期限切れ PR のクローズを試行",
+    "PR_ABANDON_COMMENTED" to "期限切れ PR にコメント",
+    "PR_ABANDON_CLOSED" to "期限切れ PR をクローズ",
+    "PR_ABANDON_CLOSE_GAVE_UP" to "期限切れ PR のクローズを断念",
+    "AUTO_MERGE_REQUESTED" to "自動マージを要求",
+    "AUTO_MERGE_JUDGED" to "自動マージの判定",
+    "AUTO_MERGE_MERGED" to "自動マージでマージ",
+    "AUTO_MERGE_REFUSED" to "自動マージを拒否",
+    "AUTO_MERGE_HALTED" to "自動マージを停止",
+    "AUTO_MERGE_SHADOW_PAUSED" to "自動マージの判定を一時停止",
+)
+
+/**
+ * イベントの結果(result)の文言。利用データ(dev DB)の値: OK / REFUSE / HOLD / POSTED / REQUESTED / FAILED / MERGED /
+ * ELIGIBLE / PAUSED / INVALID / UNKNOWN / HELD / REFUSED。知らない値はそのまま出す。
+ */
+private val RUN_RESULTS = mapOf(
+    "OK" to "成功",
+    "FAILED" to "失敗",
+    "POSTED" to "投稿済み",
+    "REQUESTED" to "要求済み",
+    "MERGED" to "マージ済み",
+    "ELIGIBLE" to "条件を満たす",
+    "REFUSE" to "対象外",
+    "REFUSED" to "拒否",
+    "HOLD" to "保留",
+    "HELD" to "保留",
+    "PAUSED" to "一時停止",
+    "INVALID" to "不正な出力",
+    "UNKNOWN" to "不明",
 )
 
 private val RUN_KINDS = mapOf(
@@ -248,6 +288,9 @@ fun prReviewText(review: ApiPrReview): String = when (review.state) {
 
 /** Run の出来事(action)の名前。表に無いものはそのまま。 */
 fun runActionText(action: String): String = RUN_ACTIONS[action] ?: action
+
+/** Run の出来事の結果(result)の名前。表に無いものはそのまま。 */
+fun runResultText(result: String): String = RUN_RESULTS[result] ?: result
 
 /**
  * Run の題名の表示。種別が分からない Run は題名を出さない(旧 UI の titleOf と同じ。意味が分からないので何も出さない)。

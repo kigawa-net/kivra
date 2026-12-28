@@ -71,64 +71,6 @@ val RUN_STATE_DESCRIPTIONS: Map<String, String> = linkedMapOf(
     "UNKNOWN" to "結果不明。自動では動きません。運用者が確認して解放するまで、同時上限を占有します",
 )
 
-/** 活動の操作の名前(旧 UI の ACTIONS)。知らない code は code のまま出す。 */
-private val ACTION_LABELS = mapOf(
-    "RUN_CREATED" to "作成",
-    "RUN_TRANSITION" to "状態の変更",
-    "RUN_PR_BOUND" to "PR と結び付け",
-    "RUN_RELEASED" to "運用者が解放",
-)
-
-/** 理由の説明(旧 UI の REASONS)。知らない code は「不明な理由」、DEVELOPER_ の接頭は別の文言。 */
-private val REASON_LABELS = mapOf(
-    "PR_ABANDONED" to "PR が閉じられた（マージされず）",
-    "OPERATOR_RELEASED" to "運用者が解放した",
-    "CANCEL_REQUESTED" to "中止が要求された",
-    "PR_MERGED" to "PR がマージされ、マージを検証した",
-    "PR_NOT_FOUND" to "PR が見つからない（GitHub 側の確認が必要）",
-    "PR_AMBIGUOUS" to "PR が一つに決まらない（GitHub 側の確認が必要）",
-    "GITHUB_UNKNOWN_OUTCOME" to "GitHub の結果が不明",
-    "POLICY_REJECTED" to "変更がポリシーに通らなかった",
-    "TASK_REFERENCE_UNRESOLVED" to "依頼文の参照（Issue）を解決できなかった",
-    "TASK_REFERENCE_REPO_NOT_ALLOWED" to "参照先が対象のリポジトリではない",
-    "TASK_REFERENCE_PULL_REQUEST" to "参照先が Issue ではなく PR",
-    "TASK_REFERENCE_CLOSED" to "参照先の Issue はクローズ済み",
-    "TASK_REFERENCE_NOT_FOUND" to "参照先の Issue が見つからない",
-    "TASK_REFERENCE_FORBIDDEN" to "参照先の Issue を読めない（権限）",
-    "TASK_REFERENCE_UNAVAILABLE" to "参照先の Issue を取得できなかった（一時的な失敗）",
-    "TASK_REFERENCE_RESPONSE_TOO_LARGE" to "参照先の Issue が大きすぎる",
-    "TASK_REFERENCE_NO_ROOM_FOR_REFERENCE" to "手動の本文が長く、参照の本文を入れる余地がない",
-    "COMMIT_NOT_APPLIED_TWICE" to "コミットが二度とも反映されなかった（GitHub 側の確認が必要）",
-    "BRANCH_ADVANCED_BEFORE_COMMIT" to "コミットの前にブランチが進んでいた",
-    "DEVELOPER_OUTCOME_UNKNOWN" to "モデル呼び出しの結果が不明",
-    "DEVELOPER_TIMEOUT" to "モデル呼び出しの期限が過ぎた（結果が不明な可能性）",
-    "DEVELOPER_DUPLICATE_REQUEST" to "同じ要求が処理中、または結果が不明",
-    "DEVELOPER_BUDGET" to "予算の予約が拒否された、または単価が不明（モデルは呼ばれていない）",
-    "DEVELOPER_POLICY_REJECTED" to "モデルの変更案がポリシーに通らなかった",
-    "CODING_EMPTY_PATCH" to "変更が無く終了しました",
-    "CODING_BUDGET_EXCEEDED" to "1 attempt の費用上限に達しました",
-    "CODING_OVERLOADED" to "モデルが混雑していました",
-    // The CODING_ codes below are written from the runbook (docs/runbook-selfdev.md, 6.7 and the Run state table) and CodingPatchSource.
-    "CODING_AUTH_REQUIRED" to "認証に失敗した（運用者が判断する）",
-    "CODING_NEEDS_HUMAN" to "ホスト側の異常で、運用者の判断が必要（自動の再試行はしない）",
-    "CODING_TIMEOUT" to "実行が時間切れで止められた",
-    "CODING_OUTPUT_LIMIT" to "CLI の出力が上限を超えた（出力の合計、または 1 行の上限）",
-    "CODING_RATE_LIMITED" to "レート制限で止まった（自動の再試行はしない）",
-    "CODING_BAD_OUTPUT" to "CLI の出力を読めなかった、または変更が拒否された",
-    "CODING_CLI_NONZERO" to "CLI が異常終了した（終了コードが 0 以外、または結果が失敗）",
-    "CODING_CANCELLED" to "実行が取り消された",
-    "CODING_FAILED" to "実行が失敗したが、理由の内容が記録されていない",
-    "CODING_ORPHANED" to "実行の期限（lease）が切れ、結果が分からない（運用者が判断する）",
-    "CODING_QUEUE_EXPIRED" to "実行の待ち行列で 24 時間を過ぎ、期限切れになった（運用者が判断する）",
-    "CODING_RESULT_MISSING" to "変更の結果を読めなかった（再提案はしない）",
-    "CODING_NO_ATTEMPT" to "実行の記録（試行）が見つからなかった",
-    "CODING_NOT_DEVELOPING" to "開発の段階ではなかったため、実行を始めなかった",
-    "CODING_ENQUEUE_REFUSED" to "実行の投入が拒否された（Run が見つからない、開発中でない、または入力が不正）",
-    "OPERATOR_RELEASED_UNBOUND_PR" to "運用者が解放した（PR と結び付いていない）",
-    "OPERATOR_RELEASED_STUCK" to "運用者が解放した（開発が止まっていた）",
-    "AUTO_RELEASED_ORPHAN" to "実行の期限切れ（結果不明）が猶予を過ぎ、自動で解放した（GitHub への書き込みは無い）",
-    "AUTO_RELEASED_NEEDS_HUMAN" to "人の判断が必要と報告された実行が猶予を過ぎ、自動で解放した（GitHub への書き込みは無い）",
-)
 
 /** 状態の表示名。旧 UI の stateInfo と同じ: 説明が無い code は「不明な状態」。 */
 fun projectRunStateText(code: String): String {
@@ -145,23 +87,19 @@ fun projectStateRows(byState: Map<String, Long>): List<Pair<String, Long>> {
     return (known + unknown).map { it to (byState[it] ?: 0L) }
 }
 
-/** 理由の表示(旧 UI の reasonText): 「説明（code）」。空は空。 */
-fun reasonText(code: String?): String {
-    if (code.isNullOrEmpty()) return ""
-    REASON_LABELS[code]?.let { return "$it（$code）" }
-    if (code.startsWith("DEVELOPER_")) return "開発エージェント（モデル）の結果を使えなかった（$code）"
-    return "不明な理由（$code）"
-}
+/** 理由の表示(旧 UI の reasonText): 「説明（code）」。空は空。表示の表は DisplayLabels の [runReasonText] と共通。 */
+fun reasonText(code: String?): String = runReasonText(code)
 
 /**
  * 活動の 1 行(旧 UI の eventLine)。「Run <id>  <時刻>  <操作> → <状態>（<理由>）  [<結果>]」。時刻は受け取った文字列のまま。
+ * 操作と結果の名前は DisplayLabels の [runActionText] / [runResultText] を使う。
  */
 fun projectActivityText(event: ApiProjectActivity): String {
-    val action = ACTION_LABELS[event.action] ?: event.action
+    val action = runActionText(event.action)
     var text = "Run ${event.runId}  ${event.occurredAt}  $action"
     event.toState?.takeIf { it.isNotEmpty() }?.let { text += " → $it" }
     event.reasonCode?.takeIf { it.isNotEmpty() }?.let { text += "（${reasonText(it)}）" }
-    return "$text  [${event.result}]"
+    return "$text  [${runResultText(event.result)}]"
 }
 
 // 円の表示は BudgetFxRules.kt の [yenText] を使う(旧 UI の moneyText。重複を避けるため main の版に統一)。

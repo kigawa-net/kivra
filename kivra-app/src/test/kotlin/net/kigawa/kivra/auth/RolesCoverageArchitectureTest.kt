@@ -195,6 +195,11 @@ class RolesCoverageArchitectureTest {
         "POST /api/hierarchy/runs/{id}/finish" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/runs/{id}/artifacts" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/runs/{id}/artifacts" to Permission.READ,
+        // 操作コンテキスト (V87): 通常モードの User Activity 選択、特権モードの開始、User Activity への対応付け。
+        "GET /api/operation-context/user-activities" to Permission.READ,
+        "POST /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "DELETE /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "POST /api/operation-context/privileged/start" to Permission.PRIVILEGED_MODE,
         // Plan / Planner / Project (V84, docs/design/20-plan-project.md). Plan の確定と適用は別の操作 (§12)。
         "POST /api/plans" to Permission.ORDER_MANAGE,
         "GET /api/plans" to Permission.READ,
@@ -244,6 +249,8 @@ class RolesCoverageArchitectureTest {
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")
+        // 特権モードの終了は本人の認証だけで行える (権限を失った後でも自分の付与を失効できる)。
+        put("POST /api/operation-context/privileged/stop", "OPERATION CONTEXT STOP")
         // OIDC session routes (login, callback, logout, and /me) are handled by cookie-based session auth, not role permissions.
         for (r in listOf("GET /api/auth/login", "GET /api/auth/callback", "POST /api/auth/logout", "GET /api/auth/me")) put(r, "OIDC SESSION")
         // The ai-scheduler callback authenticates with its own shared secret, not member auth (no auth in ai-scheduler Phase 1).
@@ -464,6 +471,8 @@ class RolesCoverageArchitectureTest {
         "routes/HierarchyRoutes.kt" to 32,
         // Hierarchy の変更通知 (SSE) は接続時に 1 回だけ認証する。
         "routes/HierarchyEventRoutes.kt" to 1,
+        // Operation context (V87): five handlers each resolve the Task API identity once.
+        "routes/OperationContextRoutes.kt" to 5,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.

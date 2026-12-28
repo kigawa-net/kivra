@@ -35,6 +35,7 @@ import net.kigawa.kivra.ui.api.ApiPlanInvitation
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planStatusLabel
 import net.kigawa.kivra.ui.planTypeLabel
+import net.kigawa.kivra.ui.unlistedPendingInvitations
 
 /** 一覧の絞り込み (docs/design/21 §2.2)。操作主体 (Identity Selector) がある Activity のときだけ出す。 */
 private const val SCOPE_ALL = "all"
@@ -58,7 +59,7 @@ fun PlansScreen(onNavigate: (Route) -> Unit) {
     var scope by remember { mutableStateOf(SCOPE_ALL) }
     val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
     val acting = LocalActingIdentity.current
-    val subject = if (acting.kind == ActingKind.ACTIVITY) acting.id else null
+    val subject = if (acting.kind == ActingKind.ACTIVITY && acting.id.isNotBlank()) acting.id else null
 
     // Activity 主体のときだけ、招待待ちと参加中を引く (docs/design/21 §2.5 の「招待待ちはバッジ」)。
     val invitations: Loaded<List<ApiPlanInvitation>>? = if (subject != null) {
@@ -84,43 +85,71 @@ fun PlansScreen(onNavigate: (Route) -> Unit) {
                 SelectableText("計画を作成")
             }
         }
-        LoadedList(loaded, emptyText = "計画がありません。「計画を作成」から始めてください。") { plans ->
-            if (subject != null) {
-                val pendingPlanIds = invitations?.value?.map { it.planId }?.toSet() ?: emptySet()
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(vertical = 4.dp),
-                ) {
-                    scopeChip("すべて (${plans.size})", scope == SCOPE_ALL) { scope = SCOPE_ALL }
-                    scopeChip(
-                        "招待待ち (${invitations?.value?.size ?: 0})",
-                        scope == SCOPE_PENDING,
-                    ) { scope = SCOPE_PENDING }
-                    scopeChip(
-                        "参加中 (${participating?.value?.size ?: "…"})",
-                        scope == SCOPE_JOINED,
-                    ) { scope = SCOPE_JOINED }
-                    scopeChip(
-                        "作成した (${plans.count { it.createdBy == subject }})",
-                        scope == SCOPE_MINE,
-                    ) { scope = SCOPE_MINE }
-                }
-                if (scope == SCOPE_PENDING && invitations?.error != null) {
-                    SelectableText(
-                        "招待の読み込みに失敗: ${invitations.error}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+        loaded.error?.let {
+            SelectableText(
+                "計画の読み込みに失敗: $it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        val plans = loaded.value
+        if (plans == null) {
+            if (loaded.error == null) {
+                SelectableText("読み込み中…", style = MaterialTheme.typography.bodySmall)
             }
+            return@Column
+        }
+        // 通常モードの /api/plans は作成者/Planner の Plan だけを返す。招待されただけの Plan は
+        // 招待一覧から補って「招待に応える」を出せるようにする (docs/design/21 §2.5)。
+        val pendingInvitations = unlistedPendingInvitations(invitations?.value.orEmpty(), plans)
+        if (subject != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
+            ) {
+                scopeChip("すべて (${plans.size + pendingInvitations.size})", scope == SCOPE_ALL) { scope = SCOPE_ALL }
+                scopeChip(
+                    "招待待ち (${invitations?.value?.size ?: 0})",
+                    scope == SCOPE_PENDING,
+                ) { scope = SCOPE_PENDING }
+                scopeChip(
+                    "参加中 (${participating?.value?.size ?: "…"})",
+                    scope == SCOPE_JOINED,
+                ) { scope = SCOPE_JOINED }
+                scopeChip(
+                    "作成した (${plans.count { it.createdBy == subject }})",
+                    scope == SCOPE_MINE,
+                ) { scope = SCOPE_MINE }
+            }
+            invitations?.error?.let { error ->
+                SelectableText(
+                    "招待の読み込みに失敗: $error",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            participating?.error?.let { error ->
+                SelectableText(
+                    "参加中の計画の読み込みに失敗: $error",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
 
-            val scoped = when (scope) {
-                SCOPE_PENDING -> plans.filter { it.id in (invitations?.value?.map { p -> p.planId } ?: emptyList()) }
-                SCOPE_JOINED -> participating?.value ?: emptyList()
-                SCOPE_MINE -> plans.filter { it.createdBy == subject }
-                else -> plans
-            }
-            val statuses = remember(scoped) { scoped.map { it.status }.distinct().sorted() }
+        val pendingPlanIds = invitations?.value?.map { it.planId }?.toSet() ?: emptySet()
+        val scoped = when (scope) {
+            SCOPE_PENDING -> plans.filter { it.id in pendingPlanIds }
+            SCOPE_JOINED -> participating?.value ?: emptyList()
+            SCOPE_MINE -> plans.filter { it.createdBy == subject }
+            else -> plans
+        }
+        val scopedInvitations = when (scope) {
+            SCOPE_ALL, SCOPE_PENDING -> pendingInvitations
+            else -> emptyList()
+        }
+        val statuses = remember(scoped) { scoped.map { it.status }.distinct().sorted() }
+        if (scoped.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -139,31 +168,70 @@ fun PlansScreen(onNavigate: (Route) -> Unit) {
                     )
                 }
             }
-            val shown = scoped.filter { statusFilter == null || it.status == statusFilter }
-            if (shown.isEmpty()) {
-                SelectableText(
-                    when (scope) {
-                        SCOPE_PENDING -> "招待待ちの計画はありません。"
-                        SCOPE_JOINED -> "参加中の計画はありません。"
-                        SCOPE_MINE -> "作成した計画はありません。"
-                        else -> "この状態の計画はありません。"
-                    },
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(shown, key = { it.id }) { plan ->
-                        val invitation = invitations?.value?.firstOrNull { it.planId == plan.id }
-                        PlanRow(
-                            plan = plan,
-                            invitation = invitation,
-                            onClick = { onNavigate(Route.PlanDetail(plan.id)) },
-                            onOpenInvitation = { invitation?.let { onNavigate(Route.PlanInvitation(it.id)) } },
-                        )
-                    }
+        }
+        val shown = scoped.filter { statusFilter == null || it.status == statusFilter }
+        val shownInvitations = if (statusFilter == null) scopedInvitations else emptyList()
+        if (shown.isEmpty() && shownInvitations.isEmpty()) {
+            SelectableText(
+                when (scope) {
+                    SCOPE_PENDING -> "招待待ちの計画はありません。"
+                    SCOPE_JOINED -> "参加中の計画はありません。"
+                    SCOPE_MINE -> "作成した計画はありません。"
+                    else -> "計画がありません。「計画を作成」から始めてください。"
+                },
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(shown, key = { it.id }) { plan ->
+                    val invitation = invitations?.value?.firstOrNull { it.planId == plan.id && it.status == "PENDING" }
+                    PlanRow(
+                        plan = plan,
+                        invitation = invitation,
+                        onClick = { onNavigate(Route.PlanDetail(plan.id)) },
+                        onOpenInvitation = { invitation?.let { onNavigate(Route.PlanInvitation(it.id)) } },
+                    )
                 }
+                items(shownInvitations, key = { "invitation-${it.id}" }) { invitation ->
+                    PendingInvitationRow(invitation) { onNavigate(Route.PlanInvitation(invitation.id)) }
+                }
+            }
+        }
+    }
+}
+
+/** 参加前の招待待ち。Plan 本体はまだ読めない (通常モード) ので、招待 ID と Plan ID だけを出して応答画面へ導く。 */
+@Composable
+private fun PendingInvitationRow(invitation: ApiPlanInvitation, onOpen: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SelectableText("招待待ちの計画", style = MaterialTheme.typography.titleMedium)
+                SelectableText(
+                    invitationStatusLabel(invitation.status),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            SelectableText(
+                "PLAN ${invitation.planId.take(12)} · 招待 ${invitation.id.take(8)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            invitation.invitedBy?.let {
+                SelectableText(
+                    "招待者: ${it.kind}/${it.id}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                OutlinedButton(onClick = onOpen) { SelectableText("招待に応える") }
             }
         }
     }

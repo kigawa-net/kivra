@@ -24,7 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import net.kigawa.kivra.ui.ActingKind
 import net.kigawa.kivra.ui.GatedOperation
+import net.kigawa.kivra.ui.LocalActingIdentity
 import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.LocalProjects
 import net.kigawa.kivra.ui.Route
@@ -52,19 +54,24 @@ fun PlanNewScreen(
         ApiClient.getHierarchyActivities()
     }
     val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
+    val acting = LocalActingIdentity.current
+    val subjectLocked = acting.kind == ActingKind.ACTIVITY && acting.id.isNotEmpty()
     val projects = LocalProjects.current
     val scope = rememberCoroutineScope()
 
     var type by remember(initialType) { mutableStateOf(if (initialType == "REPLAN") "REPLAN" else "CREATE") }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var createdBy by remember { mutableStateOf<String?>(null) }
+    var createdBy by remember { mutableStateOf<String?>(if (subjectLocked) acting.id else null) }
     var targetProjectId by remember(initialProjectId) { mutableStateOf(initialProjectId) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // OptionPicker は未選択のとき先頭を表示するので、送信・基準 Revision の取得も同じ実効値を使う。
+    val effectiveCreator = if (subjectLocked) acting.id else createdBy ?: activities.value?.firstOrNull()?.id
+    val effectiveTarget = targetProjectId ?: projects.firstOrNull()?.projectId
     // REPLAN の対象を選ぶと、その Project の現在 Revision を基準として読む (競合検知はサーバでも行う)。
-    val target = targetProjectId
+    val target = effectiveTarget
     val baseProject: Loaded<net.kigawa.kivra.ui.api.ApiPlanProject>? = if (type == "REPLAN" && target != null) {
         rememberLoad(target to reload) { ApiClient.getPlanProject(target) }
     } else {
@@ -130,14 +137,15 @@ fun PlanNewScreen(
                 modifier = Modifier.padding(top = 12.dp),
             )
             LoadedList(activities, emptyText = "Activity がありません。先に Activity を作成してください。") { rows ->
-                val options = rows.map { it.id to it.name }
-                val selected = createdBy ?: rows.firstOrNull()?.id
+                val scopedRows = if (subjectLocked) rows.filter { it.id == acting.id } else rows
+                val options = scopedRows.map { it.id to it.name }
+                val selected = if (subjectLocked) acting.id else effectiveCreator
                 OptionPicker(
-                    label = "Activity",
+                    label = if (subjectLocked) "作成する Activity (選択中の操作主体)" else "Activity",
                     options = options,
                     selected = selected,
                     onSelect = { createdBy = it ?: selected },
-                    enabled = canManage && !submitting,
+                    enabled = canManage && !submitting && !subjectLocked,
                 )
             }
 
@@ -158,7 +166,7 @@ fun PlanNewScreen(
                     OptionPicker(
                         label = "Project",
                         options = projects.map { it.projectId to it.name },
-                        selected = targetProjectId ?: projects.first().projectId,
+                        selected = effectiveTarget,
                         onSelect = { targetProjectId = it },
                         enabled = canManage && !submitting,
                     )
@@ -193,7 +201,7 @@ fun PlanNewScreen(
             ) {
                 Button(
                     onClick = {
-                        val creator = createdBy ?: return@Button
+                        val creator = effectiveCreator ?: return@Button
                         val base = baseRevisionId
                         if (type == "REPLAN" && (target == null || base == null)) {
                             error = "REPLAN には対象 Project と基準 Revision が必要です。"
@@ -223,7 +231,8 @@ fun PlanNewScreen(
                             }
                         }
                     },
-                    enabled = canManage && !submitting && name.isNotBlank(),
+                    enabled = canManage && !submitting && name.isNotBlank() && effectiveCreator != null &&
+                        (type != "REPLAN" || (effectiveTarget != null && baseRevisionId != null)),
                 ) {
                     SelectableText(if (submitting) "作成中…" else "計画を作成")
                 }

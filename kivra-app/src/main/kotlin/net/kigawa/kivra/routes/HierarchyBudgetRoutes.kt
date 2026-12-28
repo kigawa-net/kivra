@@ -267,6 +267,7 @@ internal fun Route.configureHierarchyBudgetRoutes(
     /** Order / Task 単位の消費集計で実在を確認する。未配線 (既定) では確認しない。 */
     orders: OrderStore? = null,
     tasks: TaskStore? = null,
+    operations: OperationContextService? = null,
 ) {
     get("/api/hierarchy/activities/{id}/budgets") {
         val principal = identity.principal(call.request.headers)
@@ -278,6 +279,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -296,11 +299,15 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        val scope = call.operationScopeOrNull(operations, operation)
         call.respond(
             HttpStatusCode.OK,
             HierarchyBudgetOverviewJson(
-                summaries = budgets.summarizeAll().map { it.toJson() },
-                allocations = budgets.allAllocations().map { it.toJson() },
+                summaries = budgets.summarizeAll().filter { scope?.allowsActivity(it.activityId) ?: true }.map { it.toJson() },
+                allocations = budgets.allAllocations()
+                    .filter { scope?.let { s -> s.allowsActivity(it.parentActivityId) && s.allowsActivity(it.childActivityId) } ?: true }
+                    .map { it.toJson() },
             ),
         )
     }
@@ -315,6 +322,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -345,6 +354,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -372,6 +383,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -401,6 +414,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -428,6 +443,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -446,6 +463,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -474,11 +493,14 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
             return@delete
         }
+        val scopedReservation = budgets.reservation(ReservationId(id))
+        if (!call.scopeAllows(operations, operation) { scopedReservation == null || it.allowsActivity(scopedReservation.activityId) }) return@delete
         when (val decision = budgets.cancelReservation(ReservationId(id))) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, HierarchyBudgetApiError("cancelled"))
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyBudgetApiError(decision.reason.name.lowercase()))
@@ -495,11 +517,14 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
             return@post
         }
+        val scopedReservation = budgets.reservation(ReservationId(id))
+        if (!call.scopeAllows(operations, operation) { scopedReservation == null || it.allowsActivity(scopedReservation.activityId) }) return@post
         val body = runCatching { call.receive<HierarchySettleReservationRequest>() }.getOrNull()
         if (body == null || body.actualMinor < 0 || body.currency.isBlank()) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid body"))
@@ -521,6 +546,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -540,6 +567,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -572,6 +601,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -604,6 +635,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -622,6 +655,8 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
@@ -650,17 +685,25 @@ internal fun Route.configureHierarchyBudgetRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyBudgetApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid id"))
             return@post
         }
+        val scopedBudgetRequest = budgets.request(BudgetRequestId(id))
+        if (!call.scopeAllows(operations, operation) { scopedBudgetRequest == null || it.allowsActivity(scopedBudgetRequest.activityId) }) return@post
         val body = runCatching { call.receive<HierarchyDecideBudgetRequestRequest>() }.getOrNull()
         if (body == null || !HIERARCHY_ID_SHAPE.matches(body.approverId)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyBudgetApiError("invalid body"))
             return@post
         }
-        when (val decision = budgets.decideIncrease(BudgetRequestId(id), ActivityId(body.approverId), body.approved)) {
+        // 通常モードでは承認者 (親 Activity / Root 自身) も選択中 User Activity の配下に限る。
+        // 範囲外の承認者を名乗って自分の予算増額を承認することを防ぐ。特権モードだけが上書きできる。
+        if (operation.mode == OperationMode.NORMAL &&
+            !call.scopeAllows(operations, operation) { it.allowsActivity(ActivityId(body.approverId)) }
+        ) return@post
+        when (val decision = budgets.decideIncrease(BudgetRequestId(id), ActivityId(body.approverId), body.approved, privileged = operation.mode == OperationMode.PRIVILEGED)) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, HierarchyBudgetApiError("decided"))
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyBudgetApiError(decision.reason.name.lowercase()))
         }

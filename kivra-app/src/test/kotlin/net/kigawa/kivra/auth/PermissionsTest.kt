@@ -46,6 +46,7 @@ class PermissionsTest {
         Permission.STOP_DECIDE_AUTO to "NNNNNY",
         Permission.REQUEST_SUBMIT to "YYNYNN",
         Permission.REQUEST_DECIDE to "YNYNNN",
+        Permission.PRIVILEGED_MODE to "YNNNNN",
     )
 
     @Test

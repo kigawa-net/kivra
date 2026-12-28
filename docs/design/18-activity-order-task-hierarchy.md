@@ -130,6 +130,35 @@
   fail-closed 拒否。巻き戻しが保持集合をその場で消すため失効直後から拒否される)。Control Plane の安全動作であり対象の自己改変ではないため、
   親の承認は要さない (設計判断。§8.1 の自己改変とは別経路)。
 
+## 操作コンテキストと特権モード (V87, 2026-12-27)
+
+- **通常モード (既定)**: 認証ユーザーと実際の操作主体 (User Activity) を分離する。`GET /api/operation-context/user-activities` は
+  `hierarchy_user_activity_members` で対応付けられた ACTIVE な `USER` Activity だけを返す。REST 要求は
+  `X-Kivra-Operation-Mode: normal` と `X-Acting-Activity` を送る。ヘッダ無し (ENFORCE)・未対応付け・不一致・非 USER・非 ACTIVE は
+  fail-closed (403 `ACTING_REQUIRED` / `ACTING_FORBIDDEN`、または `FORBIDDEN_SCOPE`)。
+- **通常モードの範囲と権限**: 選択中 User Activity の配下 (subtree) だけを閲覧・操作できる。認証ユーザーが Root や ADMIN でも
+  それだけで全対象を操作できない。一覧は配下に絞り、範囲外の直接参照・作成・変更・削除は 403 `FORBIDDEN_SCOPE`。自己改変・承認・
+  Message 送信権限・Domain/Scoped Bind・Budget・Plan 参加などは既存のドメイン規則をそのまま適用する。Plan は通常モードで
+  選択中 User Activity に対応する Planner としてのみ動作する。
+- **特権モード**: `POST /api/operation-context/privileged/start` (`PRIVILEGED_MODE`、ENFORCE では ADMIN のみ) で 30 分の
+  不透明トークンを発行する。DB (`operation_mode_grants`) には SHA-256 ハッシュだけを保存し、応答は `Cache-Control: no-store`。
+  利用は `X-Kivra-Operation-Mode: privileged` + `X-Kivra-Privileged-Token`。開始・明示終了 (`POST .../privileged/stop`)・期限切れ・
+  ログアウト (本人の全付与失効)・権限剥奪で無効。サーバは利用のたびに現在も `PRIVILEGED_MODE` を持つか再確認する。
+- **特権の意味**: 全対象・全管理操作を許し、通常の承認者一致・Message 通信制限・Plan 参加範囲を管理操作として上書きできる。
+  ただし参照整合性・循環禁止・Revision の CAS などのドメイン不変条件は維持し、User Activity を偽装しない (操作コンテキストの
+  `actingActivity` は null、監査の `actingActivityId` も null)。MCP の認可は変更しない。
+- **監査**: `operation_audit_events` に認証ユーザーのハッシュ `actor_ref` (12 hex)・モード (`NORMAL`/`PRIVILEGED`)・操作主体 ID
+  (通常のみ)・操作 (`method + path` または `PRIVILEGED_MODE_START`/`STOP`)・対象・結果を追記専用で記録する。owner key やトークンは
+  記録しない。
+- **通常モードの承認・招待範囲 (2026-12-28 補強)**: Modification の `decide` と Budget 追加申請の `decide` は、通常モードでは対象だけでなく
+  承認者 (親 Activity / Order / Task 等) も選択中 User Activity の配下に限る。境界の User Activity 自身の自己改変を、範囲外の親を名乗って
+  承認することを防ぐ。Plan の招待は通常モードで選択中 User Activity の配下の Activity だけを招待先にできる。特権モードだけがこれらを
+  管理操作として上書きする。特権開始の可否も、トークン利用時と同じ実効権限 `PRIVILEGED_MODE` で判定する (SHADOW の legacy 権限で開始だけ通らない)。
+- **対応付け管理**: `POST/DELETE /api/operation-context/activities/{id}/members` (`ASSIGNEE_MANAGE`)。USER Activity を作成すると
+  作成者は自動対応付けされる。管理 UI はまだ無く API で行う。
+- **互換**: 権限モード OFF の開発用で、明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE では
+  ヘッダ無しも既定の通常モードとして扱う。
+
 ## exkes 停止連携 (port)
 
 状態機械は `RUNNING → CANCELLING → (exkes の停止確認) → CANCELLED` (2026-12-19 確定)。停止要求と停止完了を区別し、

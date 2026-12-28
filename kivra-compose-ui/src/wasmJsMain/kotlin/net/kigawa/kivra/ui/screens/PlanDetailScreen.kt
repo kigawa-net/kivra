@@ -266,6 +266,9 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     onDecline = { invitation ->
                         write("辞退") { ApiClient.declinePlanInvitation(planId, invitation.id, invitation.activityId) }
                     },
+                    onRevoke = { invitation ->
+                        write("招待の取り消し") { ApiClient.revokePlanInvitation(planId, invitation.id) }
+                    },
                 )
                 "Discussion" -> PlanDiscussionTab(
                     plan = p,
@@ -565,6 +568,7 @@ private fun PlanInvitationsTab(
     canActAs: (String?) -> Boolean,
     onAccept: (ApiPlanInvitation) -> Unit,
     onDecline: (ApiPlanInvitation) -> Unit,
+    onRevoke: (ApiPlanInvitation) -> Unit,
 ) = Column {
     LoadedList(invitations, emptyText = "招待はありません。") { rows ->
         rows.forEach { invitation ->
@@ -596,6 +600,8 @@ private fun PlanInvitationsTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        // 招待の取消は計画の作成者/Planner の管理操作 (通常は範囲、特権は上書き)。
+                        TextButton(onClick = { onRevoke(invitation) }) { SelectableText("招待を取り消す") }
                     }
                 }
             }

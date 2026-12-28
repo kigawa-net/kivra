@@ -2,6 +2,7 @@ package net.kigawa.kivra.ui
 
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiMe
+import net.kigawa.kivra.ui.api.ApiOperationUserActivity
 
 /*
  * Phase 1 Workspace Shell (docs/design/19 §4.1、提案書 §1 の IDE 型レイアウト)。
@@ -64,7 +65,7 @@ fun ShellLayout.selectActivity(next: ShellActivity): ShellLayout = copy(activity
  * [OPERATOR] はログイン中のアカウント(権限の判定はこの主体で行い、サーバーが最終判定)。
  * [ACTIVITY] は「誰として操作しているか」の表示専用。権限は変わらない(バックエンドに acting-as は無い)。
  */
-enum class ActingKind { OPERATOR, ACTIVITY }
+enum class ActingKind { OPERATOR, ACTIVITY, PRIVILEGED }
 
 data class ActingIdentity(val kind: ActingKind, val id: String, val label: String)
 
@@ -85,12 +86,63 @@ fun actingAsOptions(me: ApiMe?, activities: List<ApiHierarchyActivity>): List<Ac
  * Operator ([ActingKind.OPERATOR]) は一致しない (対象は必ず Activity)。
  */
 fun actingMatches(selected: ActingIdentity, subjectActivityId: String?): Boolean =
-    selected.kind == ActingKind.ACTIVITY && subjectActivityId != null && selected.id == subjectActivityId
+    when (selected.kind) {
+        ActingKind.PRIVILEGED -> subjectActivityId != null
+        ActingKind.ACTIVITY -> subjectActivityId != null && selected.id == subjectActivityId
+        ActingKind.OPERATOR -> false
+    }
 
 /** Root を選択肢として出してよいか。運用者(ORDER_MANAGE)だけ。取得前・失敗時は出さない。 */
 fun canActAsRoot(me: ApiMe?): Boolean {
     if (me == null) return false
     return CallerPermissions.of(me).can(GatedOperation.MANAGE_ORDER)
+}
+
+/**
+ * 通常モードで選べる操作主体 (V87)。サーバーが対応付けた ACTIVE な USER Activity だけを候補にする。
+ * 認証ユーザー自身 (Operator) は操作主体の候補にしない。空なら操作できる主体が無い (権限エラーの表示)。
+ */
+fun selectableSubjectOptions(activities: List<ApiOperationUserActivity>): List<ActingIdentity> =
+    activities.map { ActingIdentity(ActingKind.ACTIVITY, it.id, it.name) }
+
+/**
+ * 特権モードを開始できるか (サーバーは PRIVILEGED_MODE を持つ者=ENFORCE では ADMIN のみに与え、
+ * 開始時と利用時に再確認する)。`can()` は OFF/SHADOW で常に true になるため、ここでは
+ * `/api/selfdev/me` が返した実効権限に `PRIVILEGED_MODE` が含まれることを明示的に見る。
+ * 最終判定はサーバーの `canStartPrivileged`。
+ */
+fun canStartPrivilegedMode(me: ApiMe?): Boolean {
+    if (me == null) return false
+    return "PRIVILEGED_MODE" in me.permissions
+}
+
+/** ヘッダーと画面に渡す現在の操作主体。特権中は User Activity を偽装せず特権モードとして表す。 */
+fun subjectOfOperationContext(privileged: Boolean, selectedId: String?, selectedName: String?): ActingIdentity =
+    if (privileged) {
+        ActingIdentity(ActingKind.PRIVILEGED, "privileged", "特権モード")
+    } else if (selectedId != null) {
+        ActingIdentity(ActingKind.ACTIVITY, selectedId, selectedName ?: selectedId)
+    } else {
+        ActingIdentity(ActingKind.ACTIVITY, "", "操作主体なし")
+    }
+
+/**
+ * 操作コンテキストの切替・特権終了時に、対象を見られなくなる可能性のある詳細画面から安全な一覧へ移す。
+ * 一覧・Plan 一覧などはその場に留まり、読み直しで新しい主体の内容だけを表示する。
+ */
+fun safeRouteOnContextChange(route: Route): Route = when (route) {
+    is Route.ActivityDetail,
+    is Route.HierarchyOrderDetail,
+    is Route.HierarchyTaskDetail,
+    is Route.HierarchyRunDetail,
+    is Route.HierarchyModificationDetail,
+    is Route.PlanDetail,
+    is Route.PlanRevision,
+    is Route.PlanInvitation,
+    is Route.ProjectRevision,
+    is Route.RunDetail,
+    -> Route.Page(NavDestination.Activities)
+    else -> route
 }
 
 /**

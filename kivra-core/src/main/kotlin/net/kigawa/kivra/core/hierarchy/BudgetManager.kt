@@ -49,6 +49,8 @@ class BudgetManager(
 
     fun reservationsOf(activityId: ActivityId): List<BudgetReservation> = reservations.byActivity(activityId)
 
+    fun reservation(id: ReservationId): BudgetReservation? = reservations.get(id)
+
     fun costsOf(activityId: ActivityId): List<CostEntry> = costs.byActivity(activityId)
 
     /** Executor (Order / Task など) 単位のコスト記録 (2026-12-19 確定)。 */
@@ -58,6 +60,8 @@ class BudgetManager(
     fun costTotalsOfExecutor(executor: EntityRef): List<CostTotal> = sumCostsByCurrency(costsOfExecutor(executor))
 
     fun requestsOf(activityId: ActivityId): List<BudgetRequest> = requests.byActivity(activityId)
+
+    fun request(id: BudgetRequestId): BudgetRequest? = requests.get(id)
 
     /** 全割当の一覧 (overview 用。件数は予算数に比例する想定)。 */
     fun allAllocations(): List<BudgetAllocation> =
@@ -175,13 +179,13 @@ class BudgetManager(
     }
 
     /** 申請の決定。承認者は親 (Root は自己)。承認で上限を上げ、履歴に残す。 */
-    fun decideIncrease(requestId: BudgetRequestId, approverId: ActivityId, approved: Boolean): Decision {
+    fun decideIncrease(requestId: BudgetRequestId, approverId: ActivityId, approved: Boolean, privileged: Boolean = false): Decision {
         return guard {
             val request = requests.get(requestId) ?: return@guard refused(Refusal.NOT_FOUND)
             if (request.status != BudgetRequestStatus.REQUESTED) return@guard refused(Refusal.WRONG_STATUS)
             val activity = activities.get(request.activityId) ?: return@guard refused(Refusal.NOT_FOUND)
             val isRootSelfApproval = activity.parentId == null && approverId == activity.id
-            if (!isRootSelfApproval && activity.parentId != approverId) return@guard refused(Refusal.NOT_APPROVER)
+            if (!privileged && !isRootSelfApproval && activity.parentId != approverId) return@guard refused(Refusal.NOT_APPROVER)
             if (!approved) {
                 requests.put(request.copy(status = BudgetRequestStatus.REJECTED))
                 return@guard allowed()

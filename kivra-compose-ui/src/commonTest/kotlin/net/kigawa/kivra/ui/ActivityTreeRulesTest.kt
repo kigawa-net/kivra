@@ -69,9 +69,14 @@ class ActivityTreeRulesTest {
     }
 
     @Test
-    fun rootActivityIsDeterministicAndIsNullWithoutARoot() {
+    fun rootActivityIsDeterministicAndUsesTheTopOfTheVisibleTree() {
         assertNull(rootActivityOf(emptyList()))
-        assertNull(rootActivityOf(listOf(activity("child", "root"))))
+        // 通常モードの一覧は選択中 User Activity の部分木だけ。親が一覧に無い最上位を Root として選ぶ。
+        assertEquals("child", rootActivityOf(listOf(activity("child", "root")))?.id)
+        assertEquals(
+            "selected",
+            rootActivityOf(listOf(activity("selected", "outside-root"), activity("grandchild", "selected")))?.id,
+        )
         val first = activity("Root A")
         val second = activity("root-b")
         assertEquals("Root A", rootActivityOf(listOf(activity("child", "root-b"), second, first))?.name)

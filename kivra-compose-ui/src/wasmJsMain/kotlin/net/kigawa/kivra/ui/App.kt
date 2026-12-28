@@ -34,8 +34,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,7 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import net.kigawa.kivra.ui.api.ApiClient
+import net.kigawa.kivra.ui.api.ApiOperationContext
+import net.kigawa.kivra.ui.api.ApiOperationUserActivity
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiMe
 import net.kigawa.kivra.ui.api.ApiProject
@@ -85,6 +90,7 @@ fun KivraApp() {
     var permissions by remember { mutableStateOf(CallerPermissions.UNKNOWN) }
     // ヘッダーに出す役割(旧 UI の me-role / me-note)。同じ応答を 1 回だけ使う。
     var me by remember { mutableStateOf<ApiMe?>(null) }
+    var meLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val read = try {
             ApiClient.getMe()
@@ -93,6 +99,7 @@ fun KivraApp() {
         }
         me = read
         permissions = read?.let { CallerPermissions.of(it) } ?: CallerPermissions.UNKNOWN
+        meLoaded = true
     }
 
     // 読み直しの合図。手動の「更新」と定期更新で増える。表示中の画面は [LocalRefreshCount] をキーにして読み直す。
@@ -193,21 +200,100 @@ fun KivraApp() {
         refresh()
     }
 
-    // 操作主体 (Identity Selector)。既定は Operator。選択はメモリのみ(再読み込みで Operator に戻る)。
-    // 候補は Root Activity までで、それを見せるのは運用者だけ ([canActAsRoot])。
-    var acting by remember { mutableStateOf(ActingIdentity(ActingKind.OPERATOR, "operator", "Operator")) }
-    var actingActivities by remember { mutableStateOf<List<ApiHierarchyActivity>>(emptyList()) }
-    LaunchedEffect(me) {
-        if (!canActAsRoot(me)) return@LaunchedEffect
-        actingActivities = try {
-            ApiClient.getHierarchyActivities()
+    // 操作コンテキスト (V87)。既定は通常モードで、サーバーが対応付けた User Activity だけを候補にする。
+    // 選択はメモリのみ。特権モードはサーバー発行の短期トークンを持つ間だけ有効で、終了・期限切れ・ログアウトで戻す。
+    var subjectActivities by remember { mutableStateOf<List<ApiOperationUserActivity>>(emptyList()) }
+    var subjectLoaded by remember { mutableStateOf(false) }
+    var subjectError by remember { mutableStateOf<String?>(null) }
+    var operationMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(me, meLoaded, ApiSession.expired) {
+        if (!meLoaded) return@LaunchedEffect
+        if (me == null || ApiSession.expired) {
+            subjectActivities = emptyList()
+            subjectLoaded = true
+            subjectError = null
+            if (ApiSession.expired) ApiOperationContext.resetOnSessionLost()
+            return@LaunchedEffect
+        }
+        subjectLoaded = false
+        val loaded = try {
+            ApiClient.getOperationUserActivities()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            actingActivities // 読めなければ候補なし (Operator のまま)。
+            subjectError = loadErrorMessage(e)
+            subjectActivities = emptyList()
+            subjectLoaded = true
+            return@LaunchedEffect
+        }
+        subjectActivities = loaded
+        subjectError = null
+        val current = ApiOperationContext.selectedActivityId
+        val chosen = loaded.firstOrNull { it.id == current } ?: loaded.firstOrNull()
+        if (chosen?.id != current || chosen?.name != ApiOperationContext.selectedActivityName) {
+            ApiOperationContext.selectActivity(chosen?.id, chosen?.name)
+            refreshCount += 1
+        }
+        if (chosen == null) ApiOperationContext.selectActivity(null, null)
+        subjectLoaded = true
+    }
+    val actingOptions = remember(subjectActivities) { selectableSubjectOptions(subjectActivities) }
+    val privileged = ApiOperationContext.isPrivileged
+    val acting = subjectOfOperationContext(
+        privileged = privileged,
+        selectedId = ApiOperationContext.selectedActivityId,
+        selectedName = ApiOperationContext.selectedActivityName,
+    )
+
+    // 特権モードの期限。サーバーも検査するが、画面も期限で通常モードへ戻して読み直す。
+    LaunchedEffect(privileged, ApiOperationContext.privilegedDeadlineMillis) {
+        if (!privileged) return@LaunchedEffect
+        val deadline = ApiOperationContext.privilegedDeadlineMillis ?: return@LaunchedEffect
+        while (ApiOperationContext.isPrivileged) {
+            val remaining = deadline - nowMillis().toLong()
+            if (remaining <= 0) {
+                runCatching { ApiClient.stopPrivilegedMode() }
+                ApiOperationContext.leavePrivileged()
+                operationMessage = "特権モードの期限が切れました。通常モードに戻りました。"
+                // 画面の読み直しはモード切替を監視する contextEpoch 側で行う。ここで refreshCount を
+                // 進めると、作り直し前の旧画面が通常モードで範囲外の詳細を読み直して 403 になる。
+                break
+            }
+            delay(remaining.coerceAtMost(1_000L))
         }
     }
-    val actingOptions = remember(me, actingActivities) { actingAsOptions(me, actingActivities) }
+
+    val startPrivileged: () -> Unit = {
+        if (!ApiOperationContext.isPrivileged) {
+            scope.launch {
+                operationMessage = null
+                try {
+                    ApiClient.startPrivilegedMode()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    operationMessage = "特権モードを開始できませんでした: ${loadErrorMessage(e)}"
+                }
+            }
+        }
+    }
+    val stopPrivileged: () -> Unit = {
+        scope.launch {
+            operationMessage = null
+            try {
+                ApiClient.stopPrivilegedMode()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApiOperationContext.leavePrivileged()
+                operationMessage = "特権モードを終了しました（サーバー応答: ${loadErrorMessage(e)}）。"
+            } finally {
+                ApiOperationContext.leavePrivileged()
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalCallerPermissions provides permissions,
@@ -219,7 +305,21 @@ fun KivraApp() {
         KivraAppContent(
             acting = acting,
             actingOptions = actingOptions,
-            onActingChange = { acting = it },
+            onActingChange = { next ->
+                if (next.kind == ActingKind.ACTIVITY) {
+                    ApiOperationContext.selectActivity(next.id, next.label)
+                    operationMessage = null
+                    refreshCount += 1
+                }
+            },
+            canStartPrivileged = canStartPrivilegedMode(me),
+            onStartPrivileged = startPrivileged,
+            onStopPrivileged = stopPrivileged,
+            contextLoaded = meLoaded && subjectLoaded,
+            subjectLoaded = subjectLoaded,
+            subjectEmpty = subjectLoaded && subjectActivities.isEmpty() && subjectError == null,
+            subjectError = subjectError,
+            operationMessage = operationMessage,
             connection = connectionLabel(health, clockText),
             lastRefreshText = lastManualRefreshAt?.let { "最終更新: ${clockText(it)}" } ?: "最終更新: 未更新",
             onRefresh = onManualRefresh,
@@ -246,6 +346,14 @@ private fun KivraAppContent(
     acting: ActingIdentity,
     actingOptions: List<ActingIdentity>,
     onActingChange: (ActingIdentity) -> Unit,
+    canStartPrivileged: Boolean,
+    onStartPrivileged: () -> Unit,
+    onStopPrivileged: () -> Unit,
+    contextLoaded: Boolean,
+    subjectLoaded: Boolean,
+    subjectEmpty: Boolean,
+    subjectError: String?,
+    operationMessage: String?,
 ) {
     val perms = LocalCallerPermissions.current
     // 画面のルート。ブラウザのハッシュと双方向に同期する: 読み込み時に解釈し、遷移時に書き、戻る/進むで読み直す。
@@ -322,6 +430,21 @@ private fun KivraAppContent(
     // スマートフォン/タブレットの全画面ナビと Inspector シート (docs/design/19 §9)。
     var mobileNavOpen by remember { mutableStateOf(false) }
     var mobileInspectorOpen by remember { mutableStateOf(false) }
+    // 操作コンテキスト (User Activity / 特権) の切替世代。画面のローカル状態を捨てて読み直すために使う。
+    var contextEpoch by remember { mutableStateOf(0) }
+    // 特権の開始・終了はコルーチンでサーバーとやり取りする。終了 API がトークンを失効させた後に
+    // 旧トークン付きの読み直しが飛ばないよう、モードが実際に切り替わってから画面を作り直す。
+    val privilegedNow = ApiOperationContext.isPrivileged
+    var previousPrivileged by remember { mutableStateOf(privilegedNow) }
+    val latestRouteForContext by rememberUpdatedState(route)
+    LaunchedEffect(privilegedNow) {
+        if (previousPrivileged != privilegedNow) {
+            previousPrivileged = privilegedNow
+            contextEpoch += 1
+            val safe = safeRouteOnContextChange(latestRouteForContext)
+            if (safe != latestRouteForContext) navigate(safe)
+        }
+    }
     LaunchedEffect(route) {
         mobileNavOpen = false
         mobileInspectorOpen = false
@@ -410,7 +533,8 @@ private fun KivraAppContent(
                         SidebarNavContent(
                             navSections = navSections,
                             route = route,
-                            showActivityTree = route.nav == NavDestination.Activities,
+                            showActivityTree = route.nav == NavDestination.Activities &&
+                                contextLoaded && (ApiOperationContext.isPrivileged || !subjectEmpty),
                             selectedActivityId = activityContextIdOf(route),
                             onNavigate = navigate,
                         )
@@ -423,6 +547,10 @@ private fun KivraAppContent(
                     Column(modifier = Modifier.weight(1f).imePadding()) {
                         // セッションが切れた時の案内。入力中の内容は残る(再読み込みするまで送信しない)。
                         if (ApiSession.expired) SessionBanner()
+                        // 特権モード中は常に目立つ警告と終了ボタンを出す (スマホ・PC 共通)。
+                        if (ApiOperationContext.isPrivileged) PrivilegedBanner(
+                            onStop = { onStopPrivileged() },
+                        )
                         // ヘッダーの 1 段目: パンくず(プロジェクト › ページ › 詳細)。全幅にして、長い id は折り返す(右の操作と並べると切れていた)。
                         when (val r = route) {
                             is Route.Invalid -> Text(
@@ -503,12 +631,23 @@ private fun KivraAppContent(
                                     role.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }
-                            // 操作主体の切替 (Identity Selector)。候補が Operator だけなら出さない。
-                            if (actingOptions.size > 1) {
+                            // 通常/特権の状態と、通常モードの操作主体 (User Activity) 切替 (V87)。
+                            Text(
+                                text = if (ApiOperationContext.isPrivileged) "特権モード" else "通常モード",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ApiOperationContext.isPrivileged) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                            if (!ApiOperationContext.isPrivileged) {
                                 var actingMenu by remember { mutableStateOf(false) }
                                 Box {
-                                    OutlinedButton(onClick = { actingMenu = true }) {
-                                        Text("操作: " + acting.label.take(14))
+                                    OutlinedButton(
+                                        onClick = { actingMenu = true },
+                                        enabled = actingOptions.isNotEmpty(),
+                                        modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                                    ) {
+                                        Text("操作: " + acting.label.take(18))
                                     }
                                     DropdownMenu(expanded = actingMenu, onDismissRequest = { actingMenu = false }) {
                                         actingOptions.forEach { option ->
@@ -517,11 +656,44 @@ private fun KivraAppContent(
                                                 onClick = {
                                                     actingMenu = false
                                                     onActingChange(option)
+                                                    contextEpoch += 1
+                                                    val safe = safeRouteOnContextChange(route)
+                                                    if (safe != route) navigate(safe)
                                                 },
                                             )
                                         }
                                     }
                                 }
+                                if (canStartPrivileged) {
+                                    OutlinedButton(
+                                        onClick = { onStartPrivileged() },
+                                        modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                                    ) { Text("特権モードを開始") }
+                                }
+                            }
+                            if (subjectEmpty) {
+                                Text(
+                                    text = "操作できる User Activity がありません。管理者に対応付けを依頼してください。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                            subjectError?.let { message ->
+                                Text(
+                                    text = "操作主体: $message",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                            operationMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
                             }
                             if (!phone) {
                                 TextButton(onClick = toggleExplorer) {
@@ -575,8 +747,36 @@ private fun KivraAppContent(
                             ProjectLinks(visibleLinks(projectId), approvalsBadgeText(pendingApprovals), route, navigate)
                         }
 
-                        // Main content
-                        when (val r = route) {
+                        // Main content。操作コンテキスト (選択する User Activity) を読み終えるまでデータ画面を出さない
+                        // (主体なしの状態で /api を叩いて 403 にしない)。主体が無ければ権限エラーの空状態を出し、
+                        // 特権モード中は User Activity の対応付けが無くても管理操作の画面を出す。
+                        val privilegedActiveMain = ApiOperationContext.isPrivileged
+                        when {
+                            !contextLoaded && !privilegedActiveMain -> Column(modifier = Modifier.padding(16.dp)) {
+                                SelectableText(
+                                    "操作主体を読み込んでいます…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            !privilegedActiveMain && (subjectEmpty || subjectError != null) -> Column(modifier = Modifier.padding(16.dp)) {
+                                SelectableText(
+                                    "操作できません",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                SelectableText(
+                                    if (subjectEmpty) {
+                                        "操作できる User Activity がありません。管理者に認証ユーザーとの対応付けを依頼してください。"
+                                    } else {
+                                        "操作主体を読み込めませんでした: ${subjectError ?: "unknown"}"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = onRefresh) { Text("再試行") }
+                            }
+                            else -> key(contextEpoch) { when (val r = route) {
                             is Route.Page -> when (r.dest) {
                                 NavDestination.Home -> HomeScreen(projects, projectsError) { navigate(it) }
                                 NavDestination.Projects -> ProjectsScreen(
@@ -641,6 +841,7 @@ private fun KivraAppContent(
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.padding(16.dp)
                             )
+                            } }
                         }
                         if (shellLayout.bottomVisible) {
                             HorizontalDivider()
@@ -668,7 +869,8 @@ private fun KivraAppContent(
                     MobileNavigationOverlay(
                         navSections = navSections,
                         route = route,
-                        showActivityTree = route.nav == NavDestination.Activities,
+                        showActivityTree = route.nav == NavDestination.Activities &&
+                            contextLoaded && (ApiOperationContext.isPrivileged || !subjectEmpty),
                         selectedActivityId = activityContextIdOf(route),
                         onNavigate = { target ->
                             mobileNavOpen = false
@@ -692,6 +894,21 @@ private fun KivraAppContent(
                 }
             }
         }
+    }
+}
+
+/** 特権モード中の常設の警告。認証ユーザー自身の操作であり、User Activity のなりすましではないことを明示する。 */
+@Composable
+private fun PrivilegedBanner(onStop: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "特権モードが有効です。認証ユーザーとして全対象・全管理操作を行えます（User Activity のなりすましではありません）。操作は監査に記録されます。",
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        OutlinedButton(onClick = onStop) { Text("特権モードを終了") }
     }
 }
 

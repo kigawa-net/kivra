@@ -242,3 +242,20 @@ data class ApiHierarchyMessage(
 
 @Serializable
 data class ApiHierarchyEntityRef(val kind: String, val id: String)
+
+/** 通常モードで選択できる User Activity (`GET /api/operation-context/user-activities`)。対応付けられた ACTIVE な USER だけ。 */
+@Serializable
+data class ApiOperationUserActivity(
+    val id: String,
+    val name: String,
+    val parentId: String? = null,
+    val status: String = "ACTIVE",
+)
+
+/** 特権モード開始の応答。トークンはこの応答でのみ返る。 */
+@Serializable
+data class ApiPrivilegedGrant(
+    val token: String,
+    val expiresAt: String,
+    val expiresInSeconds: Long = 1800,
+)

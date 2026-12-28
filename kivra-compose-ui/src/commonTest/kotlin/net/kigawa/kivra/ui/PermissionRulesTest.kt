@@ -16,8 +16,8 @@ class PermissionRulesTest {
         "READ", "READ_TEXT", "ORDER_MANAGE", "ORDER_ASSIGN", "STOP_REQUEST", "GOAL_WRITE", "SPEND_START", "BUDGET_OVERRIDE",
         "REQUEST_SUBMIT",
     )
-    // サーバーの ADMIN は OPERATOR に STOP_DECIDE / ASSIGNEE_MANAGE / REQUEST_DECIDE を足したもの。
-    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE", "REQUEST_DECIDE")
+    // サーバーの ADMIN は OPERATOR に STOP_DECIDE / ASSIGNEE_MANAGE / REQUEST_DECIDE / PRIVILEGED_MODE を足したもの。
+    private val admin = operator + listOf("STOP_DECIDE", "ASSIGNEE_MANAGE", "REQUEST_DECIDE", "PRIVILEGED_MODE")
 
     private fun me(mode: String, permissions: List<String>, role: String = "OPERATOR") = ApiMe(mode, role, permissions)
 

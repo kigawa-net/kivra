@@ -413,9 +413,16 @@ class MessageService(
      * 同一 [MessageId] の二重送信は [Refusal.ALREADY_EXISTS] で拒否し、
      * 何も書かない (at-least-once 再送時の重複排除。内容の一致は問わない)。
      */
-    fun send(message: Message, relation: MessageRelation = MessageRelation()): Decision {
-        val d = canSendMessage(message.sender, message.recipient, relation)
-        if (d is Decision.Refused) return d
+    fun send(
+        message: Message,
+        relation: MessageRelation = MessageRelation(),
+        /** 特権モード: 送信権限 (関係による可否) を上書きする。参照整合性は sendResolved が別に検査する。 */
+        privileged: Boolean = false,
+    ): Decision {
+        if (!privileged) {
+            val d = canSendMessage(message.sender, message.recipient, relation)
+            if (d is Decision.Refused) return d
+        }
         if (store.get(message.id) != null) return refused(Refusal.ALREADY_EXISTS)
         if (deliveries?.get(message.id) != null) return refused(Refusal.ALREADY_EXISTS)
         store.put(message)
@@ -434,11 +441,14 @@ class MessageService(
         activities: ActivityStore,
         orders: OrderStore,
         tasks: TaskStore,
+        privileged: Boolean = false,
     ): Decision {
         val relation = resolveMessageRelation(message.sender, message.recipient, activities, orders, tasks)
             ?: return refused(Refusal.NOT_FOUND)
-        return send(message, relation)
+        return send(message, relation, privileged)
     }
+
+    fun get(id: MessageId): Message? = store.get(id)
 
     fun forRecipient(recipient: EntityRef): List<Message> = store.forRecipient(recipient)
 
@@ -522,11 +532,11 @@ class ModificationManager(
         return request
     }
 
-    /** 承認者本人のみ決定できる。REQUESTED 以外は遷移しない。 */
-    fun decide(id: ModificationRequestId, approver: EntityRef, approved: Boolean): Decision {
+    /** 承認者本人のみ決定できる。REQUESTED 以外は遷移しない。[privileged] は承認者一致の要求だけを上書きする。 */
+    fun decide(id: ModificationRequestId, approver: EntityRef, approved: Boolean, privileged: Boolean = false): Decision {
         val current = store.get(id) ?: return refused(Refusal.NOT_FOUND)
         if (current.status != ModificationStatus.REQUESTED) return refused(Refusal.WRONG_STATUS)
-        if (current.approver != approver) return refused(Refusal.NOT_APPROVER)
+        if (!privileged && current.approver != approver) return refused(Refusal.NOT_APPROVER)
         val next = if (approved) ModificationStatus.APPROVED else ModificationStatus.REJECTED
         store.put(current.copy(status = next))
         revisions?.append(id, ModificationStatus.REQUESTED, next, java.time.Instant.now(clock))

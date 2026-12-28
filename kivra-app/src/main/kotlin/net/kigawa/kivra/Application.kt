@@ -76,6 +76,12 @@ import net.kigawa.kivra.routes.configureHierarchyRoutes
 import net.kigawa.kivra.routes.configureHierarchyEventRoutes
 import net.kigawa.kivra.routes.configureHierarchyRunRoutes
 import net.kigawa.kivra.routes.configurePlanRoutes
+import net.kigawa.kivra.routes.OperationContextService
+import net.kigawa.kivra.routes.configureOperationContextRoutes
+import net.kigawa.kivra.routes.OperationAuditPlugin
+import net.kigawa.kivra.db.DbUserActivityMemberStore
+import net.kigawa.kivra.db.DbOperationModeGrantStore
+import net.kigawa.kivra.db.DbOperationAuditStore
 import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
@@ -882,6 +888,16 @@ internal fun Application.appModule(env: Map<String, String>) {
         }
     }
 
+    // V87: 操作コンテキスト (通常は User Activity として、特権は短期付与で) と監査記録。
+    val operationContextService = net.kigawa.kivra.routes.OperationContextService(
+        hierarchyActivities,
+        hierarchyOrders,
+        hierarchyTasks,
+        DbUserActivityMemberStore(database),
+        DbOperationModeGrantStore(database),
+        DbOperationAuditStore(database),
+    )
+
     val agentParts = agentApiSettings.auth?.let { auth ->
         AgentApiDeps(
             checkNotNull(codingService),
@@ -904,6 +920,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     }
 
     install(ContentNegotiation) { json() }
+    install(OperationAuditPlugin)
     install(SSE)
     install(Authentication)
 
@@ -941,6 +958,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 taskRuns = hierarchyRunManager,
                 controller = hierarchyOperationController,
                 stops = hierarchyRunStops,
+                operations = operationContextService,
             )
             configureHierarchyEventRoutes(
                 taskApiIdentityWithSession,
@@ -952,6 +970,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 taskApiIdentityWithSession,
                 permissionGuard,
                 hierarchyRunStops,
+                operations = operationContextService,
             )
             configurePlanRoutes(
                 planManager,
@@ -959,6 +978,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 hierarchyActivities,
                 taskApiIdentityWithSession,
                 permissionGuard,
+                operations = operationContextService,
             )
             configureHierarchyBudgetRoutes(
                 hierarchyBudgets,
@@ -966,6 +986,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 permissionGuard,
                 orders = hierarchyOrders,
                 tasks = hierarchyTasks,
+                operations = operationContextService,
             )
             configureHierarchyCommsRoutes(
                 hierarchyActivities,
@@ -977,7 +998,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 taskApiIdentityWithSession,
                 permissionGuard,
                 controller = hierarchyOperationController,
+                operations = operationContextService,
             )
+            configureOperationContextRoutes(operationContextService, taskApiIdentityWithSession, permissionGuard)
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,
                 backfill = ProjectBackfillRepository(database),
@@ -1007,7 +1030,9 @@ internal fun Application.appModule(env: Map<String, String>) {
         configureObservabilityRoutes(metrics, config.metrics)
         // OIDC login session routes (login/logout/callback)
         if (oidcSessionSettings != null && sessionStore != null) {
-            configureOidcSessionRoutes(oidcSessionSettings, sessionStore)
+            configureOidcSessionRoutes(oidcSessionSettings, sessionStore) { principal ->
+                operationContextService.revokeAllPrivileged(principal)
+            }
         }
     }
 }

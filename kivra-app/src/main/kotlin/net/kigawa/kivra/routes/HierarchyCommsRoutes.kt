@@ -117,6 +117,7 @@ internal fun Route.configureHierarchyCommsRoutes(
     guard: PermissionGuard = offPermissionGuard(),
     /** reactive Activity への到着 push。未配線 (既定) では送信のみ行う。 */
     controller: OperationController = OperationController(),
+    operations: OperationContextService? = null,
 ) {
     val reactive = HierarchyReactiveTrigger(activities, controller)
     post("/api/hierarchy/messages") {
@@ -129,6 +130,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<SendMessageRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid body"))
@@ -140,6 +142,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid entity"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(sender) && it.allowsEntity(recipient) }) return@post
         val type = try {
             MessageType.valueOf(body.type)
         } catch (_: IllegalArgumentException) {
@@ -175,7 +178,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             replyToId = replyToId,
             createdAt = Instant.now(),
         )
-        when (val decision = messages.sendResolved(message, activities, orders, tasks)) {
+        when (val decision = messages.sendResolved(message, activities, orders, tasks, privileged = operation.mode == OperationMode.PRIVILEGED)) {
             is Decision.Allowed -> {
                 reactive.onSent(message)
                 call.respond(HttpStatusCode.Created, HierarchyCreateResponse(message.id.value))
@@ -194,6 +197,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val recipientKind = call.request.queryParameters["recipientKind"]
         val recipientId = call.request.queryParameters["recipientId"]
         val conversationId = call.request.queryParameters["conversationId"]
@@ -218,7 +222,8 @@ internal fun Route.configureHierarchyCommsRoutes(
                 return@get
             }
         }
-        call.respond(HttpStatusCode.OK, rows.take(50).map { it.toJson() })
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsMessageRead(it.sender, it.recipient) } } ?: rows
+        call.respond(HttpStatusCode.OK, scopedRows.take(50).map { it.toJson() })
     }
 
     post("/api/hierarchy/messages/{id}/acknowledge") {
@@ -231,11 +236,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@post
         }
+        val scopedMessage = messages.get(MessageId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMessage == null || it.allowsMessageRead(scopedMessage.sender, scopedMessage.recipient) }) return@post
         when (val decision = messages.acknowledge(MessageId(id))) {
             is Decision.Allowed -> {
                 val status = messages.deliveryOf(MessageId(id))?.status?.name.orEmpty()
@@ -255,6 +263,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val recipientKind = call.request.queryParameters["recipientKind"]
         val recipientId = call.request.queryParameters["recipientId"]
         val recipient = if (recipientKind != null && recipientId != null) parseEntityRef(recipientKind, recipientId) else null
@@ -262,6 +271,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid recipient"))
             return@get
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(recipient) }) return@get
         call.respond(HttpStatusCode.OK, messages.pendingFor(recipient).take(50).map { it.toJson() })
     }
 
@@ -275,11 +285,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@post
         }
+        val scopedMessage = messages.get(MessageId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMessage == null || it.allowsMessageRead(scopedMessage.sender, scopedMessage.recipient) }) return@post
         when (val decision = messages.redeliver(MessageId(id))) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, HierarchyAckResponse(id, "QUEUED"))
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyCommsError(decision.reason.name.lowercase()))
@@ -296,6 +309,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<CreateModificationRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid body"))
@@ -306,6 +320,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid target"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(target) }) return@post
         if (body.expectedRevision < 0) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid expected_revision"))
             return@post
@@ -359,6 +374,7 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val targetKind = call.request.queryParameters["targetKind"]
         val targetId = call.request.queryParameters["targetId"]
         if ((targetKind == null) != (targetId == null)) {
@@ -375,7 +391,8 @@ internal fun Route.configureHierarchyCommsRoutes(
         } else {
             modifications.all()
         }
-        call.respond(HttpStatusCode.OK, rows.map { it.toJson() })
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsEntity(it.target) } } ?: rows
+        call.respond(HttpStatusCode.OK, scopedRows.map { it.toJson() })
     }
 
     get("/api/hierarchy/modifications/{id}") {
@@ -388,11 +405,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@get
         }
+        val scopedMod = modifications.get(ModificationRequestId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMod == null || it.allowsEntity(scopedMod.target) }) return@get
         val found = modifications.get(ModificationRequestId(id))
         if (found == null) {
             call.respond(HttpStatusCode.NotFound, HierarchyCommsError("modification not found"))
@@ -411,11 +431,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@get
         }
+        val scopedMod = modifications.get(ModificationRequestId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMod == null || it.allowsEntity(scopedMod.target) }) return@get
         if (modifications.get(ModificationRequestId(id)) == null) {
             call.respond(HttpStatusCode.NotFound, HierarchyCommsError("modification not found"))
             return@get
@@ -438,11 +461,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@post
         }
+        val scopedMod = modifications.get(ModificationRequestId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMod == null || it.allowsEntity(scopedMod.target) }) return@post
         val body = runCatching { call.receive<DecideModificationRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid body"))
@@ -453,7 +479,13 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid approver"))
             return@post
         }
-        when (val decision = modifications.decide(ModificationRequestId(id), approver, body.approved)) {
+        // 通常モードでは対象だけでなく承認者も選択中 User Activity の配下でなければならない。
+        // これが無いと、選択中 User Activity 自身の改変を親 (範囲外) を名乗って承認できてしまう。
+        // 特権モードだけが承認者一致・範囲を管理操作として上書きできる。
+        if (operation.mode == OperationMode.NORMAL &&
+            !call.scopeAllows(operations, operation) { it.allowsEntity(approver) }
+        ) return@post
+        when (val decision = modifications.decide(ModificationRequestId(id), approver, body.approved, privileged = operation.mode == OperationMode.PRIVILEGED)) {
             is Decision.Allowed -> {
                 val updated = modifications.get(ModificationRequestId(id))!!
                 call.respond(HttpStatusCode.OK, updated.toJson())
@@ -472,11 +504,14 @@ internal fun Route.configureHierarchyCommsRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid id"))
             return@post
         }
+        val scopedMod = modifications.get(ModificationRequestId(id))
+        if (!call.scopeAllows(operations, operation) { scopedMod == null || it.allowsEntity(scopedMod.target) }) return@post
         when (val decision = applier.apply(ModificationRequestId(id))) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, ApplyModificationResponse(id))
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyCommsError(decision.reason.name.lowercase()))

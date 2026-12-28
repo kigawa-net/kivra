@@ -19,6 +19,7 @@ import net.kigawa.kivra.ui.TOUCH_TARGET_MIN_DP
 import net.kigawa.kivra.ui.activityTreeRows
 import net.kigawa.kivra.ui.activityTypeColor
 import net.kigawa.kivra.ui.api.ApiClient
+import net.kigawa.kivra.ui.api.ApiOperationContext
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 
 /**
@@ -28,7 +29,12 @@ import net.kigawa.kivra.ui.api.ApiHierarchyActivity
  */
 @Composable
 internal fun ActivityTreeSidebar(selectedId: String?, onNavigate: (Route) -> Unit) {
-    val activities = rememberLoad<List<ApiHierarchyActivity>>(Unit) { ApiClient.getHierarchyActivities() }
+    // 操作コンテキスト (通常の User Activity / 特権) が変わったら前の木を残さず読み直す。
+    val contextKey = if (ApiOperationContext.isPrivileged) "privileged"
+    else "normal:${ApiOperationContext.selectedActivityId.orEmpty()}"
+    val activities = rememberLoad<List<ApiHierarchyActivity>>("tree:$contextKey") {
+        ApiClient.getHierarchyActivities()
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         Text(
             text = "Activity Tree",

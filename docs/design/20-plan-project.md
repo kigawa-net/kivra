@@ -255,3 +255,20 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
 - **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
   出すかは未確定。
+
+## V87 追補 (2026-12-27): 操作主体と Plan
+
+- 認証ユーザーと操作主体 (User Activity) を分離する。通常モードは `GET /api/operation-context/user-activities` が返す
+  ACTIVE な `USER` Activity だけを候補とし、`X-Kivra-Operation-Mode: normal` + `X-Acting-Activity` で選択を送る。
+- Plan API は通常モードで、作成 (`createdBy`)・招待 (`invitedBy`)・招待応答/離脱/Revision/議論送信の対象 Activity が
+  選択中 User Activity と一致することを要求する (不一致は 403 `ACTING_MISMATCH`)。一覧・詳細・招待・議論・Revision の
+  読み取りは、その Activity が作成者または Planner の Plan に限る (参加していない Plan の直接参照は 403 `forbidden_scope`)。
+- 特権モード (`PRIVILEGED_MODE`、ENFORCE では ADMIN のみが短期トークンで開始) は全 Plan の閲覧・作成・管理を許し、
+  承認・参加範囲を管理操作として上書きできる。既存の状態遷移・Revision・Planner 状態・Project 参照整合性は維持し、
+  User Activity を偽装しない (監査の操作主体は null)。
+- UI の Plans 一覧は通常モードで選択中 User Activity の「招待待ち / 参加中 / 作成した」を表示し、作成フォームの
+  `createdBy` を選択中 User Activity に固定する。プラン参加・応答は `actingMatches` とサーバの主体一致で判定する。
+- Plan は Activity の子ではなく独立した計画空間のままで、Activities / Plans の 2 トップレベル構成は変えない。
+- (2026-12-28 追補) 通常モードの `POST /api/plans/{id}/invitations` は招待先 Activity も選択中 User Activity の配下に限る
+  (範囲外は 403 `forbidden_scope`、特権モードは全 Activity を招待できる)。Plan 一覧はまだ参加していない PENDING 招待を
+  `GET /api/invitations?activityId=` から補って表示し、Invitations タブの取消ボタンから `POST .../invitations/{id}/revoke` を呼べる。

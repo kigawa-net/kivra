@@ -143,7 +143,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 | Activities | Root Operation の Activity 詳細 (8 タブ、Overview に全体の承認待ち) + 「全体グラフ」切替 (Hierarchy / Messages / Permissions / Execution / Budget、Activity の作成) | 2026-12-25 確定 UI 仕様 |
 | Activity 詳細 | Overview / Activities / Orders / Messages / Permissions / Budget / Modifications / Settings。Overview から関連 Project ページへ | 2026-12-25 確定 UI 仕様 |
 | Hierarchy Order 詳細 | Overview / Children / Tasks / Messages / Perms / History / Deps | 変えない |
-| Hierarchy Task 詳細 | Overview / Runs / Tasks / Messages / Perms / Deps | 変えない |
+| Hierarchy Task 詳細 | Overview / Tasks / Runs / Messages / Permissions / Modifications / Deps / Costs (2026-12-28 に Modifications を追加) | 変えない |
 | 改変要求 詳細 | 承認 / 却下 / 適用、Revision 履歴、差分 | 変えない |
 | ダッシュボード | Run 状態別件数 / 最近の Run / 費用 / 最近の活動 / Activity / リポジトリの対応 / チャット | 変えない |
 | タスク | Run の絞り込み（状態）、Run の投入 | 変えない |
@@ -188,7 +188,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - 既存 Project からの再計画は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 選択済みで開く。Activity の Project 節と Project の履歴ページ (`#/projects/<id>/revisions`) から開始できる。
 - 改変 (Modification) の画面では自己改変と子からの改変を区別し、申請者・承認者・対象を表示する（確定 UI 仕様）。
 - Hierarchy の変更は `GET /api/hierarchy/events` (SSE) の `refresh` で UI が即時再読み込みする（2026-12-25、docs/design/19 §6.4）。接続できない場合は従来のポーリングにフォールバックする。
-- 操作主体は Activity（`createdBy` / `Planner.activityId`）。本人操作 (招待の応答・離脱・Revision の提案・議論の送信) は `X-Acting-Activity` ヘッダで対象との一致を検査する（docs/design/23、2026-12-19）。ヘッダの「操作:」ドロップダウンで Operator / Root Activity を切り替え、選択中の主体と対象が一致するときだけ本人操作のボタンが出る（`actingMatches`）。選択はメモリのみで、再読み込みで Operator に戻る。
+- 操作主体は Activity（`createdBy` / `Planner.activityId`）。V87 (2026-12-27) 以降は通常モードで、対応付けられた User Activity だけをヘッダの「操作:」から選ぶ。選択は `X-Kivra-Operation-Mode: normal` + `X-Acting-Activity` で送り、サーバーは選択中 User Activity の配下だけを許す。本人操作は選択中の主体と対象の Activity が一致するときだけ出す（`actingMatches`）。選択はメモリのみ。特権モードは状態表示と常設警告になり、操作主体の偽装をしない。
 - API は `PlanRoutes.kt` に実装済み（main）。読み取りは `READ`、作成・招待・参加・Revision・確定・適用・状態変更は `ORDER_MANAGE`（Task API と同じく `KIVRA_AUTH_MODE` 設定時だけ登録）。Plan の確定（`finalize`）と Project への反映（`apply`）は別の操作・別の画面にする。
 - Plan の議論（Discussion）は既存の hierarchy Message を使う想定だが、Message の受信先は Activity / Order / Task しか無く、**Plan 専用の会話スコープが未定義**。タブの位置だけ決め、API の紐付けは別途決める。
 
@@ -230,7 +230,7 @@ Plan ワークスペースのタブ:
 |---|---|---|
 | Overview | 種別（CREATE / REPLAN）、状態、対象 Project（REPLAN）、Active Revision、Planner の要約、状態の履歴 | 状態に応じた次の 1 操作（招待 / レビューへ / 確定 / 適用） |
 | Planners | Planner の一覧（Activity、role、状態、参加日時） | 招待、離脱、解除 |
-| Invitations | 招待の一覧（PENDING / ACCEPTED / DECLINED / REVOKED） | 取消（API 追加待ち）、自分宛の承諾・辞退 |
+| Invitations | 招待の一覧（PENDING / ACCEPTED / DECLINED / REVOKED） | 取消（`POST .../revoke`、2026-12-28 に UI 接続）、自分宛の承諾・辞退 |
 | Discussion | Plan の議論 | 送信（`POST /api/plans/{id}/messages`。宛先は特定 Planner か全 Planner 共有、docs/design/22） |
 | Proposal (Revisions) | Revision の一覧（番号、作成者、根拠、日時）と提案フォーム | 提案、詳細を開く |
 | Decision (Review) | Active Revision の内容と差分、確定の対象 | レビューへ、確定 |
@@ -327,12 +327,13 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeStatus` | `WRONG_STATUS` |
 
 招待の取消（`revokeInvitation`）は `POST /api/plans/{id}/invitations/{invitationId}/revoke` で公開済み（2026-12-19。PENDING からのみ、応答後は 409）。
+2026-12-28 に Plan 詳細の Invitations タブから実行できるようにした。
 
 ### 2.5 追加するルート（提案）
 
 | 画面 | ハッシュ | 備考 |
 |---|---|---|
-| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19） |
+| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19）。2026-12-28: まだ参加していないため `GET /api/plans` に出ない PENDING 招待も、招待一覧から「招待待ちの計画」行として表示する |
 | 計画の作成 | `#/plans/new` | **実装済み**。既定は画面内のフォームで CREATE / REPLAN を選ぶ |
 | 再計画 (Project から) | `#/plans/replan/<projectId>` | **実装済み** (2026-12-25)。`PlanNewScreen` を REPLAN・対象 Project 指定で開く。Activity の Project 節と Project 履歴ページから開始 |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
@@ -356,7 +357,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行は `current_revision_id = null` のまま REPLAN の対象にできない（`NO_BASE_REVISION`）。
 2. Plan の議論の会話スコープ。**解決**（2026-12-19）: `docs/design/22-plan-discussion.md` で「同一 Plan 内の Planner 間」と決め、`plan_messages` に保存した（hierarchy Message とは別）。
-3. 操作主体の Activity の決め方。**解決**（2026-12-19）: ヘッダの「操作:」ドロップダウンで Operator / Root Activity を選び、対象との一致で本人操作を出す（`docs/design/23-acting-activity.md`）。
+3. 操作主体の Activity の決め方。**解決**（2026-12-19、2026-12-27 V87 で更新）: 認証ユーザーに対応付けられた ACTIVE な User Activity だけを通常モードの候補にし、対象との一致で本人操作を出す（`docs/design/23-acting-activity.md`）。認証ユーザー自身 (Operator) は候補にしない。
 4. 計画一覧の「参加中」「招待待ち」を引く API。**解決**（2026-12-19）: `GET /api/plans?plannerActivityId=`（参加中）と `GET /api/invitations?activityId=&pending=`（招待待ち）を追加した。
 5. 承諾・辞退・離脱の本人確認。**解決**（2026-12-19）: ヘッダ `X-Acting-Activity` で対象との一致を検査し、UI は一致するときだけ本人操作のボタンを出す（`docs/design/23`）。権限自体は `ORDER_MANAGE` のまま（仕様 §20 の未確定事項に依存させない）。
 6. 招待の取消（`revokeInvitation`）の HTTP API。**解決**（2026-12-19）: `POST /api/plans/{id}/invitations/{invitationId}/revoke` を追加した。
@@ -369,3 +370,15 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 3. **`#/messages` は実装済み**（2026-12-25）。`Route.Page(NavDestination.Messages)` と `MessagesScreen` を接続した。サイドナビには出さない URL のみの全体画面。Activities の Messages タブと各詳細の Messages タブもそのまま使える。
 4. **サイドナビは 2 項目だけ**（Root Operation = Activity の木、計画）。2026-12-23 にトップレベルを Root Operation と独立した Plans のみにした (`docs/design/19 §3.0`)。ホーム・プロジェクト・全体の予算・Operation・自動化・担当・Messages (`#/messages`) は URL のみ (旧 URL の互換は残す)。Plan 以外はすべて Activity 配下から辿り、Order / Task / Run は所属 Activity から開く。
 5. **実プロジェクトの記憶・担当・Operation への画面内リンク**。**解決**（2026-12-25）: 未分類だけでなくすべてのプロジェクト画面の上にプロジェクトのリンク列 (`ProjectLinks`) を出し、記憶・担当・Operation・履歴・予算・設定・タスクへ画面内から開けるようにした。
+
+## 2.6 操作コンテキスト切替の画面遷移 (V87, 2026-12-27)
+
+- 通常モードで User Activity を切り替えると、全画面のデータを読み直す (`refreshCount`)。Activity 詳細・Order/Task/Run/改変詳細・
+  Plan 詳細/Revision/招待・残る旧詳細画面にいた場合は、見られない可能性のある詳細を開き続けず `safeRouteOnContextChange` で
+  Activities 一覧へ移る。Activities 一覧・Plans 一覧などのページ画面はその場に留まり、新しい主体に見える内容だけを再取得する。
+- 特権モード開始はアクセス範囲が広がるだけなので現在の画面を保ち読み直す。終了は範囲が通常モードに戻るため、詳細画面からは
+  同様に Activities へ退避し読み直す。通常モードの `#/activities` は一覧の最上位 (選択中 User Activity) を Root として
+  Activity 詳細を開き、Activity Tree もコンテキストごとに読み直す。
+- 特権の期限切れ・サーバの拒否・セッション切れ・ログアウトでは操作コンテキストを通常モードに戻し、特権トークンと選択を破棄する。
+  セッション切れ時は既存の SessionBanner を出し、/api へ追加要求を送らない。再ログイン後は User Activity 候補を読み直してから表示する。
+- 対応付け可能な User Activity が無いときはヘッダに権限エラーの空状態を出し、Activities/Plans の操作はサーバの 403 の文言を残す。

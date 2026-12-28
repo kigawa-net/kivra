@@ -117,7 +117,13 @@ fun activityContextIdOf(route: Route): String? = when (route) {
 
 /**
  * Root Operation (親のいない Activity) の既定の選択先。`#/activities` の中央に置く画面を決める。
- * 複数あるときは名前→ID の順で最初の 1 つを選ぶ (サーバーの一覧順に依存しない)。
+ * 通常モードの一覧は選択中 User Activity の部分木だけなので、一覧に親が無い最上位の Activity
+ * (選択中 User Activity 自身) を Root として扱う。複数あるときは名前→ID の順で最初の 1 つを選ぶ
+ * (サーバーの一覧順に依存しない)。
  */
-fun rootActivityOf(activities: List<ApiHierarchyActivity>): ApiHierarchyActivity? =
-    activities.filter { it.parentId == null }.minWithOrNull(compareBy({ it.name }, { it.id }))
+fun rootActivityOf(activities: List<ApiHierarchyActivity>): ApiHierarchyActivity? {
+    val ids = activities.mapTo(HashSet()) { it.id }
+    return activities
+        .filter { it.parentId == null || it.parentId !in ids }
+        .minWithOrNull(compareBy({ it.name }, { it.id }))
+}

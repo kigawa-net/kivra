@@ -1,0 +1,664 @@
+package net.kigawa.kivra.routes
+
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import net.kigawa.kivra.auth.AssigneeAccess
+import net.kigawa.kivra.auth.AssigneeLookup
+import net.kigawa.kivra.auth.PermissionMode
+import net.kigawa.kivra.auth.PermissionService
+import net.kigawa.kivra.auth.Role
+import net.kigawa.kivra.auth.RolesDefault
+import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.resolveTaskApiIdentity
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityManager
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DependencyService
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.GrantService
+import net.kigawa.kivra.core.hierarchy.InMemoryActivityStore
+import net.kigawa.kivra.core.hierarchy.InMemoryArtifactStore
+import net.kigawa.kivra.core.hierarchy.InMemoryMessageStore
+import net.kigawa.kivra.core.hierarchy.InMemoryModificationStore
+import net.kigawa.kivra.core.hierarchy.MessageService
+import net.kigawa.kivra.core.hierarchy.ModificationApplier
+import net.kigawa.kivra.core.hierarchy.ModificationManager
+import net.kigawa.kivra.core.hierarchy.InMemoryBindingStore
+import net.kigawa.kivra.core.hierarchy.InMemoryOrderDependencyStore
+import net.kigawa.kivra.core.hierarchy.InMemoryOrderStore
+import net.kigawa.kivra.core.hierarchy.InMemoryTaskDependencyStore
+import net.kigawa.kivra.core.hierarchy.InMemoryTaskRunStore
+import net.kigawa.kivra.core.hierarchy.InMemoryTaskStore
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.OrderManager
+import net.kigawa.kivra.core.hierarchy.PermissionManager
+import net.kigawa.kivra.core.hierarchy.RevocationService
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
+import net.kigawa.kivra.core.hierarchy.TaskManager
+import net.kigawa.kivra.core.hierarchy.TaskRunManager
+import net.kigawa.kivra.core.plan.InMemoryPlanInvitationStore
+import net.kigawa.kivra.core.plan.InMemoryPlanRevisionStore
+import net.kigawa.kivra.core.plan.InMemoryPlanStore
+import net.kigawa.kivra.core.plan.InMemoryPlannerStore
+import net.kigawa.kivra.core.plan.InMemoryProjectStore
+import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.db.SelfDevAssigneeRepository
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
+
+private val opIdentity: TaskApiIdentity = resolveTaskApiIdentity(
+    mapOf("KIVRA_AUTH_MODE" to "oauth2-proxy", "KIVRA_RUNTIME_ENV" to "development"),
+)!!
+
+private const val ADMIN_OWNER = "operator@example.com"
+private const val OPERATOR_OWNER = "viewer@example.com"
+private const val ROOT_ID = "root-act"
+private const val USER_A = "user-a"
+private const val USER_B = "user-b"
+private const val CHILD_A = "child-a"
+private const val CHILD_B = "child-b"
+
+private fun activity(id: String, type: ActivityType, parent: String? = null, status: ActivityStatus = ActivityStatus.ACTIVE) = Activity(
+    id = ActivityId(id),
+    parentId = parent?.let(::ActivityId),
+    type = type,
+    name = id,
+    description = "",
+    operation = OperationDefinition(kind = "noop"),
+    domainBindPerms = setOf(DomainBindPerm(emptySet())),
+    scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+    revision = 0,
+    status = status,
+)
+
+private class MutableClock(private var now: Instant = Instant.parse("2026-12-27T00:00:00Z")) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+    override fun instant(): Instant = now
+    fun advance(duration: Duration) { now = now.plus(duration) }
+}
+
+private class Harness(
+    val activities: InMemoryActivityStore = InMemoryActivityStore(),
+    val orders: InMemoryOrderStore = InMemoryOrderStore(),
+    val tasks: InMemoryTaskStore = InMemoryTaskStore(),
+    val members: InMemoryUserActivityMemberStore = InMemoryUserActivityMemberStore(),
+    val grantsStore: InMemoryOperationModeGrantStore = InMemoryOperationModeGrantStore(),
+    val audit: InMemoryOperationAuditStore = InMemoryOperationAuditStore(),
+    val clock: MutableClock = MutableClock(),
+    val messages: MessageService = MessageService(InMemoryMessageStore()),
+    val modifications: ModificationManager = ModificationManager(InMemoryModificationStore()),
+) {
+    val operations = OperationContextService(
+        activities = activities,
+        orders = orders,
+        tasks = tasks,
+        userMembers = members,
+        grants = grantsStore,
+        audit = audit,
+        clock = clock,
+        privilegedTtl = Duration.ofMinutes(30),
+    )
+
+    init {
+        activities.put(activity(ROOT_ID, ActivityType.AI))
+        activities.put(activity(USER_A, ActivityType.USER, ROOT_ID))
+        activities.put(activity(USER_B, ActivityType.USER, ROOT_ID))
+        activities.put(activity(CHILD_A, ActivityType.AI, USER_A))
+        activities.put(activity(CHILD_B, ActivityType.AI, USER_B))
+        members.add(ActivityId(USER_A), ADMIN_OWNER, clock.instant())
+        members.add(ActivityId(CHILD_A), ADMIN_OWNER, clock.instant())
+        members.add(ActivityId(USER_B), OPERATOR_OWNER, clock.instant())
+    }
+}
+
+private fun headers(vararg pairs: Pair<String, String>): Headers = Headers.build {
+    pairs.forEach { (k, v) -> append(k, v) }
+}
+
+private fun enforceGuard(adminOwner: String = ADMIN_OWNER): PermissionGuard {
+    val lookup = object : AssigneeLookup {
+        override fun accessOf(ownerKey: String): AssigneeAccess? = when (ownerKey) {
+            adminOwner -> AssigneeAccess(Role.ADMIN, active = true, assigneeId = "assignee-admin")
+            OPERATOR_OWNER -> AssigneeAccess(Role.OPERATOR, active = true, assigneeId = "assignee-operator")
+            else -> null
+        }
+    }
+    return PermissionGuard(
+        PermissionService(
+            mode = PermissionMode.ENFORCE,
+            default = RolesDefault.OPERATOR,
+            aiPrincipal = null,
+            rootApprover = null,
+            assignees = lookup,
+        ),
+    )
+}
+
+class OperationContextTest {
+    @Test
+    fun `normal mode requires a linked active user activity`() {
+        val h = Harness()
+        val guard = enforceGuard()
+        val ok = h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        )
+        assertTrue(ok is OperationResolution.Ok)
+        assertEquals(OperationMode.NORMAL, ok.context.mode)
+        assertEquals(USER_A, ok.context.actingActivity?.id?.value)
+
+        val missing = h.operations.resolve(ADMIN_OWNER, guard, headers(OPERATION_MODE_HEADER to "normal"))
+        assertEquals(OperationResolution.Denied(HttpStatusCode.Forbidden, "acting_required"), missing)
+
+        // 認証ユーザーは ADMIN でも、対応付けの無い User Activity / 別ユーザーの Activity を騙れない。
+        val unlinked = h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_B),
+        )
+        assertEquals(OperationResolution.Denied(HttpStatusCode.Forbidden, "acting_forbidden"), unlinked)
+
+        h.activities.put(activity(CHILD_A, ActivityType.AI, USER_A))
+        val notUser = h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to CHILD_A),
+        )
+        assertEquals(OperationResolution.Denied(HttpStatusCode.Forbidden, "acting_forbidden"), notUser)
+
+        val bad = h.operations.resolve(ADMIN_OWNER, guard, headers(OPERATION_MODE_HEADER to "root"))
+        assertEquals(OperationResolution.Denied(HttpStatusCode.BadRequest, "invalid_operation_mode"), bad)
+
+        // ENFORCE ではヘッダ無しも通常モードで、主体が無いので fail-closed。
+        val noHeader = h.operations.resolve(ADMIN_OWNER, guard, Headers.Empty)
+        assertEquals(OperationResolution.Denied(HttpStatusCode.Forbidden, "acting_required"), noHeader)
+    }
+
+    @Test
+    fun `privileged grant is short lived bound to principal and revocable`() {
+        val h = Harness()
+        val guard = enforceGuard()
+        val issued = h.operations.issuePrivileged(ADMIN_OWNER)
+        assertTrue(issued.token.length >= 32)
+        assertFalse(issued.toString().contains(issued.token))
+        // 保存するのはハッシュだけ。
+        assertNotNull(h.grantsStore.find(sha256Hex(issued.token)))
+        assertNull(h.grantsStore.find(issued.token))
+
+        val modeHeaders = headers(
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to issued.token,
+        )
+        val ok = h.operations.resolve(ADMIN_OWNER, guard, modeHeaders)
+        assertTrue(ok is OperationResolution.Ok)
+        assertEquals(OperationMode.PRIVILEGED, ok.context.mode)
+        assertNull(ok.context.actingActivity, "特権モードは User Activity を偽装しない")
+
+        // 別の認証ユーザーは使えない。
+        val other = h.operations.resolve(OPERATOR_OWNER, guard, modeHeaders)
+        assertEquals(OperationResolution.Denied(HttpStatusCode.Forbidden, "privileged_token_invalid"), other)
+
+        // PRIVILEGED_MODE を持たない利用者はトークンがあっても開始・利用できない。
+        val operatorIssued = h.operations.issuePrivileged(OPERATOR_OWNER)
+        val operatorHeaders = headers(
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to operatorIssued.token,
+        )
+        assertEquals(
+            OperationResolution.Denied(HttpStatusCode.Forbidden, "privileged_forbidden"),
+            h.operations.resolve(OPERATOR_OWNER, guard, operatorHeaders),
+        )
+        assertFalse(h.operations.canStartPrivileged(OPERATOR_OWNER, guard))
+
+        // 終了で失効。
+        assertEquals(1, h.operations.stopPrivileged(ADMIN_OWNER, issued.token))
+        assertEquals(
+            OperationResolution.Denied(HttpStatusCode.Forbidden, "privileged_token_invalid"),
+            h.operations.resolve(ADMIN_OWNER, guard, modeHeaders),
+        )
+
+        // 期限切れ。
+        val second = h.operations.issuePrivileged(ADMIN_OWNER)
+        h.clock.advance(Duration.ofMinutes(31))
+        assertEquals(
+            OperationResolution.Denied(HttpStatusCode.Forbidden, "privileged_token_invalid"),
+            h.operations.resolve(
+                ADMIN_OWNER,
+                guard,
+                headers(OPERATION_MODE_HEADER to "privileged", OPERATION_PRIVILEGED_TOKEN_HEADER to second.token),
+            ),
+        )
+
+        // ログアウト等の全失効。
+        val third = h.operations.issuePrivileged(ADMIN_OWNER)
+        assertTrue(h.operations.revokeAllPrivileged(ADMIN_OWNER) >= 1)
+        assertEquals(
+            OperationResolution.Denied(HttpStatusCode.Forbidden, "privileged_token_invalid"),
+            h.operations.resolve(
+                ADMIN_OWNER,
+                guard,
+                headers(OPERATION_MODE_HEADER to "privileged", OPERATION_PRIVILEGED_TOKEN_HEADER to third.token),
+            ),
+        )
+    }
+
+    @Test
+    fun `normal scope is the subtree of the selected user activity`() {
+        val h = Harness()
+        val guard = enforceGuard()
+        val resolved = h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        ) as OperationResolution.Ok
+        val scope = h.operations.scope(resolved.context)
+        assertTrue(scope.allowsActivity(ActivityId(USER_A)))
+        assertTrue(scope.allowsActivity(ActivityId(CHILD_A)))
+        assertFalse(scope.allowsActivity(ActivityId(ROOT_ID)))
+        assertFalse(scope.allowsActivity(ActivityId(USER_B)))
+        assertFalse(scope.allowsActivity(ActivityId(CHILD_B)))
+        assertFalse(scope.fullAccess)
+
+        // delegated user-b は user-a の配下を見られない。
+        val b = h.operations.resolve(
+            OPERATOR_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_B),
+        ) as OperationResolution.Ok
+        val scopeB = h.operations.scope(b.context)
+        assertTrue(scopeB.allowsActivity(ActivityId(CHILD_B)))
+        assertFalse(scopeB.allowsActivity(ActivityId(USER_A)))
+
+        // privileged は全対象。
+        val grant = h.operations.issuePrivileged(ADMIN_OWNER)
+        val privileged = h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "privileged", OPERATION_PRIVILEGED_TOKEN_HEADER to grant.token),
+        ) as OperationResolution.Ok
+        val full = h.operations.scope(privileged.context)
+        assertTrue(full.fullAccess)
+        assertTrue(full.allowsActivity(ActivityId(CHILD_B)))
+    }
+
+    @Test
+    fun `audit records actor mode acting activity and target separately`() {
+        val h = Harness()
+        val guard = enforceGuard()
+        val normal = (h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        ) as OperationResolution.Ok).context
+        h.operations.logAudit(normal, "HIERARCHY_ACTIVITY_CREATE", "ACTIVITY/new", "201")
+        val grant = h.operations.issuePrivileged(ADMIN_OWNER)
+        val privileged = (h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "privileged", OPERATION_PRIVILEGED_TOKEN_HEADER to grant.token),
+        ) as OperationResolution.Ok).context
+        h.operations.logAudit(privileged, "HIERARCHY_ACTIVITY_CREATE", "ACTIVITY/other", "201")
+
+        val events = h.audit.all()
+        assertEquals(2, events.size)
+        val expectedRef = SelfDevAssigneeRepository.actorRef(ADMIN_OWNER)
+        val n = events[0]
+        assertEquals(expectedRef, n.actorRef)
+        assertEquals(12, n.actorRef.length)
+        assertEquals("NORMAL", n.mode)
+        assertEquals(USER_A, n.actingActivityId)
+        assertEquals("ACTIVITY/new", n.target)
+        val p = events[1]
+        assertEquals(expectedRef, p.actorRef)
+        assertEquals("PRIVILEGED", p.mode)
+        assertNull(p.actingActivityId)
+        assertEquals("ACTIVITY/other", p.target)
+        // 生の owner key / トークンは監査に入らない。
+        assertFalse(events.any { it.detail?.contains(ADMIN_OWNER) == true || it.actingActivityId == grant.token })
+    }
+
+    private fun ApplicationTestBuilder.setUpRoutes(h: Harness, guard: PermissionGuard) {
+        val bindings = InMemoryBindingStore()
+        val permissions = PermissionManager(bindings)
+        val revocations = RevocationService(permissions, h.activities, h.orders, h.tasks)
+        application {
+            install(ContentNegotiation) { json() }
+            install(OperationAuditPlugin)
+            routing {
+                configureHierarchyRoutes(
+                    ActivityManager(h.activities, bindings),
+                    OrderManager(h.activities, h.orders, bindings),
+                    TaskManager(h.orders, h.tasks, bindings),
+                    DependencyService(h.orders, h.tasks, InMemoryOrderDependencyStore(), InMemoryTaskDependencyStore()),
+                    opIdentity,
+                    guard = guard,
+                    permissions = permissions,
+                    revocations = revocations,
+                    grants = GrantService(h.activities, h.orders, h.tasks, bindings),
+                    taskRuns = TaskRunManager(h.tasks, InMemoryTaskRunStore(), InMemoryArtifactStore()),
+                    operations = h.operations,
+                )
+                configureHierarchyCommsRoutes(
+                    h.activities,
+                    h.orders,
+                    h.tasks,
+                    h.messages,
+                    h.modifications,
+                    ModificationApplier(h.activities, h.orders, h.modifications, h.tasks),
+                    opIdentity,
+                    guard,
+                    operations = h.operations,
+                )
+                configureOperationContextRoutes(h.operations, opIdentity, guard)
+            }
+        }
+    }
+
+    private suspend fun HttpResponse.jsonObject(): kotlinx.serialization.json.JsonObject =
+        Json.parseToJsonElement(bodyAsText()).jsonObject
+
+    @Test
+    fun `routes enforce normal scope privileged override and audit`() = testApplication {
+        val h = Harness()
+        setUpRoutes(h, enforceGuard())
+
+        // ENFORCE の既定は通常モード。ヘッダ無しは fail-closed。
+        val noContext = client.post("/api/hierarchy/activities") {
+            header("X-Auth-Request-Email", ADMIN_OWNER)
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"x","type":"AI","parentId":"$USER_A"}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, noContext.status)
+        assertTrue(noContext.bodyAsText().contains("acting_required"))
+
+        val normalHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "normal",
+            OPERATION_ACTING_HEADER to USER_A,
+        )
+        val created = client.post("/api/hierarchy/activities") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"normal-child","type":"AI","parentId":"$USER_A"}""")
+        }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val createdId = created.jsonObject().getValue("id").jsonPrimitive.content
+
+        // 通常モードの一覧は選択中 User Activity の配下だけ (root / user-b / child-b は見えない)。
+        val list = client.get("/api/hierarchy/activities") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, list.status)
+        val ids = Json.parseToJsonElement(list.bodyAsText()).let { element ->
+            (element as kotlinx.serialization.json.JsonArray).map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        }
+        assertTrue(USER_A in ids && CHILD_A in ids && createdId in ids)
+        assertFalse(ROOT_ID in ids || USER_B in ids || CHILD_B in ids)
+
+        // 範囲外の直接参照・変更・作成は 403。
+        val outside = client.get("/api/hierarchy/activities/$USER_B") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.Forbidden, outside.status)
+        val outsideCreate = client.post("/api/hierarchy/activities") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"bad","type":"AI","parentId":"$USER_B"}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, outsideCreate.status)
+        assertTrue(outsideCreate.bodyAsText().contains("FORBIDDEN_SCOPE"))
+
+        // 特権モードの開始は PRIVILEGED_MODE を持つ ADMIN のみ。
+        val operatorStart = client.post("/api/operation-context/privileged/start") {
+            header("X-Auth-Request-Email", OPERATOR_OWNER)
+        }
+        assertEquals(HttpStatusCode.Forbidden, operatorStart.status)
+
+        val started = client.post("/api/operation-context/privileged/start") {
+            header("X-Auth-Request-Email", ADMIN_OWNER)
+        }
+        assertEquals(HttpStatusCode.OK, started.status)
+        assertTrue(started.headers[HttpHeaders.CacheControl].orEmpty().contains("no-store"))
+        val grant = started.jsonObject()
+        val token = grant.getValue("token").jsonPrimitive.content
+        assertTrue(grant.getValue("expiresInSeconds").jsonPrimitive.content.toLong() > 0)
+
+        val privilegedHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to token,
+        )
+        // 特権はユーザーの対応付けや通常の対象範囲に縛られない (User Activity を偽装しない)。
+        val privilegedCreate = client.post("/api/hierarchy/activities") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"privileged-child","type":"AI","parentId":"$USER_B"}""")
+        }
+        assertEquals(HttpStatusCode.Created, privilegedCreate.status)
+        val privilegedList = client.get("/api/hierarchy/activities") { privilegedHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, privilegedList.status)
+        assertTrue(privilegedList.bodyAsText().contains(CHILD_B))
+        assertTrue(privilegedList.bodyAsText().contains(ROOT_ID))
+
+        // 終了後は特権トークンが無効になる。
+        val stopped = client.post("/api/operation-context/privileged/stop") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+        }
+        assertEquals(HttpStatusCode.NoContent, stopped.status)
+        val afterStop = client.get("/api/hierarchy/activities") { privilegedHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.Forbidden, afterStop.status)
+
+        // 監査: 認証ユーザー・モード・操作主体・対象を区別し、生の owner key は残さない。
+        val events = h.audit.all()
+        val actor = SelfDevAssigneeRepository.actorRef(ADMIN_OWNER)
+        val normalEvent = events.firstOrNull { it.action == "POST /api/hierarchy/activities" && it.mode == "NORMAL" && it.result == "201" }
+        assertNotNull(normalEvent, "events=$events")
+        assertEquals(actor, normalEvent.actorRef)
+        assertEquals(USER_A, normalEvent.actingActivityId)
+        val privilegedEvent = events.firstOrNull { it.action == "POST /api/hierarchy/activities" && it.mode == "PRIVILEGED" && it.result == "201" }
+        assertNotNull(privilegedEvent)
+        assertEquals(actor, privilegedEvent.actorRef)
+        assertNull(privilegedEvent.actingActivityId)
+        assertTrue(events.any { it.action == "PRIVILEGED_MODE_START" && it.mode == "PRIVILEGED" })
+        assertTrue(events.any { it.action == "PRIVILEGED_MODE_STOP" && it.action == "PRIVILEGED_MODE_STOP" })
+        assertFalse(events.any { it.actorRef == ADMIN_OWNER || (it.detail?.contains(ADMIN_OWNER) == true) })
+    }
+
+    @Test
+    fun `plan routes use selected user activity in normal mode and privileged overrides`() = testApplication {
+        val h = Harness()
+        val guard = enforceGuard()
+        val projects = InMemoryProjectStore()
+        val plans = PlanManager(
+            plans = InMemoryPlanStore(),
+            planners = InMemoryPlannerStore(),
+            invitations = InMemoryPlanInvitationStore(),
+            revisions = InMemoryPlanRevisionStore(),
+            projects = projects,
+            activities = h.activities,
+        )
+        application {
+            install(ContentNegotiation) { json() }
+            routing { configurePlanRoutes(plans, projects, h.activities, opIdentity, guard, h.operations) }
+        }
+        val normalHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "normal",
+            OPERATION_ACTING_HEADER to USER_A,
+        )
+        val created = client.post("/api/plans") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"type":"CREATE","createdBy":"$USER_A","name":"A plan","description":""}""")
+        }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val planId = created.jsonObject().getValue("id").jsonPrimitive.content
+
+        // 選択中 User Activity 以外を名乗る Plan 作成は拒否。
+        val mismatch = client.post("/api/plans") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"type":"CREATE","createdBy":"$USER_B","name":"B plan","description":""}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, mismatch.status)
+        assertTrue(mismatch.bodyAsText().contains("ACTING_MISMATCH"))
+
+        // 参加していない Plan は通常モードで見えない (ADMIN の認証でも)。
+        val otherPlan = client.post("/api/plans") {
+            header("X-Auth-Request-Email", OPERATOR_OWNER)
+            header(OPERATION_MODE_HEADER, "normal")
+            header(OPERATION_ACTING_HEADER, USER_B)
+            contentType(ContentType.Application.Json)
+            setBody("""{"type":"CREATE","createdBy":"$USER_B","name":"B plan","description":""}""")
+        }
+        assertEquals(HttpStatusCode.Created, otherPlan.status)
+        val otherId = otherPlan.jsonObject().getValue("id").jsonPrimitive.content
+        val hidden = client.get("/api/plans/$otherId") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.Forbidden, hidden.status)
+
+        // 通常モードの招待は選択中 User Activity の配下だけ。範囲外の USER_B は拒否する。
+        val insideInvite = client.post("/api/plans/$planId/invitations") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"activityId":"$CHILD_A"}""")
+        }
+        assertEquals(HttpStatusCode.Created, insideInvite.status)
+        val forbiddenInvite = client.post("/api/plans/$planId/invitations") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"activityId":"$USER_B"}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, forbiddenInvite.status)
+        assertTrue(forbiddenInvite.bodyAsText().contains("forbidden_scope"))
+
+        // 特権モードは任意の Plan を作成・閲覧・招待できる。
+        val token = h.operations.issuePrivileged(ADMIN_OWNER).token
+        val privilegedHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to token,
+        )
+        val visible = client.get("/api/plans/$otherId") { privilegedHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, visible.status)
+        val privilegedCreate = client.post("/api/plans") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"type":"CREATE","createdBy":"$USER_B","name":"B2 plan","description":""}""")
+        }
+        assertEquals(HttpStatusCode.Created, privilegedCreate.status)
+        val privilegedInvite = client.post("/api/plans/$planId/invitations") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"activityId":"$USER_B"}""")
+        }
+        assertEquals(HttpStatusCode.Created, privilegedInvite.status)
+        assertTrue(planId.isNotBlank())
+    }
+    @Test
+    fun `normal mode cannot approve a boundary modification with an out of scope approver`() = testApplication {
+        val h = Harness()
+        setUpRoutes(h, enforceGuard())
+        val normalHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "normal",
+            OPERATION_ACTING_HEADER to USER_A,
+        )
+        // 選択中 User Activity 自身の改変要求。承認者は親 Root (通常モードの範囲外)。
+        val requested = client.post("/api/hierarchy/modifications") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"targetKind":"ACTIVITY","targetId":"$USER_A","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"name","newValue":"renamed","reason":"test"}""")
+        }
+        assertEquals(HttpStatusCode.Created, requested.status)
+        val requestId = requested.jsonObject().getValue("id").jsonPrimitive.content
+        val boundary = client.post("/api/hierarchy/modifications/$requestId/decide") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"approverKind":"ACTIVITY","approverId":"$ROOT_ID","approved":true}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, boundary.status)
+        assertTrue(boundary.bodyAsText().contains("FORBIDDEN_SCOPE"))
+
+        // 範囲内の子 Activity の改変は、範囲内の親 User Activity を承認者として通る。
+        val childRequested = client.post("/api/hierarchy/modifications") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"targetKind":"ACTIVITY","targetId":"$CHILD_A","expectedRevision":0,"modificationKind":"UPDATE","targetPath":"name","newValue":"child-renamed","reason":"test"}""")
+        }
+        assertEquals(HttpStatusCode.Created, childRequested.status)
+        val childRequestId = childRequested.jsonObject().getValue("id").jsonPrimitive.content
+        val inside = client.post("/api/hierarchy/modifications/$childRequestId/decide") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"approverKind":"ACTIVITY","approverId":"$USER_A","approved":true}""")
+        }
+        assertEquals(HttpStatusCode.OK, inside.status)
+
+        // 特権モードだけが境界の承認者一致・範囲を管理操作として上書きできる。
+        val token = h.operations.issuePrivileged(ADMIN_OWNER).token
+        val privileged = client.post("/api/hierarchy/modifications/$requestId/decide") {
+            header("X-Auth-Request-Email", ADMIN_OWNER)
+            header(OPERATION_MODE_HEADER, "privileged")
+            header(OPERATION_PRIVILEGED_TOKEN_HEADER, token)
+            contentType(ContentType.Application.Json)
+            setBody("""{"approverKind":"ACTIVITY","approverId":"$ROOT_ID","approved":true}""")
+        }
+        assertEquals(HttpStatusCode.OK, privileged.status)
+    }
+
+    @Test
+    fun `privileged start requires the effective permission in shadow mode`() = testApplication {
+        val h = Harness()
+        val guard = PermissionGuard(
+            PermissionService(
+                mode = PermissionMode.SHADOW,
+                default = RolesDefault.OPERATOR,
+                aiPrincipal = null,
+                rootApprover = null,
+                assignees = object : AssigneeLookup {
+                    override fun accessOf(ownerKey: String): AssigneeAccess? = null
+                },
+            ),
+        )
+        application {
+            install(ContentNegotiation) { json() }
+            routing { configureOperationContextRoutes(h.operations, opIdentity, guard) }
+        }
+        val started = client.post("/api/operation-context/privileged/start") {
+            header("X-Auth-Request-Email", ADMIN_OWNER)
+        }
+        // SHADOW の legacy 権限ではなく、トークン利用時と同じ実効権限で判定する。
+        assertEquals(HttpStatusCode.Forbidden, started.status)
+        assertTrue(h.audit.all().none { it.action == "PRIVILEGED_MODE_START" })
+    }
+}

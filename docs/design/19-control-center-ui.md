@@ -97,6 +97,23 @@ Order / Task の木表示 (`hierarchyOrderTreeRows` / `hierarchyTaskTreeRows`)�
 実ブラウザ確認 (2026-12-25): `#/activities` を PC 1280×800 とスマホ 360×800 で開き、既定が Root の
 Activity 詳細であること、「全体グラフ」チップで従来の Graph 画面に戻ること、横方向の溢れ 0・ページ例外 0 を確認。
 
+実装済み (2026-12-28、確定設計との画面照合):
+- `#/activities` の Root は一覧に親が無い最上位 Activity とする。通常モードの一覧は選択中 User Activity の部分木なので、
+  選択中 User Activity 自身が Root として同じ 8 タブの Activity 詳細で開く (全体グラフへはチップで切替)。Root 詳細の Overview に
+  サーバが範囲を絞った承認待ちキューを出す。
+- 詳細の Activities / Orders / Messages / Modifications、Task の Runs / Tasks / Messages / Modifications では、作成・送信・改変・
+  Run 開始の操作を一覧が空でも常に出す (`LoadedList` の `header`)。一覧が空のとき操作が消えて詰まらない。
+- 最上位 (parentId = null) の Activity 作成は通常モードの配下スコープ外のため、全体グラフ / Project の Activity 画面では
+  特権モード中だけ出す。通常モードでは選択中 User Activity の詳細から子として作成する。
+- 計画一覧 (`#/plans`) は、通常モードでまだ参加していない PENDING 招待も `GET /api/invitations?activityId=` から補って
+  「招待待ちの計画」行として出し、「招待に応える」を開ける (計画本体が読めない場合も Plan ID と招待 ID を表示)。
+  Plan 詳細の Invitations タブに招待の取消ボタンを追加した。
+- 改変要求詳細はサーバが解決した承認者 (`m.approver`) を表示して送信し、状態に合う操作だけを出す
+  (REQUESTED: 承認/却下、APPROVED: 適用、それ以外: 操作なし)。Task 詳細にも Modifications タブを追加した。
+- 特権モードを開始ボタンは `/api/selfdev/me` の実効権限に `PRIVILEGED_MODE` が含まれるときだけ出す
+  (OFF/SHADOW でも `can()` が常に true になる規則を流用しない)。
+- 操作コンテキスト (通常の User Activity / 特権) の切替時は Activity Tree も前の木を残さず読み直す。
+
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 
 - **トップレベルは Root Operation (最上位 Activity の Operation とその階層) と独立した Plans のみ**。
@@ -229,7 +246,7 @@ URL 追加案 (hash、16 §3 の流儀):
 
 | Phase | 内容 | 主なファイル |
 |---|---|---|
-| 1 Workspace Shell | Title/Activity/Explorer/Inspector/Bottom/Status、タブ、Identity Selector（表示専用） | `WorkspaceShellRules.kt`、`App.kt` |
+| 1 Workspace Shell | Title/Activity/Explorer/Inspector/Bottom/Status、タブ、Identity Selector（V87 で User Activity 選択 + 特権モードへ実体化） | `WorkspaceShellRules.kt`、`App.kt` |
 | 2 Entity 管理 | 詳細の Overview タブ、Inspector のエンティティ結線 | `EntityOverviewRules.kt`、`HierarchyScreens.kt` |
 | 3 Communication | Messages ワークスペース（`#/messages`、受信/会話/送信、受領） | `MessageRules.kt`、`MessagesScreen.kt`、`Navigation.kt` |
 | 4 Governance | 権限マトリクス表示＋失効、改変の差分・Revision 一致・承認キュー強化 | `GovernanceRules.kt` |
@@ -326,3 +343,18 @@ Wasm ビルド (`:kivra-compose-ui:compileKotlinWasmJs`) と UI jvmTest を実�
   - Order 詳細の「戻る」で `#/activities/<aid>`、Task 詳細の「戻る」で `#/activities/<aid>/orders/<oid>` へ遷移することを確認。
   - 320×568・480×800・横向き 844×390、および 390×844 ↔ 844×390 のビューポート変更で、すべて横方向の溢れ 0・ページ例外 0 を確認。
 - ソフトキーボード表示の実機確認と実機タッチの感覚確認は未実施 (`imePadding()` の実装のみ)。
+
+### 9.3 操作主体 (User Activity) と特権モード (V87, 2026-12-27)
+
+- **既定は通常モード**。ヘッダに「通常モード / 特権モード」の状態と、対応付け済み User Activity だけを候補にした「操作:」切替を出す。
+  認証ユーザー自身 (Operator) は候補にしない。候補が空なら「操作できる User Activity がありません」を表示し、操作はサーバ側で
+  403 になる (UI だけで権限を作らない)。
+- 通常モードは選択した User Activity の配下だけを扱う。切替時は全画面を読み直し (`refreshCount`)、詳細画面は
+  `safeRouteOnContextChange` で安全な Activities 一覧へ移す。活動一覧・計画一覧はその場で新しい主体の内容だけを表示する。
+- `PRIVILEGED_MODE` を持つ利用者 (ENFORCE では ADMIN) には「特権モードを開始」を出す。特権中は PC・スマホ共通で
+  常設の目立つ警告バナー (認証ユーザーの管理操作であり User Activity のなりすましではない) と「特権モードを終了」ボタンを出し、
+  ヘッダの操作主体切替は隠す (なりすましを選ばせない)。終了時も一覧へ読み直す。
+- 特権の期限切れ・サーバの拒否・セッション切れ・ログアウトではトークンと選択を破棄して通常モードへ戻る。トークンはメモリのみに保持する。
+- Plan 画面: 通常モードでは選択中 User Activity を `createdBy` / Planner として扱い、作成フォームの Activity を固定する。
+  招待の応答・離脱・Revision 提案・議論送信は `actingMatches` とサーバの主体一致で判定する。特権中は管理操作として
+  `actingMatches` を許可するが、サーバは User Activity を偽装しない。

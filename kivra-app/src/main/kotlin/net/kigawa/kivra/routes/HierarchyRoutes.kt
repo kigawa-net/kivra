@@ -232,6 +232,8 @@ internal fun Route.configureHierarchyRoutes(
      * 指示を送るのに使う。未配線 (既定) では状態遷移のみ (連携は別途)。
      */
     stops: HierarchyRunStopService? = null,
+    /** 操作コンテキスト (V87)。Application が配線する。未配線 (既定) は従来の全対象アクセス。 */
+    operations: OperationContextService? = null,
 ) {
     get("/api/hierarchy/activities") {
         val principal = identity.principal(call.request.headers)
@@ -243,6 +245,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val parentId = call.request.queryParameters["parentId"]?.let {
             if (!HIERARCHY_ID_SHAPE.matches(it)) {
                 call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid parentId"))
@@ -266,7 +269,8 @@ internal fun Route.configureHierarchyRoutes(
                 else activities.ofProject(projectId)
             else -> activities.all()
         }
-        call.respond(HttpStatusCode.OK, rows.map { it.toJson() })
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsActivity(it.id) } } ?: rows
+        call.respond(HttpStatusCode.OK, scopedRows.map { it.toJson() })
     }
 
     post("/api/hierarchy/activities") {
@@ -279,6 +283,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<HierarchyCreateActivityRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
@@ -309,6 +314,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.NotFound, HierarchyApiError("parent not found"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(body.parentId) }) return@post
         // projectId の解決: 明示があればそれ、無ければ親から継承。プロジェクトに属する
         // 親と異なる明示は木の一貫性違反 (無所属の親の子は新規に名乗れる)。
         val projectId = body.projectId ?: parent?.projectId
@@ -360,7 +366,10 @@ internal fun Route.configureHierarchyRoutes(
             projectId = projectId,
         )
         when (val decision = activities.create(activity)) {
-            is Decision.Allowed -> call.respond(HttpStatusCode.Created, HierarchyCreateResponse(activity.id.value))
+            is Decision.Allowed -> {
+                if (type == ActivityType.USER) operations?.addUserMember(activity.id, principal)
+                call.respond(HttpStatusCode.Created, HierarchyCreateResponse(activity.id.value))
+            }
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyApiError(decision.reason.name.lowercase()))
         }
     }
@@ -375,6 +384,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -398,6 +409,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -420,6 +433,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -446,6 +461,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@patch
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@patch
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@patch
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -507,6 +524,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -537,6 +556,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@patch
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@patch
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@patch
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -611,6 +632,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -653,6 +676,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val activityId = call.request.queryParameters["activityId"]?.let {
             if (!HIERARCHY_ID_SHAPE.matches(it)) {
                 call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid activityId"))
@@ -661,7 +685,8 @@ internal fun Route.configureHierarchyRoutes(
             ActivityId(it)
         }
         val rows = if (activityId == null) orders.all() else orders.ofActivity(activityId)
-        call.respond(HttpStatusCode.OK, rows.map { it.toJson() })
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsOrder(it) } } ?: rows
+        call.respond(HttpStatusCode.OK, scopedRows.map { it.toJson() })
     }
 
     post("/api/hierarchy/orders") {
@@ -674,6 +699,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<HierarchyCreateOrderRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
@@ -689,6 +715,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(body.activityId) && (body.parentOrderId == null || it.allowsOrderRaw(body.parentOrderId)) }) return@post
         val domainBinds = body.domainBinds?.toBinds<DomainBindPerm> { DomainBindPerm(it) }
         val scopedBinds = body.scopedBinds?.toBinds<ScopedBindPerm> { ScopedBindPerm(it) }
         if ((body.domainBinds != null && domainBinds == null) || (body.scopedBinds != null && scopedBinds == null)) {
@@ -738,6 +765,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -761,6 +790,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@patch
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@patch
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@patch
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -835,6 +866,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -877,6 +910,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -899,6 +934,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -925,6 +962,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val orderId = call.request.queryParameters["orderId"]?.let {
             if (!HIERARCHY_ID_SHAPE.matches(it)) {
                 call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid orderId"))
@@ -933,7 +971,8 @@ internal fun Route.configureHierarchyRoutes(
             OrderId(it)
         }
         val rows = if (orderId == null) tasks.all() else tasks.ofOrder(orderId)
-        call.respond(HttpStatusCode.OK, rows.map { it.toJson() })
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsTask(it) } } ?: rows
+        call.respond(HttpStatusCode.OK, scopedRows.map { it.toJson() })
     }
 
     post("/api/hierarchy/tasks") {
@@ -946,6 +985,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<HierarchyCreateTaskRequest>() }.getOrNull()
         if (body == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
@@ -961,6 +1001,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(body.orderId) && (body.parentTaskId == null || it.allowsTaskRaw(body.parentTaskId)) }) return@post
         val execPerms = body.execPerms?.toExecPerms()
         if (body.execPerms != null && execPerms == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid exec_perms"))
@@ -1007,6 +1048,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1030,6 +1073,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@patch
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@patch
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@patch
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1104,6 +1149,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1146,6 +1193,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1168,6 +1217,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1194,6 +1245,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1220,6 +1273,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1248,6 +1303,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsOrderRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1279,6 +1336,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1305,6 +1364,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1333,6 +1394,8 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@delete
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -1364,6 +1427,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val granter = parseEntityRef(
             call.request.queryParameters["granterKind"].orEmpty(),
             call.request.queryParameters["granterId"].orEmpty(),
@@ -1376,6 +1440,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid entity"))
             return@get
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(granter) && it.allowsEntity(target) }) return@get
         // 失効影響のプレビュー (変更しない)。実際の失効は DELETE /api/hierarchy/bindings。
         val preview = revocations.preview(granter, target)
         call.respond(
@@ -1404,6 +1469,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val body = runCatching { call.receive<HierarchyGrantRequest>() }.getOrNull()
         val granter = body?.let { parseEntityRef(it.granter.kind, it.granter.id) }
         val target = body?.let { parseEntityRef(it.target.kind, it.target.id) }
@@ -1411,6 +1477,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
             return@post
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(granter) && it.allowsEntity(target) }) return@post
         val assignment = body.assignment?.let {
             try {
                 BindAssignment.valueOf(it)
@@ -1447,6 +1514,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
             return@delete
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@delete
         val body = runCatching { call.receive<HierarchyRevokeRequest>() }.getOrNull()
         val granter = body?.let { parseEntityRef(it.granter.kind, it.granter.id) }
         val target = body?.let { parseEntityRef(it.target.kind, it.target.id) }
@@ -1454,6 +1522,7 @@ internal fun Route.configureHierarchyRoutes(
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
             return@delete
         }
+        if (!call.scopeAllows(operations, operation) { it.allowsEntity(granter) && it.allowsEntity(target) }) return@delete
         val result = revocations.revoke(granter, target)
         if (result.revoked.isEmpty()) {
             call.respond(HttpStatusCode.NotFound, HierarchyApiError("binding not found"))

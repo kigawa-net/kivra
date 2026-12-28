@@ -55,6 +55,12 @@ enum class Permission {
 
     /** Approve or reject a Task request (ADR 0025). The requester must still differ from the decider. ADMIN and APPROVER hold it. */
     REQUEST_DECIDE,
+
+    /**
+     * 特権モードを開始する権限 (V87)。ADMIN のみが持ち、開始のたびにサーバが発行する短期トークンで有効になる。
+     * 通常モードでは持っていても階層・Plan の操作は選択した User Activity の範囲に限る (グローバル管理者でも全操作可にはしない)。
+     */
+    PRIVILEGED_MODE,
 }
 
 private val OPERATOR_PERMISSIONS = setOf(
@@ -69,9 +75,12 @@ private val OPERATOR_PERMISSIONS = setOf(
     Permission.REQUEST_SUBMIT,
 )
 
+/** OFF / SHADOW の旧来の管理者は特権開始もできる (ENFORCE では ADMIN のみ)。 */
+private val LEGACY_ADMIN_PERMISSIONS = OPERATOR_PERMISSIONS + Permission.PRIVILEGED_MODE
+
 /** The fixed table. The database holds only assignees, roles and bindings, never this. */
 val ROLE_PERMISSIONS: Map<Role, Set<Permission>> = mapOf(
-    Role.ADMIN to (OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.ASSIGNEE_MANAGE + Permission.REQUEST_DECIDE),
+    Role.ADMIN to (OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.ASSIGNEE_MANAGE + Permission.REQUEST_DECIDE + Permission.PRIVILEGED_MODE),
     Role.OPERATOR to OPERATOR_PERMISSIONS,
     Role.APPROVER to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.STOP_DECIDE, Permission.REQUEST_DECIDE),
     Role.AI to setOf(Permission.READ, Permission.STOP_REQUEST, Permission.SPEND_START, Permission.REQUEST_SUBMIT),
@@ -223,10 +232,10 @@ class PermissionService(
         ownerKey == rootApprover ->
             PrincipalAccess(
                 Role.OPERATOR,
-                OPERATOR_PERMISSIONS + Permission.STOP_DECIDE + Permission.REQUEST_DECIDE,
+                LEGACY_ADMIN_PERMISSIONS + Permission.STOP_DECIDE + Permission.REQUEST_DECIDE,
                 AccessSource.LEGACY_DEFAULT,
             )
-        else -> PrincipalAccess(Role.OPERATOR, OPERATOR_PERMISSIONS, AccessSource.LEGACY_DEFAULT)
+        else -> PrincipalAccess(Role.OPERATOR, LEGACY_ADMIN_PERMISSIONS, AccessSource.LEGACY_DEFAULT)
     }
 
     /**

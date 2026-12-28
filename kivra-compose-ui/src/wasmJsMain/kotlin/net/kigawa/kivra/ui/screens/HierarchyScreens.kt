@@ -70,6 +70,7 @@ import net.kigawa.kivra.ui.executorCostTotalRows
 import net.kigawa.kivra.ui.EXECUTOR_COST_LIMIT_NOTE
 import net.kigawa.kivra.ui.layoutActivityTree
 import net.kigawa.kivra.ui.api.ApiClient
+import net.kigawa.kivra.ui.api.ApiOperationContext
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiHierarchyBinding
 import net.kigawa.kivra.ui.api.ApiHierarchyBudgetOverview
@@ -88,7 +89,8 @@ import net.kigawa.kivra.ui.api.ApiHierarchyTask
 fun ProjectActivitiesScreen(projectId: String, onNavigate: (Route) -> Unit) {
     var reload by remember(projectId) { mutableStateOf(0) }
     val loaded = rememberLoad<List<ApiHierarchyActivity>>(projectId to reload) { ApiClient.getHierarchyActivities(projectId = projectId) }
-    val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
+    // 最上位 (parentId = null) の Activity 作成は通常モードの配下スコープ外なので、特権モードでだけ出す。
+    val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER) && ApiOperationContext.isPrivileged
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SelectableText("Activity", style = MaterialTheme.typography.headlineSmall)
         SelectableText(
@@ -136,7 +138,8 @@ fun ActivitiesScreen(onNavigate: (Route) -> Unit) {
         }
         if (root != null && central == "Root") {
             // Root も通常の Activity と同じ 8 タブ構成 (確定 UI 仕様)。左の Activity Tree で選び直せる。
-            ActivityDetailScreen(root.id, onNavigate)
+            // 通常モードでは選択中 User Activity が表示中ツリーの Root になるため、承認待ちキューもそこで出す。
+            ActivityDetailScreen(root.id, onNavigate, showApprovalQueue = true)
         } else {
             ActivitiesGraphScreen(loaded, { reload++ }, onNavigate)
         }
@@ -153,7 +156,9 @@ private fun ActivitiesGraphScreen(
 ) {
     var mode by remember { mutableStateOf("Hierarchy") }
     var selectedId by remember { mutableStateOf<String?>(null) }
-    val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
+    // 最上位 (parentId = null) の Activity 作成は通常モードの配下スコープ外なので、特権モードでだけ出す。
+    // 通常モードで Activity を増やすときは、選択中 User Activity の詳細から子として作成する。
+    val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER) && ApiOperationContext.isPrivileged
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SelectableText("Activity", style = MaterialTheme.typography.headlineSmall)
         SelectableText(
@@ -170,7 +175,7 @@ private fun ActivitiesGraphScreen(
         LoadedList(loaded, emptyText = "Activity がありません。") { rows ->
             SelectableText("${rows.size} Activities", style = MaterialTheme.typography.bodyMedium)
             val ids = rows.map { it.id }.toSet()
-            val target = selectedId ?: rows.firstOrNull { it.parentId == null }?.id
+            val target = selectedId ?: rootActivityOf(rows)?.id
             val edgeMessages: Loaded<List<ApiHierarchyMessage>> = if (mode == "Messages" && target != null) {
                 rememberLoad(target to mode) { ApiClient.getHierarchyMessages("ACTIVITY", target) }
             } else Loaded()
@@ -226,7 +231,8 @@ private fun ActivitiesGraphScreen(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(rows.filter { it.parentId == null }, key = { it.id }) { activity ->
+                val topLevel = rows.filter { it.parentId == null || it.parentId !in ids }
+                items(topLevel, key = { it.id }) { activity ->
                     ActivityCard(activity, rows, onNavigate, depth = 0)
                 }
             }
@@ -425,7 +431,11 @@ private fun ActivityCard(
 /** Activity 詳細: Children / Orders / Messages / Perms タブ (docs/design/19 §3 §4.4)。Perms は表示のみ。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
+fun ActivityDetailScreen(
+    activityId: String,
+    onNavigate: (Route) -> Unit,
+    showApprovalQueue: Boolean = false,
+) {
     var reloadChildren by remember(activityId) { mutableStateOf(0) }
     var reloadOrders by remember(activityId) { mutableStateOf(0) }
     var reloadMessages by remember(activityId) { mutableStateOf(0) }
@@ -515,7 +525,8 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                         }
                     }
                     // Root の Overview には全体の承認待ちキューも出す (旧 Activities 画面からの統合)。
-                    if (a.parentId == null) {
+                    // 通常モードでは表示中ツリーの Root (選択中 User Activity) に、サーバが範囲を絞ったキューを出す。
+                    if (a.parentId == null || showApprovalQueue) {
                         ApprovalQueue(onNavigate)
                     }
                     // Project の既存ページは Activity コンテキストから開く (確定 UI 仕様)。
@@ -543,10 +554,15 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                     )
                 }
             }
-            "Activities" -> LoadedList(children, emptyText = "子 Activity がありません。") { rows ->
-                CreateToggle("子 Activity を作成", canCreate) {
-                    ActivityCreateForm(parentId = activityId) { reloadChildren++ }
-                }
+            "Activities" -> LoadedList(
+                children,
+                emptyText = "子 Activity がありません。",
+                header = {
+                    CreateToggle("子 Activity を作成", canCreate) {
+                        ActivityCreateForm(parentId = activityId) { reloadChildren++ }
+                    }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { child ->
                         Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.ActivityDetail(child.id)) }) {
@@ -558,11 +574,16 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                     }
                 }
             }
-            "Orders" -> LoadedList(orders, emptyText = "Order がありません。") { rows ->
+            "Orders" -> LoadedList(
+                orders,
+                emptyText = "Order がありません。",
+                header = {
+                    CreateToggle("Order を作成", canCreate) {
+                        OrderCreateForm(activityId = activityId, parentOrderId = null) { reloadOrders++ }
+                    }
+                },
+            ) { rows ->
                 SelectableText("${rows.size} Orders", style = MaterialTheme.typography.bodyMedium)
-                CreateToggle("Order を作成", canCreate) {
-                    OrderCreateForm(activityId = activityId, parentOrderId = null) { reloadOrders++ }
-                }
                 val byId = rows.associateBy { it.id }
                 val tree = hierarchyOrderTreeRows(rows)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -573,27 +594,37 @@ fun ActivityDetailScreen(activityId: String, onNavigate: (Route) -> Unit) {
                     }
                 }
             }
-            "Messages" -> LoadedList(messages, emptyText = "Message がありません。") { rows ->
-                CreateToggle("Message を送信", canCreate) {
-                    MessageSendForm(senderKind = "ACTIVITY", senderId = activityId) { reloadMessages++ }
-                }
+            "Messages" -> LoadedList(
+                messages,
+                emptyText = "Message がありません。",
+                header = {
+                    CreateToggle("Message を送信", canCreate) {
+                        MessageSendForm(senderKind = "ACTIVITY", senderId = activityId) { reloadMessages++ }
+                    }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { message ->
                         MessageCard(message)
                     }
                 }
             }
-            "Modifications" -> LoadedList(history, emptyText = "改変履歴がありません。") { rows ->
-                activity.value?.let { a ->
-                    CreateToggle("改変を要求", canCreate) {
-                        ModificationRequestForm(
-                            targetKind = "ACTIVITY",
-                            targetId = activityId,
-                            expectedRevision = a.revision,
-                            paths = listOf("name", "description", "status"),
-                        ) { reloadHistory++ }
+            "Modifications" -> LoadedList(
+                history,
+                emptyText = "改変履歴がありません。",
+                header = {
+                    activity.value?.let { a ->
+                        CreateToggle("改変を要求", canCreate) {
+                            ModificationRequestForm(
+                                targetKind = "ACTIVITY",
+                                targetId = activityId,
+                                expectedRevision = a.revision,
+                                paths = listOf("name", "description", "status"),
+                            ) { reloadHistory++ }
+                        }
                     }
-                }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { m ->
                         Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) }) {
@@ -993,10 +1024,15 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                     )
                 }
             }
-            "Orders" -> LoadedList(activityOrders, emptyText = "子 Order がありません。") { rows ->
-                CreateToggle("子 Order を作成", canCreate) {
-                    OrderCreateForm(activityId = activityId, parentOrderId = orderId) { reloadChildren++ }
-                }
+            "Orders" -> LoadedList(
+                activityOrders,
+                emptyText = "子 Order がありません。",
+                header = {
+                    CreateToggle("子 Order を作成", canCreate) {
+                        OrderCreateForm(activityId = activityId, parentOrderId = orderId) { reloadChildren++ }
+                    }
+                },
+            ) { rows ->
                 if (childOrderTree.isEmpty()) {
                     SelectableText("子 Order がありません。")
                 } else {
@@ -1010,10 +1046,15 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                     }
                 }
             }
-            "Tasks" -> LoadedList(tasks, emptyText = "Task がありません。") { rows ->
-                CreateToggle("Task を作成", canCreate) {
-                    TaskCreateForm(orderId = orderId, parentTaskId = null) { reloadTasks++ }
-                }
+            "Tasks" -> LoadedList(
+                tasks,
+                emptyText = "Task がありません。",
+                header = {
+                    CreateToggle("Task を作成", canCreate) {
+                        TaskCreateForm(orderId = orderId, parentTaskId = null) { reloadTasks++ }
+                    }
+                },
+            ) { rows ->
                 val byId = rows.associateBy { it.id }
                 val tree = hierarchyTaskTreeRows(rows)
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1034,25 +1075,35 @@ fun HierarchyOrderDetailScreen(activityId: String, orderId: String, onNavigate: 
                     }
                 }
             }
-            "Messages" -> LoadedList(messages, emptyText = "Message がありません。") { rows ->
-                CreateToggle("Message を送信", canCreate) {
-                    MessageSendForm(senderKind = "ORDER", senderId = orderId) { reloadMessages++ }
-                }
+            "Messages" -> LoadedList(
+                messages,
+                emptyText = "Message がありません。",
+                header = {
+                    CreateToggle("Message を送信", canCreate) {
+                        MessageSendForm(senderKind = "ORDER", senderId = orderId) { reloadMessages++ }
+                    }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { message -> MessageCard(message) }
                 }
             }
-            "Modifications" -> LoadedList(history, emptyText = "改変履歴がありません。") { rows ->
-                order.value?.let { o ->
-                    CreateToggle("改変を要求", canCreate) {
-                        ModificationRequestForm(
-                            targetKind = "ORDER",
-                            targetId = orderId,
-                            expectedRevision = o.revision,
-                            paths = listOf("title", "description", "status"),
-                        ) { reloadHistory++ }
+            "Modifications" -> LoadedList(
+                history,
+                emptyText = "改変履歴がありません。",
+                header = {
+                    order.value?.let { o ->
+                        CreateToggle("改変を要求", canCreate) {
+                            ModificationRequestForm(
+                                targetKind = "ORDER",
+                                targetId = orderId,
+                                expectedRevision = o.revision,
+                                paths = listOf("title", "description", "status"),
+                            ) { reloadHistory++ }
+                        }
                     }
-                }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { m ->
                         Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) }) {
@@ -1137,13 +1188,15 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
     var reloadRuns by remember(taskId) { mutableStateOf(0) }
     var reloadChildren by remember(taskId) { mutableStateOf(0) }
     var reloadMessages by remember(taskId) { mutableStateOf(0) }
-    val task = rememberLoad<ApiHierarchyTask>(taskId) { ApiClient.getHierarchyTask(taskId) }
+    var reloadHistory by remember(taskId) { mutableStateOf(0) }
+    val task = rememberLoad<ApiHierarchyTask>(taskId to reloadHistory) { ApiClient.getHierarchyTask(taskId) }
     val runs = rememberLoad<List<ApiHierarchyRun>>(taskId to reloadRuns) { ApiClient.getHierarchyRuns(taskId) }
     // 子 Task は Order 配下の Task 全体から、この Task を根とする部分木を切り出して深さ付きで出す。
     val orderTasks = rememberLoad<List<ApiHierarchyTask>>(orderId to reloadChildren) { ApiClient.getHierarchyTasks(orderId) }
     val childTaskTree = orderTasks.value?.let { hierarchyTaskTreeRows(it, underId = taskId) }
         ?.filter { it.id != taskId }.orEmpty()
     val messages = rememberLoad<List<ApiHierarchyMessage>>(taskId to reloadMessages) { ApiClient.getHierarchyMessages("TASK", taskId) }
+    val history = rememberLoad<List<ApiHierarchyModification>>(taskId to reloadHistory) { ApiClient.getHierarchyModifications("TASK", taskId) }
     val costs = rememberLoad<ApiHierarchyExecutorCosts>(taskId) { ApiClient.getHierarchyTaskCosts(taskId) }
     var tab by remember(taskId) { mutableStateOf("Overview") }
     val canCreate = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
@@ -1158,7 +1211,7 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
             if (t.description.isNotBlank()) SelectableText(t.description)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Overview", "Tasks", "Runs", "Messages", "Permissions", "Deps", "Costs").forEach { name ->
+            listOf("Overview", "Tasks", "Runs", "Messages", "Permissions", "Modifications", "Deps", "Costs").forEach { name ->
                 FilterChip(selected = tab == name, onClick = { tab = name }, label = { SelectableText(name) })
             }
         }
@@ -1175,36 +1228,43 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
                     )
                 }
             }
-            "Runs" -> LoadedList(runs, emptyText = "Run がありません。") { rows ->
-                SelectableText(
-                    hierarchyRunStatusSummary(rows),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                SelectableText(
-                    "ログ・Terminal・Diff の表示はバックエンド未配線のためありません。成果物は名前のみです。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (canCreate) {
-                    Button(
-                        enabled = !runBusy,
-                        onClick = {
-                            runBusy = true
-                            runError = null
-                            scope.launch {
-                                try {
-                                    ApiClient.startHierarchyRun(taskId)
-                                    reloadRuns++
-                                } catch (e: Exception) {
-                                    runError = loadErrorMessage(e)
-                                } finally {
-                                    runBusy = false
+            "Runs" -> LoadedList(
+                runs,
+                emptyText = "Run がありません。",
+                header = {
+                    runs.value?.let { rows ->
+                        SelectableText(
+                            hierarchyRunStatusSummary(rows),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    SelectableText(
+                        "ログ・Terminal・Diff の表示はバックエンド未配線のためありません。成果物は名前のみです。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (canCreate) {
+                        Button(
+                            enabled = !runBusy,
+                            onClick = {
+                                runBusy = true
+                                runError = null
+                                scope.launch {
+                                    try {
+                                        ApiClient.startHierarchyRun(taskId)
+                                        reloadRuns++
+                                    } catch (e: Exception) {
+                                        runError = loadErrorMessage(e)
+                                    } finally {
+                                        runBusy = false
+                                    }
                                 }
-                            }
-                        },
-                    ) { SelectableText("Run を開始") }
-                    runError?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
-                }
+                            },
+                        ) { SelectableText("Run を開始") }
+                        runError?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
+                    }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { run ->
                         RunCard(
@@ -1216,10 +1276,15 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
                     }
                 }
             }
-            "Tasks" -> LoadedList(orderTasks, emptyText = "子 Task がありません。") { rows ->
-                CreateToggle("子 Task を作成", canCreate) {
-                    TaskCreateForm(orderId = orderId, parentTaskId = taskId) { reloadChildren++ }
-                }
+            "Tasks" -> LoadedList(
+                orderTasks,
+                emptyText = "子 Task がありません。",
+                header = {
+                    CreateToggle("子 Task を作成", canCreate) {
+                        TaskCreateForm(orderId = orderId, parentTaskId = taskId) { reloadChildren++ }
+                    }
+                },
+            ) { rows ->
                 if (childTaskTree.isEmpty()) {
                     SelectableText("子 Task がありません。")
                 } else {
@@ -1241,12 +1306,54 @@ fun HierarchyTaskDetailScreen(activityId: String, orderId: String, taskId: Strin
                     }
                 }
             }
-            "Messages" -> LoadedList(messages, emptyText = "Message がありません。") { rows ->
-                CreateToggle("Message を送信", canCreate) {
-                    MessageSendForm(senderKind = "TASK", senderId = taskId) { reloadMessages++ }
-                }
+            "Messages" -> LoadedList(
+                messages,
+                emptyText = "Message がありません。",
+                header = {
+                    CreateToggle("Message を送信", canCreate) {
+                        MessageSendForm(senderKind = "TASK", senderId = taskId) { reloadMessages++ }
+                    }
+                },
+            ) { rows ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(rows, key = { it.id }) { message -> MessageCard(message) }
+                }
+            }
+            "Modifications" -> LoadedList(
+                history,
+                emptyText = "改変履歴がありません。",
+                header = {
+                    task.value?.let { t ->
+                        CreateToggle("改変を要求", canCreate) {
+                            ModificationRequestForm(
+                                targetKind = "TASK",
+                                targetId = taskId,
+                                expectedRevision = t.revision,
+                                paths = listOf("title", "description", "status"),
+                            ) { reloadHistory++ }
+                        }
+                    }
+                },
+            ) { rows ->
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(rows, key = { it.id }) { m ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.HierarchyModificationDetail(m.id)) }) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                SelectableText("${m.modificationKind} ${m.targetPath} → ${m.status}", style = MaterialTheme.typography.titleSmall)
+                                SelectableText(
+                                    modificationOriginLabel(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                                SelectableText(
+                                    modificationActorsText(m),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (m.reason.isNotBlank()) SelectableText(m.reason, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
             }
             "Deps" -> DepsSection(
@@ -1480,7 +1587,6 @@ fun HierarchyModificationScreen(requestId: String) {
     val scope = rememberCoroutineScope()
     val detail = rememberLoad<ApiHierarchyModification>(requestId) { ApiClient.getHierarchyModification(requestId) }
     val revisions = rememberLoad<List<ApiHierarchyModificationRevision>>(requestId) { ApiClient.getHierarchyModificationRevisions(requestId) }
-    var approverId by remember(requestId) { mutableStateOf("") }
     var busy by remember(requestId) { mutableStateOf(false) }
     var actionError by remember(requestId) { mutableStateOf<String?>(null) }
     var actionDone by remember(requestId) { mutableStateOf<String?>(null) }
@@ -1503,51 +1609,56 @@ fun HierarchyModificationScreen(requestId: String) {
                 newValue = m.newValue,
                 expectedRevision = m.expectedRevision,
             )
+            // 承認者はサーバが要求作成時に解決した値 (m.approver) をそのまま使う。
+            // 状態遷移に合う操作だけを出し、最終判定はサーバー (通常モードの範囲検査・特権の上書き)。
             if (perms.can(GatedOperation.MANAGE_ORDER)) {
-                OutlinedTextField(
-                    value = approverId,
-                    onValueChange = { approverId = it; actionError = null; actionDone = null },
-                    label = { SelectableText("承認者 ID (approver の ID を入力)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !busy && approverId.isNotBlank(),
-                        onClick = {
-                            busy = true
-                            actionError = null
-                            actionDone = null
-                            scope.launch {
-                                try {
-                                    ApiClient.decideHierarchyModification(requestId, m.approver.kind, approverId, true)
-                                    actionDone = "承認を送信しました。"
-                                } catch (e: Exception) {
-                                    actionError = loadErrorMessage(e)
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        },
-                    ) { SelectableText("承認を送信") }
-                    Button(
-                        enabled = !busy && approverId.isNotBlank(),
-                        onClick = {
-                            busy = true
-                            actionError = null
-                            actionDone = null
-                            scope.launch {
-                                try {
-                                    ApiClient.decideHierarchyModification(requestId, m.approver.kind, approverId, false)
-                                    actionDone = "却下を送信しました。"
-                                } catch (e: Exception) {
-                                    actionError = loadErrorMessage(e)
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        },
-                    ) { SelectableText("却下を送信") }
-                    Button(
+                when (m.status) {
+                    "REQUESTED" -> {
+                        SelectableText(
+                            "承認者: ${m.approver.kind}/${m.approver.id} (要求時にサーバが解決)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !busy,
+                                onClick = {
+                                    busy = true
+                                    actionError = null
+                                    actionDone = null
+                                    scope.launch {
+                                        try {
+                                            ApiClient.decideHierarchyModification(requestId, m.approver.kind, m.approver.id, true)
+                                            actionDone = "承認を送信しました。"
+                                        } catch (e: Exception) {
+                                            actionError = loadErrorMessage(e)
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                },
+                            ) { SelectableText("承認を送信") }
+                            Button(
+                                enabled = !busy,
+                                onClick = {
+                                    busy = true
+                                    actionError = null
+                                    actionDone = null
+                                    scope.launch {
+                                        try {
+                                            ApiClient.decideHierarchyModification(requestId, m.approver.kind, m.approver.id, false)
+                                            actionDone = "却下を送信しました。"
+                                        } catch (e: Exception) {
+                                            actionError = loadErrorMessage(e)
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                },
+                            ) { SelectableText("却下を送信") }
+                        }
+                    }
+                    "APPROVED" -> Button(
                         enabled = !busy,
                         onClick = {
                             busy = true
@@ -1565,6 +1676,11 @@ fun HierarchyModificationScreen(requestId: String) {
                             }
                         },
                     ) { SelectableText("適用を実行") }
+                    else -> SelectableText(
+                        "この改変要求は ${m.status} のため、承認・却下・適用の操作はありません。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             actionError?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }

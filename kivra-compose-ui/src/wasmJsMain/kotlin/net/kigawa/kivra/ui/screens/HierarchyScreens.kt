@@ -665,13 +665,9 @@ fun ActivityDetailScreen(
             "Budget" -> BudgetTab(activityId)
             "Permissions" -> Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 LoadedView(activity) { a ->
-                    // 通常モードの境界 (選択中 User Activity 自身) は親が操作範囲外。親の詳細を取りに行かず、
-                    // 自分の割当済み権限と割当記録だけを表示して、親情報は開示しない。
-                    val scopeBoundary = !ApiOperationContext.isPrivileged &&
-                        ApiOperationContext.selectedActivityId == activityId &&
-                        a.parentId != null
-                    val parent = rememberLoad<ApiHierarchyActivity?>(if (scopeBoundary) null else a.parentId to a.revision) {
-                        if (scopeBoundary) null else a.parentId?.let { ApiClient.getHierarchyActivity(it) }
+                    // Activity の閲覧は通常モードでも全 Activity に許されるため、親の詳細も取得して表示する。
+                    val parent = rememberLoad<ApiHierarchyActivity?>(a.parentId to a.revision) {
+                        a.parentId?.let { ApiClient.getHierarchyActivity(it) }
                     }
                     PermsView(
                         domainBinds = a.domainBinds,
@@ -681,14 +677,14 @@ fun ActivityDetailScreen(
                         bindingsKind = "activities",
                         targetKind = "ACTIVITY",
                         targetId = activityId,
-                        parentUnassigned = if (a.parentId != null && !scopeBoundary) {
+                        parentUnassigned = if (a.parentId != null) {
                             unassignedParentPerms(parent.value?.scopedBinds.orEmpty(), a.domainBinds + a.scopedBinds)
                         } else {
                             emptyList()
                         },
                         parentGranter = a.parentId?.let { "ACTIVITY/$it" },
-                        parentError = if (a.parentId != null && !scopeBoundary) parent.error else null,
-                        parentScopeLimited = scopeBoundary,
+                        parentError = if (a.parentId != null) parent.error else null,
+                        parentScopeLimited = false,
                     )
                     if (a.type == "USER") {
                         ActivityMembersSection(activityId)

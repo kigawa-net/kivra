@@ -136,8 +136,9 @@
   `hierarchy_user_activity_members` で対応付けられた ACTIVE な `USER` Activity だけを返す。REST 要求は
   `X-Kivra-Operation-Mode: normal` と `X-Acting-Activity` を送る。ヘッダ無し (ENFORCE)・未対応付け・不一致・非 USER・非 ACTIVE は
   fail-closed (403 `ACTING_REQUIRED` / `ACTING_FORBIDDEN`、または `FORBIDDEN_SCOPE`)。
-- **通常モードの範囲と権限**: 選択中 User Activity の配下 (subtree) だけを閲覧・操作できる。認証ユーザーが Root や ADMIN でも
-  それだけで全対象を操作できない。一覧は配下に絞り、範囲外の直接参照・作成・変更・削除は 403 `FORBIDDEN_SCOPE`。自己改変・承認・
+- **通常モードの範囲と権限**: 操作・変更は選択中 User Activity の配下 (subtree) だけ。認証ユーザーが Root や ADMIN でも
+  それだけで全対象を操作できない。範囲外の作成・変更・削除は 403 `FORBIDDEN_SCOPE`。ただし **Activity の閲覧はすべての Activity に許す**
+  (一覧・詳細・子・割当の読み取りは部分木で絞らない。2026-12-29)。自己改変・承認・
   Message 送信権限・Domain/Scoped Bind・Budget・Plan 参加などは既存のドメイン規則をそのまま適用する。Plan は通常モードで
   選択中 User Activity に対応する Planner としてのみ動作する。
 - **特権モード**: `POST /api/operation-context/privileged/start` (`PRIVILEGED_MODE`、ENFORCE では ADMIN のみ) で 30 分の
@@ -185,7 +186,8 @@
   - `kivra_hierarchy_message_send` は sender / recipient が、`kivra_hierarchy_modification_decide` は approver (通常モード) が
     選択中 User Activity の配下にあることを要求する (範囲外は `FORBIDDEN_SCOPE`)。ヘッダの無い呼び出しでは主体を名れず
     `OPERATION_CONTEXT_REQUIRED` で拒否する (なりすまし防止)。特権モードは REST と同じく通信制限・承認者一致を上書きする。
-    操作コンテキスト service の未配線構成 (tool 単体テストなど) ではこの検証を skip する (従来どおり)。
+    Activity の閲覧 tool (`activity_get` / `activity_children` / `activity_binding_list`) は REST と同じく通常モードでも
+    すべての Activity を読める (2026-12-29)。操作コンテキスト service の未配線構成 (tool 単体テストなど) ではこの検証を skip する (従来どおり)。
   - 書き込み tool の呼び出しは `operation_audit_events` に記録する (操作 `MCP <tool 名>`・対象 runId・結果。ヘッダの無い呼び出しは
     `LEGACY` として記録)。
   - 残りの tool も操作ヘッダ付きの要求では同じ範囲検証をする (2026-12-29 補完): 階層の取得・一覧・作成・更新・削除・依存・

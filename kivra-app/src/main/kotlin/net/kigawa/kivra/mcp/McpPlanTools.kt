@@ -23,8 +23,11 @@ import net.kigawa.kivra.core.plan.PlanInvitationId
 import net.kigawa.kivra.core.plan.PlanInvitationResult
 import net.kigawa.kivra.core.plan.PlanManager
 import net.kigawa.kivra.core.plan.PlanCostResult
+import net.kigawa.kivra.core.plan.PlanMemoryResult
+import net.kigawa.kivra.core.plan.PlanMessage
 import net.kigawa.kivra.core.plan.PlanMessageResult
 import net.kigawa.kivra.core.plan.PlannerCost
+import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
 import net.kigawa.kivra.core.plan.PlanRevisionResult
@@ -32,6 +35,7 @@ import net.kigawa.kivra.core.plan.PlanStatus
 import net.kigawa.kivra.core.plan.PlanType
 import net.kigawa.kivra.core.plan.Planner
 import net.kigawa.kivra.core.plan.PlannerId
+import net.kigawa.kivra.core.plan.Project
 import net.kigawa.kivra.core.plan.ProjectId
 import net.kigawa.kivra.core.plan.ProjectRevisionId
 import net.kigawa.kivra.core.plan.ProjectStore
@@ -72,10 +76,11 @@ class McpPlanDeps(
 class McpPlanTools(private val deps: McpPlanDeps) {
     fun tools(writeEnabled: Boolean): List<McpTool> = listOf(
         planList(), planGet(), planPlanners(), planInvitations(), planRevisions(), planAudit(), planCosts(),
+        planContext(),
     ) + if (writeEnabled) listOf(
         planCreate(), planInvite(), planInvitationAccept(), planInvitationDecline(), planInvitationRevoke(),
         planPlannerLeave(), planPlannerRemove(), planRevisionAdd(), planReview(), planFinalize(), planApply(), planStatus(),
-        planCostAdd(),
+        planCostAdd(), planMemoryAdd(),
     ) else emptyList()
 
     private fun withText(caller: McpCaller): Boolean = deps.textEnabled && !caller.isAi
@@ -404,6 +409,110 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         put("cost_type", cost.costType.name)
         put("created_at", cost.createdAt.toString())
         if (withText) put("note", cost.note)
+    }
+
+    private fun memoryJson(memory: PlannerMemory, withText: Boolean): JsonObject = buildJsonObject {
+        put("id", memory.id.value)
+        put("plan_id", memory.planId.value)
+        put("planner_id", memory.plannerId.value)
+        put("created_at", memory.createdAt.toString())
+        if (withText) put("content", memory.content)
+    }
+
+    private fun messageJson(message: PlanMessage, withText: Boolean): JsonObject = buildJsonObject {
+        put("id", message.id.value)
+        put("plan_id", message.planId.value)
+        put("sender_planner_id", message.senderPlannerId.value)
+        message.recipientPlannerId?.let { put("recipient_planner_id", it.value) }
+        put("created_at", message.createdAt.toString())
+        if (withText) put("content", message.content)
+    }
+
+    private fun projectContextJson(project: Project): JsonObject = buildJsonObject {
+        put("id", project.id.value)
+        project.parentId?.let { put("parent_id", it.value) }
+        project.parentActivityId?.let { put("parent_activity_id", it.value) }
+        project.currentRevisionId?.let { put("current_revision_id", it.value) }
+        put("status", project.status.name)
+    }
+
+    private fun planContext() = McpTool(
+        name = "kivra_plan_context",
+        description = "Get the planning context of one planner (docs/design/26): the plan, its planners, the active revision, " +
+            "the target project (REPLAN), the discussion messages and this planner's working memory. " +
+            "Text (names, descriptions, rationales, definitions, message and memory contents) is returned only when the " +
+            "operator enabled text, and never to the AI principal.",
+        inputSchema = objectSchema(
+            "plan_id" to idSchema(),
+            "planner_id" to idSchema(),
+            required = listOf("plan_id", "planner_id"),
+        ),
+        scope = SCOPE_PLAN_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("plan_id", "planner_id")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plannerId = args.requiredString("planner_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val context = deps.plans.contextOf(PlanId(planId), PlannerId(plannerId))
+            ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        val withText = withText(caller)
+        ToolOutcome(false, "context", buildJsonObject {
+            put("plan", planJson(context.plan, withText))
+            put("planner", plannerJson(context.planner))
+            putJsonArray("planners") { context.planners.forEach { add(plannerJson(it)) } }
+            context.activeRevision?.let { put("active_revision", revisionJson(it, withText)) }
+            context.targetProject?.let { put("target_project", projectContextJson(it)) }
+            putJsonArray("messages") { context.messages.forEach { add(messageJson(it, withText)) } }
+            putJsonArray("memories") { context.memories.forEach { add(memoryJson(it, withText)) } }
+            if (withText) {
+                put("untrusted", true)
+                put("note", PLAN_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun planMemoryAdd() = McpTool(
+        name = "kivra_plan_memory_add",
+        description = "Add a working memory note to one planner (docs/design/26, PLANNING / REVIEWING, planner must be able to " +
+            "speak in the discussion). The content is untrusted text (1 to 2000 characters). Normal mode requires the " +
+            "acting activity to be the planner's activity.",
+        inputSchema = objectSchema(
+            "plan_id" to idSchema(),
+            "planner_id" to idSchema(),
+            "content" to buildJsonObject { put("type", "string") },
+            required = listOf("plan_id", "planner_id", "content"),
+        ),
+        scope = SCOPE_PLAN_WRITE,
+        permission = Permission.ORDER_MANAGE,
+        write = true,
+    ) { caller, args ->
+        args.requireOnly("plan_id", "planner_id", "content")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val plannerId = args.requiredString("planner_id", PLAN_ID_SHAPE)
+        val planner = deps.plans.planner(PlannerId(plannerId))
+            ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.actingAllows(planner.activityId.value)) return@McpTool forbiddenScope()
+        val content = args.requiredString("content")
+        if (content.isBlank() || content.length > net.kigawa.kivra.core.plan.MAX_PLANNER_MEMORY_LENGTH) {
+            throw InvalidParamsException("content has an invalid format")
+        }
+        when (val result = deps.plans.addMemory(PlanId(planId), PlannerId(plannerId), content)) {
+            is PlanMemoryResult.Created -> {
+                val withText = withText(caller)
+                ToolOutcome(false, "memory added", buildJsonObject {
+                    put("memory", memoryJson(result.memory, withText))
+                    if (withText) {
+                        put("untrusted", true)
+                        put("note", PLAN_UNTRUSTED_NOTE)
+                    }
+                }, "OK")
+            }
+            is PlanMemoryResult.Refused -> refused(result.reason)
+        }
     }
 
     private fun JsonObject.requiredPositiveLong(name: String): Long {

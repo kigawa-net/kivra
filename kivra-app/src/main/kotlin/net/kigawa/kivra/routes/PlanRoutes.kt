@@ -42,7 +42,10 @@ import net.kigawa.kivra.core.plan.ProjectRevision
 import net.kigawa.kivra.core.plan.ProjectRevisionId
 import net.kigawa.kivra.core.plan.PlanAuditEvent
 import net.kigawa.kivra.core.plan.PlanCostResult
+import net.kigawa.kivra.core.plan.PlanMemoryResult
+import net.kigawa.kivra.core.plan.PlannerContext
 import net.kigawa.kivra.core.plan.PlannerCost
+import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.ProjectStatus
 import net.kigawa.kivra.core.plan.ProjectStore
 import net.kigawa.kivra.core.plan.Requirement
@@ -197,6 +200,31 @@ data class PlanAuditEventJson(
     /** 通常モードの操作主体 (User Activity)。特権モード・LEGACY は null。 */
     val actorActivityId: String? = null,
     val occurredAt: String,
+)
+
+/** Planner の作業メモ 1 件 (docs/design/26-plan-context-memory.md)。 */
+@Serializable
+data class PlannerMemoryJson(
+    val id: String,
+    val planId: String,
+    val plannerId: String,
+    val content: String,
+    val createdAt: String,
+)
+
+@Serializable
+data class SavePlannerMemoryRequest(val content: String)
+
+/** Planner のコンテキスト (docs/design/26-plan-context-memory.md)。永続化しない読み取りビュー。 */
+@Serializable
+data class PlanPlannerContextJson(
+    val plan: PlanJson,
+    val planner: PlanPlannerJson,
+    val planners: List<PlanPlannerJson>,
+    val activeRevision: PlanRevisionJson? = null,
+    val targetProject: PlanProjectJson? = null,
+    val messages: List<PlanMessageJson> = emptyList(),
+    val memories: List<PlannerMemoryJson> = emptyList(),
 )
 
 /** Planner の計画策定費用 1 件 (docs/design/25-plan-cost.md)。 */
@@ -400,6 +428,24 @@ private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevis
     revision = revision,
     definition = definition.toJson(),
     createdAt = createdAt.toString(),
+)
+
+private fun PlannerMemory.toJson(): PlannerMemoryJson = PlannerMemoryJson(
+    id = id.value,
+    planId = planId.value,
+    plannerId = plannerId.value,
+    content = content,
+    createdAt = createdAt.toString(),
+)
+
+private fun PlannerContext.toJson(projects: ProjectStore): PlanPlannerContextJson = PlanPlannerContextJson(
+    plan = plan.toJson(projects),
+    planner = planner.toJson(),
+    planners = planners.map { it.toJson() },
+    activeRevision = activeRevision?.toJson(),
+    targetProject = targetProject?.toJson(),
+    messages = messages.map { it.toJson() },
+    memories = memories.map { it.toJson() },
 )
 
 private fun PlannerCost.toJson(): PlannerCostJson = PlannerCostJson(
@@ -908,6 +954,81 @@ internal fun Route.configurePlanRoutes(
             is net.kigawa.kivra.core.plan.PlanMessageResult.Created ->
                 call.respond(HttpStatusCode.Created, result.message.toJson())
             is net.kigawa.kivra.core.plan.PlanMessageResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    /**
+     * Planner のコンテキスト (docs/design/26-plan-context-memory.md、仕様 §6.2 Context)。
+     * Plan の状態・参加者・Active Revision・対象 Project・議論・この Planner の作業メモを合成して返す。
+     */
+    get("/api/plans/{id}/planners/{plannerId}/context") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_planner_context", operations)) return@get
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        val context = plans.contextOf(planId, plannerId)
+        if (context == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(context.toJson(projects))
+    }
+
+    /** Planner の作業メモ (docs/design/26-plan-context-memory.md)。確定後も読める (履歴)。 */
+    get("/api/plans/{id}/planners/{plannerId}/memory") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_planner_memory", operations)) return@get
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        val planner = plans.planner(plannerId)
+        if (planner == null || planner.planId != planId) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(plans.memoriesOf(planId, plannerId).map { it.toJson() })
+    }
+
+    /**
+     * Planner の作業メモの追加。書けるのは書き込める状態の Planner で、確定後は書けない
+     * (§6.2 Memory、docs/design/26)。書き込みはその Planner の本人操作 (docs/design/23)。
+     */
+    post("/api/plans/{id}/planners/{plannerId}/memory") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_memory_add", operations)) return@post
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        val planner = plans.planner(plannerId)
+        if (planner == null || planner.planId != planId) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        if (!call.checkPlanActing(operation, planner.activityId.value)) return@post
+        val body = runCatching { call.receive<SavePlannerMemoryRequest>() }.getOrNull()
+        if (body == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid body"))
+            return@post
+        }
+        when (val result = plans.addMemory(planId, plannerId, body.content)) {
+            is PlanMemoryResult.Created -> call.respond(HttpStatusCode.Created, result.memory.toJson())
+            is PlanMemoryResult.Refused -> call.refuse(result.reason)
         }
     }
 

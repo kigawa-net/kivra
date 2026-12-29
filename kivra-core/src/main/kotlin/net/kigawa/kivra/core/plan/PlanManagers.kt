@@ -83,6 +83,9 @@ class PlanManager(
     /** 費用を消費する Activity 予算。未配線のときは予算の検査をせずに費用だけ残す (テスト用)。 */
     private val budgets: BudgetManager? = null,
     private val newCostId: () -> String = { UUID.randomUUID().toString() },
+    /** Planner の作業メモ (docs/design/26-plan-context-memory.md)。本番配線は DB Store を渡す。 */
+    private val memories: PlannerMemoryStore = InMemoryPlannerMemoryStore(),
+    private val newMemoryId: () -> String = { UUID.randomUUID().toString() },
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -116,6 +119,59 @@ class PlanManager(
 
     /** Project の監査ログ (生成・改変・状態変更)。順序は (occurredAt, id) 昇順。 */
     fun projectAuditEvents(projectId: ProjectId): List<PlanAuditEvent> = audit.ofProject(projectId)
+
+    /** Plan の作業メモ (全 Planner、記録順 (createdAt, id) 昇順)。 */
+    fun memoriesOf(planId: PlanId): List<PlannerMemory> = memories.ofPlan(planId)
+
+    /** Plan の指定 Planner の作業メモ (記録順)。 */
+    fun memoriesOf(planId: PlanId, plannerId: PlannerId): List<PlannerMemory> = memories.ofPlanner(planId, plannerId)
+
+    /**
+     * Planner の作業メモを追加する (docs/design/26-plan-context-memory.md、仕様 §6.2 Memory)。
+     *
+     * - 書き込めるのはその Plan に属する Planner で、議論に参加できる状態 ([canDiscuss] と
+     *   [canSpeakInDiscussion]) のとき。LEFT / REMOVED の Planner と確定後の Plan は読み取りだけ。
+     * - 本文は空でなく 2000 文字まで (INVALID_MODIFICATION)。
+     */
+    fun addMemory(planId: PlanId, plannerId: PlannerId, content: String): PlanMemoryResult {
+        val plan = plans.get(planId) ?: return PlanMemoryResult.Refused(Refusal.NOT_FOUND)
+        if (!canDiscuss(plan.status)) return PlanMemoryResult.Refused(Refusal.WRONG_STATUS)
+        val planner = planners.get(plannerId) ?: return PlanMemoryResult.Refused(Refusal.NOT_PLANNER)
+        if (planner.planId != planId || !canSpeakInDiscussion(planner.status)) {
+            return PlanMemoryResult.Refused(Refusal.NOT_PLANNER)
+        }
+        val memory = try {
+            PlannerMemory(
+                id = PlannerMemoryId(newMemoryId()),
+                planId = planId,
+                plannerId = plannerId,
+                content = content,
+                createdAt = clock.instant(),
+            )
+        } catch (e: IllegalArgumentException) {
+            return PlanMemoryResult.Refused(Refusal.INVALID_MODIFICATION)
+        }
+        memories.put(memory)
+        return PlanMemoryResult.Created(memory)
+    }
+
+    /**
+     * Planner のコンテキスト (docs/design/26-plan-context-memory.md、仕様 §6.2 Context)。
+     * Plan とその Plan に属する Planner が無ければ null。
+     */
+    fun contextOf(planId: PlanId, plannerId: PlannerId): PlannerContext? {
+        val plan = plans.get(planId) ?: return null
+        val planner = planners.get(plannerId)?.takeIf { it.planId == planId } ?: return null
+        return PlannerContext(
+            plan = plan,
+            planner = planner,
+            planners = planners.ofPlan(planId),
+            activeRevision = plan.activeRevisionId?.let { revisions.get(it) },
+            targetProject = plan.targetProjectId?.let { projects.get(it) },
+            messages = messages.ofPlan(planId),
+            memories = memories.ofPlanner(planId, plannerId),
+        )
+    }
 
     /** Plan の計画策定費用。順序は (createdAt, id) 昇順。 */
     fun costsOf(planId: PlanId): List<PlannerCost> = costs.ofPlan(planId)

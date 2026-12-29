@@ -35,6 +35,7 @@ import net.kigawa.kivra.core.plan.PlanManager
 import net.kigawa.kivra.db.DbActivityStore
 import net.kigawa.kivra.db.DbPlanAuditStore
 import net.kigawa.kivra.db.DbPlanInvitationStore
+import net.kigawa.kivra.db.DbPlannerMemoryStore
 import net.kigawa.kivra.db.DbPlanRevisionStore
 import net.kigawa.kivra.db.DbPlanStore
 import net.kigawa.kivra.db.DbPlannerStore
@@ -65,6 +66,7 @@ class PlanRoutesTest {
             newProjectId = { Ulid.generate(clock) },
             activities = activities,
             audit = DbPlanAuditStore(db.database),
+            memories = DbPlannerMemoryStore(db.database),
         )
         for (id in listOf("act-creator", "act-backend", "act-security")) {
             activities.put(
@@ -200,6 +202,89 @@ class PlanRoutesTest {
             assertEquals(
                 "act-creator",
                 json.parseToJsonElement(appliedProject.bodyAsText()).jsonObject["parentActivityId"]!!.jsonPrimitive.content,
+            )
+        }
+    }
+
+    @Test
+    fun `planner memory and context are served and memory needs the acting activity`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerId = json.parseToJsonElement(
+                client.get("/api/plans/$planId/planners") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.bodyAsText(),
+            ).jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+
+            // 書き込みはその Planner の本人操作 (docs/design/23): ヘッダなしは 400、別 Activity は 403。
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.post("/api/plans/$planId/planners/$plannerId/memory") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"content":"論点"}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.Forbidden,
+                client.post("/api/plans/$planId/planners/$plannerId/memory") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-security")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"content":"論点"}""")
+                }.status,
+            )
+            val added = client.post("/api/plans/$planId/planners/$plannerId/memory") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+                contentType(ContentType.Application.Json)
+                setBody("""{"content":"論点: SSO の範囲"}""")
+            }
+            assertEquals(HttpStatusCode.Created, added.status)
+            assertEquals("論点: SSO の範囲", json.parseToJsonElement(added.bodyAsText()).jsonObject["content"]!!.jsonPrimitive.content)
+
+            val memory = client.get("/api/plans/$planId/planners/$plannerId/memory") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, memory.status)
+            val rows = json.parseToJsonElement(memory.bodyAsText()).jsonArray
+            assertEquals(1, rows.size)
+            assertEquals("論点: SSO の範囲", rows.single().jsonObject["content"]!!.jsonPrimitive.content)
+
+            val context = client.get("/api/plans/$planId/planners/$plannerId/context") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, context.status)
+            val contextJson = json.parseToJsonElement(context.bodyAsText()).jsonObject
+            assertEquals(planId, contextJson["plan"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            assertEquals(plannerId, contextJson["planner"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            assertEquals(1, contextJson["planners"]!!.jsonArray.size)
+            assertEquals(1, contextJson["memories"]!!.jsonArray.size)
+            assertEquals(0, contextJson["messages"]!!.jsonArray.size)
+            assertEquals("null", contextJson["activeRevision"]!!.jsonPrimitive.content)
+
+            // 不明な Planner は 404。
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/$planId/planners/no-such/memory") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.status,
+            )
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/$planId/planners/no-such/context") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.status,
             )
         }
     }

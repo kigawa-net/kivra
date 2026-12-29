@@ -19,6 +19,9 @@ import net.kigawa.kivra.core.plan.PlanAuditAction
 import net.kigawa.kivra.core.plan.PlanCostId
 import net.kigawa.kivra.core.plan.PlanCostStore
 import net.kigawa.kivra.core.plan.PlannerCost
+import net.kigawa.kivra.core.plan.PlannerMemory
+import net.kigawa.kivra.core.plan.PlannerMemoryId
+import net.kigawa.kivra.core.plan.PlannerMemoryStore
 import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.plan.PlanAuditEvent
 import net.kigawa.kivra.core.plan.PlanAuditEventId
@@ -55,6 +58,7 @@ import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -428,6 +432,44 @@ private fun ResultRow.toPlannerCost(): PlannerCost = PlannerCost(
     note = this[PlannerCostsTable.note],
     createdAt = this[PlannerCostsTable.createdAt].toInstantUtc(),
 )
+
+private fun ResultRow.toPlannerMemory(): PlannerMemory = PlannerMemory(
+    id = PlannerMemoryId(this[PlannerMemoriesTable.id]),
+    planId = PlanId(this[PlannerMemoriesTable.planId]),
+    plannerId = PlannerId(this[PlannerMemoriesTable.plannerId]),
+    content = this[PlannerMemoriesTable.content],
+    createdAt = this[PlannerMemoriesTable.createdAt].toInstantUtc(),
+)
+
+/** 作業メモの DB Store (V90)。追記専用で、書き換え・削除は実装しない (docs/design/26-plan-context-memory.md)。 */
+class DbPlannerMemoryStore(private val database: Database) : PlannerMemoryStore {
+    override fun ofPlan(planId: PlanId): List<PlannerMemory> = transaction(database) {
+        PlannerMemoriesTable.selectAll().where { PlannerMemoriesTable.planId eq planId.value }
+            .orderBy(
+                PlannerMemoriesTable.createdAt to SortOrder.ASC,
+                PlannerMemoriesTable.id to SortOrder.ASC,
+            ).map { it.toPlannerMemory() }
+    }
+
+    override fun ofPlanner(planId: PlanId, plannerId: PlannerId): List<PlannerMemory> = transaction(database) {
+        PlannerMemoriesTable.selectAll().where {
+            (PlannerMemoriesTable.planId eq planId.value) and (PlannerMemoriesTable.plannerId eq plannerId.value)
+        }.orderBy(
+            PlannerMemoriesTable.createdAt to SortOrder.ASC,
+            PlannerMemoriesTable.id to SortOrder.ASC,
+        ).map { it.toPlannerMemory() }
+    }
+
+    override fun put(memory: PlannerMemory): Unit = writeTransaction(database) {
+        PlannerMemoriesTable.insert {
+            it[id] = memory.id.value
+            it[planId] = memory.planId.value
+            it[plannerId] = memory.plannerId.value
+            it[content] = memory.content
+            it[createdAt] = memory.createdAt.toDb()
+        }
+    }
+}
 
 /** 計画策定費用の DB Store (V89)。追記専用で、書き換え・削除は実装しない (docs/design/25-plan-cost.md)。 */
 class DbPlanCostStore(private val database: Database) : PlanCostStore {

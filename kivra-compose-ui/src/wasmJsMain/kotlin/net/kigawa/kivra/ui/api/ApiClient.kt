@@ -1524,6 +1524,31 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")
 
+    /** Planner のコンテキスト (docs/design/26)。`GET /api/plans/{id}/planners/{plannerId}/context`。 */
+    suspend fun getPlanPlannerContext(planId: String, plannerId: String): ApiPlanPlannerContext =
+        getJson("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/context")
+
+    /** Planner の作業メモ (docs/design/26)。`GET /api/plans/{id}/planners/{plannerId}/memory`。 */
+    suspend fun getPlanMemory(planId: String, plannerId: String): List<ApiPlanMemory> =
+        getJson("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/memory")
+
+    /**
+     * Planner の作業メモを追加する。`POST /api/plans/{id}/planners/{plannerId}/memory` (201)。
+     * 書き込みはその Planner の本人操作なので [actingActivityId] を送る (docs/design/23)。
+     */
+    suspend fun addPlanMemory(
+        planId: String,
+        plannerId: String,
+        content: String,
+        actingActivityId: String? = null,
+    ): ApiPlanMemory = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/memory",
+            SavePlanMemoryBody(content),
+            actingActivityId,
+        ),
+    )
+
     /** 計画策定費用 (docs/design/25)。`GET /api/plans/{id}/costs`。Planner ごとの合計と記録の一覧。 */
     suspend fun getPlanCosts(planId: String): ApiPlanCosts =
         getJson("/api/plans/${percentEncode(planId)}/costs")
@@ -1786,6 +1811,9 @@ private class CreatePlanBody(
 
 /** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
 @Serializable private class FinalizePlanBody(val revisionId: String)
+
+/** 作業メモの追加の本文 (server `SavePlannerMemoryRequest`、docs/design/26)。 */
+@Serializable private class SavePlanMemoryBody(val content: String)
 
 /** 計画策定費用の記録の本文 (server `RecordPlannerCostRequest`、docs/design/25)。 */
 @Serializable

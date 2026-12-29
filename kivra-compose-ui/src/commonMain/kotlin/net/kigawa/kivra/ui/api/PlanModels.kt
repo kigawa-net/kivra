@@ -118,6 +118,28 @@ data class ApiPlanProjectRevision(
     val createdAt: String = "",
 )
 
+/** Planner の作業メモ 1 件 (server `PlannerMemoryJson`、docs/design/26-plan-context-memory.md)。 */
+@Serializable
+data class ApiPlanMemory(
+    val id: String,
+    val planId: String,
+    val plannerId: String,
+    val content: String,
+    val createdAt: String = "",
+)
+
+/** Planner のコンテキスト (server `PlanPlannerContextJson`、docs/design/26)。永続化しない読み取りビュー。 */
+@Serializable
+data class ApiPlanPlannerContext(
+    val plan: ApiPlan,
+    val planner: ApiPlanPlanner,
+    val planners: List<ApiPlanPlanner> = emptyList(),
+    val activeRevision: ApiPlanRevision? = null,
+    val targetProject: ApiPlanProject? = null,
+    val messages: List<ApiPlanMessage> = emptyList(),
+    val memories: List<ApiPlanMemory> = emptyList(),
+)
+
 /** 通貨別の費用合計 (server `PlanCostTotalJson`、docs/design/25-plan-cost.md)。 */
 @Serializable
 data class ApiPlanCostTotal(val currency: String, val amountMinor: Long, val entries: Int = 0)

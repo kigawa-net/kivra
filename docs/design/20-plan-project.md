@@ -169,6 +169,9 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 | `POST /api/plans/{id}/apply` | 適用。作成は 201、再適用は 200 |
 | `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ (本文に任意の `reason`、監査ログに残る) |
 | `GET /api/plans/{id}/audit` | Plan の監査ログ (docs/design/24) |
+| `GET /api/plans/{id}/planners/{plannerId}/context` | Planner のコンテキスト (Plan の状態・Definition・議論・メモ、docs/design/26) |
+| `GET /api/plans/{id}/planners/{plannerId}/memory` | Planner の作業メモ (docs/design/26) |
+| `POST /api/plans/{id}/planners/{plannerId}/memory` | 作業メモの追加 (本人操作、確定後は不可) |
 | `GET /api/plans/{id}/costs` | Planner ごとの計画策定費用と合計 (docs/design/25) |
 | `POST /api/plans/{id}/planners/{plannerId}/costs` | 計画策定費用の記録 (Planner の Activity の予算から消費) |
 | `GET /api/plan-projects/{id}` / `children` / `revisions` / `audit` | Project と履歴、監査ログ |
@@ -234,9 +237,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
   画面遷移は `docs/design/21-screen-transitions.md`。
 - **MCP**: Plan 操作用の `kivra_plan_*` ツールを提供 (`KIVRA_MCP_PLAN_ENABLED=true`、読みは `kivra.plan.read`、書きは
-  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions` / `audit` / `costs`。
+  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`）。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions` / `audit` / `costs` / `context`。
   書き: `kivra_plan_create` / `invite` / `invitation_accept` / `invitation_decline` / `invitation_revoke` / `planner_leave` /
-  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status` / `cost_add`。名前・説明・理由・Definition は
+  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status` / `cost_add` / `memory_add`。名前・説明・理由・Definition は
   `KIVRA_MCP_PLAN_TEXT_ENABLED=true` のとき運用者にだけ返し、AI principal には返さない。書きの権限は REST と同じ `ORDER_MANAGE`
   (専用認可は未確定のまま)。REST の本人操作 (`X-Acting-Activity`) は MCP 入口にヘッダが無いため適用しない。
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
@@ -244,9 +247,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   確定の工程として実装)。
 - **合意形成方式**: 全会一致・多数決・決定者方式は未確定。現状は「Review 済み + ACTIVE Planner 1 人以上」。
   Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
-- **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目のうち、Role / Status / 参加時刻と Cost を実装 (2026-12-30)。
-  Cost は `docs/design/25-plan-cost.md` (Planner の計画策定費用を Activity 予算から消費し、Plan ごとに集計)。
-  Context・Memory は未実装。Messages は Discussion (docs/design/22)、Proposals は Revision で表す。
+- **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目はすべて実装済み (2026-12-30)。Role / Status / 参加時刻、
+  Cost (`docs/design/25-plan-cost.md`: Plan ごとの費用を Activity 予算から消費)、Messages (Discussion、docs/design/22)、
+  Proposals (Revision)、Context と Memory (`docs/design/26-plan-context-memory.md`: 合成ビューと作業メモ V90)。
 - **Budget**: Planner の計画策定費用の Activity 予算からの消費は実装済み (2026-12-30、`docs/design/25-plan-cost.md`、
   `planner_costs` V89 と hierarchy の `CostEntry`)。Project の独立予算と適用時の予算確保 (§19) は未確定のまま。
 - **Permission**: Project 生成・改変の専用認可、Plan 確定の認可、Creator の特別権限 (§20) は未確定。

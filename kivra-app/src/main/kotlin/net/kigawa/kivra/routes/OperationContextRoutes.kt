@@ -54,7 +54,7 @@ data class OperationMemberCandidateJson(
     val displayName: String,
     val role: String,
     val state: String,
-    val self: Boolean = false,
+    val self: Boolean,
 )
 
 private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")

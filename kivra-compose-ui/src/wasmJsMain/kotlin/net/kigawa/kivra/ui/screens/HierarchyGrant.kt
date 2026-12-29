@@ -201,11 +201,11 @@ internal fun GrantForm(granterKind: String, granterId: String, onGranted: () -> 
  * owner key は応答に返らないため memberRef で一覧・解除し、追加は Keycloak の sub (または owner key) を入力する。
  * sub のみの入力はサーバ側で OIDC issuer から owner key に組み立てられる (担当の紐付けと同じ規約)。
  */
-@Composable
 /** 候補の表示名。本人の候補には「（自分）」を付ける。 */
 private fun candidateLabel(candidate: net.kigawa.kivra.ui.api.ApiOperationMemberCandidate): String =
     if (candidate.self && candidate.displayName != "自分") "${candidate.displayName}（自分）" else candidate.displayName
 
+@Composable
 internal fun ActivityMembersSection(activityId: String) {
     if (!ApiOperationContext.isPrivileged) return
     val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ASSIGNEE)

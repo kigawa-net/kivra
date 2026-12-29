@@ -195,7 +195,7 @@
     `POST .../{id}/apply` (ORDER_MANAGE、承認済み・Revision 一致の UPDATE/DELETE/CREATE_CHILD を適用)。
   - `POST /api/hierarchy/messages/{id}/acknowledge` (ORDER_MANAGE): 受信側の受領記録。未知の Message は 404、再受領は冪等に 200 (`DELIVERED`)。
   - Caller identity binding (V86): 送信 (`POST /api/hierarchy/messages`) は認証済み principal が `hierarchy_entity_principals` で
-    sender に紐付けていること (`sender_not_bound` は 403)、決定 (`POST .../decide`) は approver に紐付いていること
+    sender に紐付けていること (`sender_not_bound` は 403。紐付け検証は関係解決の前)、決定 (`POST .../decide`) は approver に紐付いていること
     (`approver_not_bound` は 403) を検証する。未紐付け・store 障害時も 403 (fail closed)。要求 (`POST /api/hierarchy/modifications`) と
     適用 (`POST .../apply`) は対象自身・サーバ解決のため紐付け検証の対象外。
   - 紐付け管理: `POST /api/hierarchy/principals` (bind、ORDER_MANAGE、実在しない entity は 404、principal 形状は Task API と同じ規約) /
@@ -211,6 +211,9 @@
   適用後に revision を進め (UPDATE/CREATE_CHILD は改変対象の親、DELETE は行消滅) 要求を APPLIED 化する。
 - MCP の対応 tool は `message_send` / `message_list` / `message_acknowledge`、`modification_request` / `modification_get` /
   `modification_list` / `modification_decide` / `modification_apply` / `modification_revisions` (上記「外部公開 (MCP)」の権限則)。
+- MCP の主体検証 (V86): `message_send` の sender と `modification_decide` の approver は、呼び出し principal が
+  `hierarchy_entity_principals` で紐付けた entity に限る (REST と同じ則)。未紐付け・lookup 失敗・未配線は
+  `SENDER_NOT_BOUND` / `APPROVER_NOT_BOUND` (`FORBIDDEN`) で拒否する (fail closed)。
 - 名称・説明・本文・理由のテキストは TEXT flag 時のみ運用者に返し、AI には返さない。
 
 ## 依存・配送・改変履歴

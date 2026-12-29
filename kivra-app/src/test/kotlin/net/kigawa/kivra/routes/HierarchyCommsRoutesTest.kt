@@ -194,7 +194,8 @@ class HierarchyCommsRoutesTest {
                     """{"sender":{"kind":"ACTIVITY","id":"ghost"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"hi"}""",
                 )
             }
-            assertEquals(HttpStatusCode.NotFound, ghostSender.status, "unknown sender is refused")
+            assertEquals(HttpStatusCode.Forbidden, ghostSender.status, "an unbound sender is refused before the topology is read")
+            assertEquals("sender_not_bound", ghostSender.json().getValue("error").jsonPrimitive.content)
 
             val ghostRecipient = client.post("/api/hierarchy/messages") {
                 header("X-Auth-Request-Email", OPERATOR)

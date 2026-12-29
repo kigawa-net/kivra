@@ -33,11 +33,18 @@ import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
 import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.OrderManager
+import net.kigawa.kivra.core.hierarchy.GrantService
+import net.kigawa.kivra.core.hierarchy.InMemoryBindingStore
+import net.kigawa.kivra.core.hierarchy.PermissionManager
+import net.kigawa.kivra.core.hierarchy.RevocationService
 import net.kigawa.kivra.core.hierarchy.TaskManager
+import net.kigawa.kivra.core.hierarchy.TaskRunManager
 import net.kigawa.kivra.db.DbActivityStore
+import net.kigawa.kivra.db.DbArtifactStore
 import net.kigawa.kivra.db.DbHierarchyPrincipalStore
 import net.kigawa.kivra.db.DbOrderStore
 import net.kigawa.kivra.db.DbTaskStore
+import net.kigawa.kivra.db.DbTaskRunStore
 import net.kigawa.kivra.db.TestDb
 
 private val principalIdentity: TaskApiIdentity = resolveTaskApiIdentity(
@@ -74,6 +81,10 @@ class HierarchyPrincipalRoutesTest {
                     ),
                     principalIdentity,
                     principals,
+                    permissions = PermissionManager(InMemoryBindingStore()),
+                    revocations = RevocationService(PermissionManager(InMemoryBindingStore()), activities, orders, tasks),
+                    grants = GrantService(activities, orders, tasks, InMemoryBindingStore()),
+                    taskRuns = TaskRunManager(tasks, DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
                 )
             }
         }

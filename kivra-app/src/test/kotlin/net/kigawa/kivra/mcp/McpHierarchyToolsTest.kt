@@ -27,6 +27,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.auth.OidcTestTokens
 import net.kigawa.kivra.core.hierarchy.ActivityManager
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.OrderId
+import net.kigawa.kivra.core.hierarchy.TaskId
 import net.kigawa.kivra.core.hierarchy.OrderManager
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.db.DbActivityStore
@@ -116,8 +120,13 @@ class McpHierarchyToolsTest {
             ),
             net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
             textEnabled = textEnabled,
+            // V86: sender / approver はこの集合に含まれるときだけ主張できる (未配線なら全拒否)。
+            boundEntitiesOf = { boundEntities.toSet() },
         )
     }
+
+    /** The entities the MCP callers of this test may act as (the binding store of production). */
+    private val boundEntities = mutableSetOf<EntityRef>()
 
     private fun deps(
         db: TestDb,
@@ -181,6 +190,18 @@ class McpHierarchyToolsTest {
                 """{"name":"A2","type":"AI"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
+            // V86: 紐付けのない sender は topology の前に拒否される (fail closed)。
+            val unbound = callTool(
+                "kivra_hierarchy_message_send",
+                """{"sender":{"kind":"ACTIVITY","id":"$a1"},"recipient":{"kind":"ACTIVITY","id":"$a2"},"type":"REPORT","content":"hello"}""",
+                writeToken,
+            )
+            assertTrue(unbound.isError(), "an unbound sender is refused")
+            assertEquals("SENDER_NOT_BOUND", unbound.errorCode())
+
+            boundEntities += EntityRef.Activity(ActivityId(a1))
+            // 紐付けた entity でも実在しなければ送信できない (存在確認は紐付けの後)。
+            boundEntities += EntityRef.Activity(ActivityId("ghost"))
             val sent = callTool(
                 "kivra_hierarchy_message_send",
                 """{"sender":{"kind":"ACTIVITY","id":"$a1"},"recipient":{"kind":"ACTIVITY","id":"$a2"},"type":"REPORT","content":"hello"}""",
@@ -205,8 +226,9 @@ class McpHierarchyToolsTest {
                 writeToken,
             )
             assertTrue(forbidden.isError())
+            assertEquals("SENDER_NOT_BOUND", forbidden.errorCode())
 
-            // 存在しない送信者・受信者は方向に関係なく拒否する (fail-closed)。
+            // 紐付け済みで存在しない送信者・受信者は拒否する (fail-closed)。
             val ghostSender = callTool(
                 "kivra_hierarchy_message_send",
                 """{"sender":{"kind":"ACTIVITY","id":"ghost"},"recipient":{"kind":"ACTIVITY","id":"$a1"},"type":"REPORT","content":"hi"}""",
@@ -247,6 +269,7 @@ class McpHierarchyToolsTest {
             assertFalse(requested.isError(), requested.toString())
             val requestId = requested.structured()["id"]!!.jsonPrimitive.content
             assertEquals(rootId, requested.structured()["approver"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            boundEntities += EntityRef.Activity(ActivityId(rootId))
 
             val wrongApprover = callTool(
                 "kivra_hierarchy_modification_decide",
@@ -255,6 +278,7 @@ class McpHierarchyToolsTest {
             )
             assertTrue(wrongApprover.isError(), "only the resolved approver may decide")
 
+            boundEntities += EntityRef.Activity(ActivityId(rootId))
             val decided = callTool(
                 "kivra_hierarchy_modification_decide",
                 """{"id":"$requestId","approver":{"kind":"ACTIVITY","id":"$rootId"},"approved":true}""",
@@ -305,6 +329,7 @@ class McpHierarchyToolsTest {
             val requestId = requested.structured()["id"]!!.jsonPrimitive.content
             assertEquals("TASK", requested.structured()["approver"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
             assertEquals(parentId, requested.structured()["approver"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            boundEntities += EntityRef.Task(TaskId(parentId))
 
             val decided = callTool(
                 "kivra_hierarchy_modification_decide",
@@ -349,6 +374,7 @@ class McpHierarchyToolsTest {
             assertFalse(requested.isError(), requested.toString())
             val requestId = requested.structured()["id"]!!.jsonPrimitive.content
             assertEquals(orderId, requested.structured()["approver"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            boundEntities += EntityRef.Order(OrderId(orderId))
 
             val decided = callTool(
                 "kivra_hierarchy_modification_decide",
@@ -370,6 +396,7 @@ class McpHierarchyToolsTest {
             )
             assertFalse(orderDelete.isError(), orderDelete.toString())
             val orderRequestId = orderDelete.structured()["id"]!!.jsonPrimitive.content
+            boundEntities += EntityRef.Activity(ActivityId(activityId))
             val orderDecided = callTool(
                 "kivra_hierarchy_modification_decide",
                 """{"id":"$orderRequestId","approver":{"kind":"ACTIVITY","id":"$activityId"},"approved":true}""",
@@ -554,6 +581,7 @@ class McpHierarchyToolsTest {
                 """{"name":"B","type":"AI","parent_id":"$activityId"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
+            boundEntities += EntityRef.Activity(ActivityId(activityId))
             val sent = callTool(
                 "kivra_hierarchy_message_send",
                 """{"sender":{"kind":"ACTIVITY","id":"$activityId"},"recipient":{"kind":"ACTIVITY","id":"$activityId2"},"type":"REPORT","content":"hi"}""",
@@ -589,6 +617,7 @@ class McpHierarchyToolsTest {
                 """{"target":{"kind":"ACTIVITY","id":"$childId"},"expected_revision":0,"reason":"fix"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
+            boundEntities += EntityRef.Activity(ActivityId(rootId))
             callTool(
                 "kivra_hierarchy_modification_decide",
                 """{"id":"$requestId","approver":{"kind":"ACTIVITY","id":"$rootId"},"approved":true}""",
@@ -623,6 +652,7 @@ class McpHierarchyToolsTest {
             ).structured()["id"]!!.jsonPrimitive.content
             val early = callTool("kivra_hierarchy_modification_apply", """{"id":"$requestId"}""", writeToken)
             assertTrue(early.isError(), "apply before approval is refused")
+            boundEntities += EntityRef.Activity(ActivityId(rootId))
             callTool(
                 "kivra_hierarchy_modification_decide",
                 """{"id":"$requestId","approver":{"kind":"ACTIVITY","id":"$rootId"},"approved":true}""",

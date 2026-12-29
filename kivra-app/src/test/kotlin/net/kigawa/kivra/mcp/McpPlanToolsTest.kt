@@ -311,6 +311,27 @@ class McpPlanToolsTest {
                 assertEquals("初版", createdAudit["reason"]!!.jsonPrimitive.content)
                 assertEquals(projectId, createdAudit["project_id"]!!.jsonPrimitive.content)
 
+                // Planning costs: recorded on the planner's activity, summed per planner, notes are text-gated.
+                val plannerIdForCost = callTool("kivra_plan_planners", """{"plan_id":"$planId"}""", readToken)
+                    .structured()["planners"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+                val costAdded = callTool(
+                    "kivra_plan_cost_add",
+                    """{"plan_id":"$planId","planner_id":"$plannerIdForCost","amount_minor":600,"note":"設計"}""",
+                    writeToken,
+                )
+                assertFalse(costAdded.isError(), costAdded.toString())
+                val costObj = costAdded.structured()["cost"]!!.jsonObject
+                assertEquals("600", costObj["amount_minor"]!!.jsonPrimitive.content)
+                assertEquals("JPY", costObj["currency"]!!.jsonPrimitive.content)
+                assertEquals("設計", costObj["note"]!!.jsonPrimitive.content)
+                val costsRead = callTool("kivra_plan_costs", """{"plan_id":"$planId"}""", readToken)
+                assertFalse(costsRead.isError(), costsRead.toString())
+                assertEquals("600", costsRead.structured()["total"]!!.jsonArray.single().jsonObject["amount_minor"]!!.jsonPrimitive.content)
+                assertEquals("設計", costsRead.structured()["costs"]!!.jsonArray.single().jsonObject["note"]!!.jsonPrimitive.content)
+                val aiCosts = callTool("kivra_plan_costs", """{"plan_id":"$planId"}""", aiToken)
+                assertFalse(aiCosts.isError(), aiCosts.toString())
+                assertFalse(aiCosts.structured()["costs"]!!.jsonArray.single().jsonObject.containsKey("note"))
+
                 // The AI principal never receives text, even while the text switch is on.
                 val aiAudit = callTool("kivra_plan_audit", """{"plan_id":"$planId"}""", aiToken)
                 assertFalse(aiAudit.isError(), aiAudit.toString())

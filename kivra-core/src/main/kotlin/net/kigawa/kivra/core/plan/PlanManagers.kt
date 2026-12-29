@@ -6,8 +6,12 @@ import java.util.UUID
 import kotlin.random.Random
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityStore
+import net.kigawa.kivra.core.hierarchy.BudgetManager
+import net.kigawa.kivra.core.hierarchy.CostTotal
+import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.core.hierarchy.Refusal
 import net.kigawa.kivra.core.hierarchy.allowed
 import net.kigawa.kivra.core.hierarchy.refused
@@ -74,6 +78,11 @@ class PlanManager(
     /** 監査ログ (docs/design/24-plan-audit.md)。本番配線は DB Store を渡す。 */
     private val audit: PlanAuditStore = InMemoryPlanAuditStore(),
     private val newAuditId: () -> String = { UUID.randomUUID().toString() },
+    /** 計画策定費用の記録先 (docs/design/25-plan-cost.md)。本番配線は DB Store を渡す。 */
+    private val costs: PlanCostStore = InMemoryPlanCostStore(),
+    /** 費用を消費する Activity 予算。未配線のときは予算の検査をせずに費用だけ残す (テスト用)。 */
+    private val budgets: BudgetManager? = null,
+    private val newCostId: () -> String = { UUID.randomUUID().toString() },
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -107,6 +116,62 @@ class PlanManager(
 
     /** Project の監査ログ (生成・改変・状態変更)。順序は (occurredAt, id) 昇順。 */
     fun projectAuditEvents(projectId: ProjectId): List<PlanAuditEvent> = audit.ofProject(projectId)
+
+    /** Plan の計画策定費用。順序は (createdAt, id) 昇順。 */
+    fun costsOf(planId: PlanId): List<PlannerCost> = costs.ofPlan(planId)
+
+    /** Plan 全体の費用合計 (通貨別)。記録が無ければ空。 */
+    fun costTotals(planId: PlanId): List<CostTotal> = sumPlannerCosts(costs.ofPlan(planId))
+
+    /** Planner ごとの費用合計 (通貨別)。記録のある Planner だけを Planner の参加順に返す。 */
+    fun costTotalsByPlanner(planId: PlanId): Map<PlannerId, List<CostTotal>> {
+        val rows = costs.ofPlan(planId)
+        return planners.ofPlan(planId)
+            .mapNotNull { planner ->
+                val mine = rows.filter { it.plannerId == planner.id }
+                if (mine.isEmpty()) null else planner.id to sumPlannerCosts(mine)
+            }
+            .toMap()
+    }
+
+    /**
+     * Planner の計画策定費用を記録する (docs/design/25-plan-cost.md、仕様 §6.2 Cost / §13)。
+     *
+     * - 対象は Plan に属する Planner。LEFT / REMOVED の Planner も、実際に使った費用は記録できる。
+     * - 金額は正の整数 (0 以下は INVALID_MODIFICATION)。
+     * - 費用は Planner の対応 Activity の予算から消費する ([budgets] が配線されていれば
+     *   利用可能額を検査し、足りなければ INSUFFICIENT_BUDGET で予算を消費しない)。
+     * - 計画の状態は問わない (確定・適用の後でも、実際に使った費用は記録できる)。
+     */
+    fun recordPlannerCost(
+        planId: PlanId,
+        plannerId: PlannerId,
+        amount: Money,
+        costType: CostType = CostType.LLM,
+        note: String = "",
+    ): PlanCostResult {
+        val plan = plans.get(planId) ?: return PlanCostResult.Refused(Refusal.NOT_FOUND)
+        val planner = planners.get(plannerId) ?: return PlanCostResult.Refused(Refusal.NOT_PLANNER)
+        if (planner.planId != plan.id) return PlanCostResult.Refused(Refusal.NOT_PLANNER)
+        if (amount.amountMinor <= 0) return PlanCostResult.Refused(Refusal.INVALID_MODIFICATION)
+        if (note.length > MAX_PLANNER_COST_NOTE_LENGTH) return PlanCostResult.Refused(Refusal.INVALID_MODIFICATION)
+        budgets?.let { store ->
+            val decision = store.recordCost(planner.activityId, EntityRef.Activity(planner.activityId), costType, amount)
+            if (decision is Decision.Refused) return PlanCostResult.Refused(decision.reason)
+        }
+        val cost = PlannerCost(
+            id = PlanCostId(newCostId()),
+            planId = planId,
+            plannerId = plannerId,
+            activityId = planner.activityId,
+            amount = amount,
+            costType = costType,
+            note = note,
+            createdAt = clock.instant(),
+        )
+        costs.put(cost)
+        return PlanCostResult.Created(cost)
+    }
 
     /** 監査ログに 1 件残す。理由・補足は上限で丸める (監査を落とすより、記録が残ることを優先する)。 */
     private fun recordAudit(

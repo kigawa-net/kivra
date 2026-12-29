@@ -205,6 +205,79 @@ class PlanRoutesTest {
     }
 
     @Test
+    fun `planning costs are recorded and summed per planner`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerId = json.parseToJsonElement(
+                client.get("/api/plans/$planId/planners") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.bodyAsText(),
+            ).jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+
+            val recorded = client.post("/api/plans/$planId/planners/$plannerId/costs") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"amountMinor":600,"currency":"JPY","note":"設計の LLM 呼び出し"}""")
+            }
+            assertEquals(HttpStatusCode.Created, recorded.status)
+            val costJson = json.parseToJsonElement(recorded.bodyAsText()).jsonObject
+            assertEquals("600", costJson["amountMinor"]!!.jsonPrimitive.content)
+            assertEquals("JPY", costJson["currency"]!!.jsonPrimitive.content)
+            assertEquals("LLM", costJson["costType"]!!.jsonPrimitive.content)
+            assertEquals(plannerId, costJson["plannerId"]!!.jsonPrimitive.content)
+            assertEquals("act-backend", costJson["activityId"]!!.jsonPrimitive.content)
+
+            val costs = client.get("/api/plans/$planId/costs") { header("X-Auth-Request-Email", PLAN_OPERATOR) }
+            assertEquals(HttpStatusCode.OK, costs.status)
+            val costsJson = json.parseToJsonElement(costs.bodyAsText()).jsonObject
+            val plannerTotals = costsJson["planners"]!!.jsonArray.single().jsonObject
+            assertEquals(plannerId, plannerTotals["plannerId"]!!.jsonPrimitive.content)
+            val totals = plannerTotals["totals"]!!.jsonArray.single().jsonObject
+            assertEquals("JPY", totals["currency"]!!.jsonPrimitive.content)
+            assertEquals("600", totals["amountMinor"]!!.jsonPrimitive.content)
+            assertEquals("1", totals["entries"]!!.jsonPrimitive.content)
+            assertEquals("600", costsJson["total"]!!.jsonArray.single().jsonObject["amountMinor"]!!.jsonPrimitive.content)
+            assertEquals(1, costsJson["costs"]!!.jsonArray.size)
+
+            // 0 以下・不明な Planner・不明な Plan は拒否。
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.post("/api/plans/$planId/planners/$plannerId/costs") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"amountMinor":0}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.post("/api/plans/$planId/planners/no-such-planner/costs") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"amountMinor":100}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/no-such-plan/costs") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.status,
+            )
+        }
+    }
+
+    @Test
     fun `plan and project audit logs are served with reasons`() = TestDb().use { db ->
         testApplication {
             setUp(db)

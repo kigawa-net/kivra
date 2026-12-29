@@ -21,7 +21,9 @@ import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
+import net.kigawa.kivra.core.hierarchy.CostTotal
 import net.kigawa.kivra.core.plan.PlanApplyResult
+import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanCreationResult
 import net.kigawa.kivra.core.plan.PlanManager
 import net.kigawa.kivra.core.plan.PlanRevisionResult
@@ -51,6 +53,7 @@ class PlanDbTest {
         newProjectId = { projectIds.removeFirst() },
         messages = DbPlanMessageStore(db.database),
         audit = DbPlanAuditStore(db.database),
+        costs = DbPlanCostStore(db.database),
     )
 
     private fun activity(id: String): Activity = Activity(
@@ -266,6 +269,32 @@ class PlanDbTest {
         assertNull(statusEvent.planId)
         assertEquals("CREATED→ACTIVE", statusEvent.detail)
         assertEquals("開始", statusEvent.reason)
+    }
+
+    @Test
+    fun `planner costs round trip through V89`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        val create = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", ""),
+        ).plan
+        plans.invite(create.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.acceptInvitation(plans.invitationsOf(create.id).single().id)
+        val planner = plans.plannersOf(create.id).single()
+
+        val recorded = assertIs<PlanCostResult.Created>(
+            plans.recordPlannerCost(create.id, planner.id, Money(600, "JPY"), note = "設計の LLM 呼び出し"),
+        ).cost
+        val store = DbPlanCostStore(db.database)
+        val loaded = store.ofPlan(create.id)
+        assertEquals(listOf(recorded), loaded)
+        assertEquals("設計の LLM 呼び出し", loaded.single().note)
+        assertEquals(ActivityId("act-backend"), loaded.single().activityId)
+        assertEquals(listOf(CostTotal("JPY", 600, 1)), plans.costTotals(create.id))
+        assertEquals(mapOf(planner.id to listOf(CostTotal("JPY", 600, 1))), plans.costTotalsByPlanner(create.id))
     }
 
     @Test

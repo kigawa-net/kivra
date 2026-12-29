@@ -118,6 +118,40 @@ data class ApiPlanProjectRevision(
     val createdAt: String = "",
 )
 
+/** 通貨別の費用合計 (server `PlanCostTotalJson`、docs/design/25-plan-cost.md)。 */
+@Serializable
+data class ApiPlanCostTotal(val currency: String, val amountMinor: Long, val entries: Int = 0)
+
+/** Planner ごとの費用合計 (server `PlanPlannerCostsJson`)。 */
+@Serializable
+data class ApiPlanPlannerCosts(
+    val plannerId: String,
+    val activityId: String,
+    val totals: List<ApiPlanCostTotal> = emptyList(),
+)
+
+/** 計画策定費用 1 件 (server `PlannerCostJson`)。 */
+@Serializable
+data class ApiPlanPlannerCost(
+    val id: String,
+    val planId: String,
+    val plannerId: String,
+    val activityId: String,
+    val amountMinor: Long,
+    val currency: String = "JPY",
+    val costType: String = "LLM",
+    val note: String = "",
+    val createdAt: String = "",
+)
+
+/** Plan の計画策定費用 (server `PlanCostsJson`)。 */
+@Serializable
+data class ApiPlanCosts(
+    val planners: List<ApiPlanPlannerCosts> = emptyList(),
+    val total: List<ApiPlanCostTotal> = emptyList(),
+    val costs: List<ApiPlanPlannerCost> = emptyList(),
+)
+
 /**
  * 監査イベント (server `PlanAuditEventJson`、docs/design/24-plan-audit.md)。
  * 追記専用で、書き換え・削除の API は無い。`planId` は Plan に紐づく操作だけ、`projectId` は Project に紐づく操作だけ。

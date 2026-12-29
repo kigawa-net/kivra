@@ -132,6 +132,22 @@ class InMemoryPlanAuditStore : PlanAuditStore {
     override fun put(event: PlanAuditEvent) { rows[event.id] = event }
 }
 
+/**
+ * Planner の計画策定費用の Store (docs/design/25-plan-cost.md)。追記専用で、書き換え・削除は無い。
+ * 読み出しの順序は (createdAt, id) 昇順。
+ */
+interface PlanCostStore {
+    fun ofPlan(planId: PlanId): List<PlannerCost>
+    fun put(cost: PlannerCost)
+}
+
+class InMemoryPlanCostStore : PlanCostStore {
+    private val rows = ConcurrentHashMap<PlanCostId, PlannerCost>()
+    override fun ofPlan(planId: PlanId): List<PlannerCost> =
+        rows.values.filter { it.planId == planId }.sortedWith(compareBy({ it.createdAt }, { it.id.value }))
+    override fun put(cost: PlannerCost) { rows[cost.id] = cost }
+}
+
 class InMemoryProjectStore : ProjectStore {
     private val projects = ConcurrentHashMap<ProjectId, Project>()
     private val revisions = ConcurrentHashMap<ProjectRevisionId, ProjectRevision>()

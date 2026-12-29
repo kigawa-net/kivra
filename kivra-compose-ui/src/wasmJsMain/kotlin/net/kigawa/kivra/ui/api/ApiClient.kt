@@ -1524,6 +1524,28 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")
 
+    /** 計画策定費用 (docs/design/25)。`GET /api/plans/{id}/costs`。Planner ごとの合計と記録の一覧。 */
+    suspend fun getPlanCosts(planId: String): ApiPlanCosts =
+        getJson("/api/plans/${percentEncode(planId)}/costs")
+
+    /**
+     * Planner の計画策定費用を記録する。`POST /api/plans/{id}/planners/{plannerId}/costs` (201)。
+     * 費用は対応 Activity の予算から消費され、足りなければ 409 (INSUFFICIENT_BUDGET)。
+     */
+    suspend fun recordPlanPlannerCost(
+        planId: String,
+        plannerId: String,
+        amountMinor: Long,
+        currency: String = "JPY",
+        costType: String = "LLM",
+        note: String = "",
+    ): ApiPlanPlannerCost = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/costs",
+            RecordPlanCostBody(amountMinor, currency, costType, note),
+        ),
+    )
+
     /** Plan の監査ログ (docs/design/24)。`GET /api/plans/{id}/audit`。順序は (occurredAt, id) 昇順。 */
     suspend fun getPlanAudit(planId: String): List<ApiPlanAuditEvent> =
         getJson("/api/plans/${percentEncode(planId)}/audit")
@@ -1764,6 +1786,15 @@ private class CreatePlanBody(
 
 /** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
 @Serializable private class FinalizePlanBody(val revisionId: String)
+
+/** 計画策定費用の記録の本文 (server `RecordPlannerCostRequest`、docs/design/25)。 */
+@Serializable
+private class RecordPlanCostBody(
+    val amountMinor: Long,
+    val currency: String = "JPY",
+    val costType: String = "LLM",
+    val note: String = "",
+)
 
 /** 状態変更の本文 (server `PlanStatusRequest`)。reason は監査ログに残す任意の理由。 */
 @Serializable private class PlanStatusBody(val status: String, val reason: String = "")

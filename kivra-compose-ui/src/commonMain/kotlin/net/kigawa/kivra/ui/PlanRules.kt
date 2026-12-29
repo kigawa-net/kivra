@@ -131,6 +131,13 @@ fun plannerStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
+/**
+ * 費用合計の表示 (docs/design/25-plan-cost.md)。例: "1200 JPY, 300 USD"。記録が無ければ "未記録"。
+ * 金額の書式は hierarchy の Budget タブと同じ (amountMinor と通貨コードをそのまま並べる)。
+ */
+fun formatPlanCostTotals(totals: List<net.kigawa.kivra.ui.api.ApiPlanCostTotal>): String =
+    if (totals.isEmpty()) "未記録" else totals.joinToString(", ") { "${it.amountMinor} ${it.currency}" }
+
 /** 監査ログの操作の表示名 (docs/design/24-plan-audit.md)。 */
 fun planAuditActionLabel(action: String): String = when (action) {
     "PLAN_CREATED" -> "計画の作成"

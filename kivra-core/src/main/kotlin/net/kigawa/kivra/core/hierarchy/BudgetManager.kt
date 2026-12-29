@@ -157,6 +157,27 @@ class BudgetManager(
         }
     }
 
+    /**
+     * 予約を挟まない単発の費用記録 (計画策定費用など、事前の見積りを持たない消費)。
+     * 同じ通貨の全 Budget の利用可能額が足りるときだけ記録する (足りなければ INSUFFICIENT_BUDGET)。
+     * Budget が無い Activity は制限なしで記録する。費用は [CostType] と [Money] (正の額) で残す。
+     */
+    fun recordCost(activityId: ActivityId, executor: EntityRef, costType: CostType, amount: Money): Decision {
+        return guard {
+            if (activities.get(activityId) == null) return@guard refused(Refusal.NOT_FOUND)
+            if (amount.amountMinor <= 0) return@guard refused(Refusal.INVALID_MODIFICATION)
+            synchronized(lock) {
+                val now = clock.instant()
+                for (budget in budgets.byActivity(activityId).filter { it.limit.currency == amount.currency }) {
+                    val remaining = availableFor(budget, activityId, now)
+                    if (remaining.amountMinor < amount.amountMinor) return@guard refused(Refusal.INSUFFICIENT_BUDGET)
+                }
+                costs.put(CostEntry(newCostEntryId(), activityId, executor, costType, amount, now))
+            }
+            allowed()
+        }
+    }
+
     /** 期限切れ予約の掃除。消した件数を返す。 */
     fun releaseExpired(now: Instant = clock.instant()): Int {
         synchronized(lock) {

@@ -248,7 +248,6 @@ class McpHierarchyToolsTest {
             // 操作コンテキスト (docs/design/23)。sub-bob は USER Activity "u" に対応付けられた運用者。
             val activities = DbActivityStore(db.database, clock)
             val members = InMemoryUserActivityMemberStore()
-            val bobOwner = oidcOwnerKey(OidcTestTokens.ISSUER, "sub-bob")!!
             val operations = OperationContextService(
                 activities, DbOrderStore(db.database, clock), DbTaskStore(db.database, clock),
                 members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
@@ -272,7 +271,7 @@ class McpHierarchyToolsTest {
                 """{"name":"R","type":"AI","parent_id":"$rootId"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
-            members.add(ActivityId(user), bobOwner, java.time.Instant.now())
+            // USER Activity の作成者は自動対応付けされる (REST / MCP 共通)。members.add は呼ばない。
 
             // ヘッダの無い呼び出しは主体を名れない (fail closed)。従来の読み取りは変わらない。
             val noContext = rpc(

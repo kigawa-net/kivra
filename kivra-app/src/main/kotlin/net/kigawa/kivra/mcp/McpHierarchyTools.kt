@@ -254,7 +254,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("name", "description", "type", "parent_id", "project_id", "operation_kind", "operation_config", "domain_binds", "scoped_binds")
         val name = validatedText(args.requiredString("name"), HIERARCHY_TEXT_MAX_CODE_POINTS)
             ?: throw InvalidParamsException("name is required")
@@ -297,6 +297,8 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         )
         when (val decision = deps.activities.create(activity)) {
             is Decision.Allowed -> {
+                // REST と同じく、USER Activity は作成者を自動対応付けする (通常モードで選べるようにする)。
+                if (type == ActivityType.USER) deps.operations?.addUserMember(activity.id, caller.principal)
                 hierarchyOperatorLog.info("hierarchy activity create id=${activity.id.value} via=mcp")
                 ToolOutcome(false, "activity created", buildJsonObject { put("id", activity.id.value) }, "OK")
             }

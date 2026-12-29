@@ -13,6 +13,7 @@ import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.SelfDevTask
 import net.kigawa.kivra.db.TaskTransition
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.operatorTag
 import net.kigawa.kivra.routes.replanAsOperator
 import net.kigawa.kivra.routes.requeueAsOperator
@@ -68,6 +69,8 @@ private val BIDI_CONTROLS = setOf('؜', '‎', '‏', '‪', '‫', '‬', '‭'
 class McpTaskTools(
     private val tasks: SelfDevOperatorRepository,
     private val textEnabled: Boolean,
+    /** 操作コンテキスト service (docs/design/23)。配線時、操作ヘッダ付きの通常モードでは選択中 User Activity の Project だけを扱う。 */
+    private val operations: OperationContextService? = null,
 ) {
     fun tools(): List<McpTool> = listOf(taskList())
 
@@ -91,7 +94,8 @@ class McpTaskTools(
         val found = tasks.task(id)
         if (found != null) caller.recordRead(listOf(found.projectId), "mcp.task_list")
         // A task of a project the caller may not read is the same not-found as a missing one (ADR 0022 PR-D3).
-        val root = found?.takeIf { caller.readScope.sees(it.projectId) }
+        val scope = caller.operationScope(operations)
+        val root = found?.takeIf { caller.readScope.sees(it.projectId) && (scope == null || scope.allowsProject(it.projectId)) }
         if (root == null) {
             ToolOutcome(true, "task not found", buildJsonObject { put("reason_code", "NOT_FOUND") }, "NOT_FOUND")
         } else {
@@ -132,8 +136,19 @@ class McpTaskTools(
  * write switch is on and the autopilot answers ([buildMcpRouteDeps]). The input is strict: `task_id` and `version`. The output has ids,
  * fixed codes and the version, and no title or body. The approve, the skip and the replan write their own operator line with `via=mcp`.
  */
-class McpTaskWriteTools(private val tasks: SelfDevOperatorRepository) {
+class McpTaskWriteTools(
+    private val tasks: SelfDevOperatorRepository,
+    /** 操作コンテキスト service (docs/design/23)。配線時、操作ヘッダ付きの通常モードでは選択中 User Activity の Project だけを操作できる。 */
+    private val operations: OperationContextService? = null,
+) {
     fun tools(): List<McpTool> = listOf(taskRequeue(), taskApprove(), taskSkip(), taskReplan())
+
+    /** 対象タスクが選択中 User Activity の Project の外なら FORBIDDEN_SCOPE (ヘッダ無し・特権・未存在は通す)。 */
+    private fun scopeDenied(caller: McpCaller, taskId: String): Boolean {
+        val scope = caller.operationScope(operations) ?: return false
+        val projectId = tasks.task(taskId)?.projectId ?: return false
+        return !scope.allowsProject(projectId)
+    }
 
     private fun taskApprove() = McpTool(
         name = "kivra_task_approve",
@@ -172,6 +187,7 @@ class McpTaskWriteTools(private val tasks: SelfDevOperatorRepository) {
         args.requireOnly("task_id", "version")
         val id = args.requiredString("task_id", TASK_ID_SHAPE)
         val version = args.requiredVersion()
+        if (scopeDenied(caller, id)) return forbiddenScopeOutcome()
         return when (val r = tasks.replanAsOperator(id, version, caller.principal, viaMcp = true)) {
             is TaskTransition.Moved -> ToolOutcome(
                 isError = false,
@@ -211,6 +227,7 @@ class McpTaskWriteTools(private val tasks: SelfDevOperatorRepository) {
         args.requireOnly("task_id", "version")
         val id = args.requiredString("task_id", TASK_ID_SHAPE)
         val version = args.requiredVersion()
+        if (scopeDenied(caller, id)) return forbiddenScopeOutcome()
         val result = when (kind) {
             DecisionKind.APPROVE -> tasks.approveTask(id, version, caller.principal)
             DecisionKind.SKIP -> tasks.skipTask(id, version)
@@ -270,6 +287,7 @@ class McpTaskWriteTools(private val tasks: SelfDevOperatorRepository) {
         args.requireOnly("task_id", "version")
         val id = args.requiredString("task_id", TASK_ID_SHAPE)
         val version = args.requiredVersion()
+        if (scopeDenied(caller, id)) return forbiddenScopeOutcome()
         return when (val r = tasks.requeueAsOperator(id, version, caller.principal)) {
             is TaskTransition.Moved -> ToolOutcome(
                 isError = false,

@@ -13,6 +13,7 @@ import net.kigawa.kivra.db.TaskRequestSubmitResult
 import net.kigawa.kivra.db.TooManyPendingRequestsException
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.routes.MAX_IDEMPOTENCY_KEY_CODE_POINTS
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.MAX_TASK_TITLE_CODE_POINTS
 import net.kigawa.kivra.routes.validatedText
 import org.slf4j.LoggerFactory
@@ -46,6 +47,8 @@ private val REQUEST_LOG = LoggerFactory.getLogger("net.kigawa.kivra.selfdev.task
 class McpRequestTools(
     private val requests: TaskRequestRepository,
     private val projects: ProjectRepository,
+    /** 操作コンテキスト service (docs/design/23)。配線時、操作ヘッダ付きの通常モードでは選択中 User Activity の Project に限る。 */
+    private val operations: OperationContextService? = null,
 ) {
     fun tools(): List<McpTool> = listOf(requestSubmit(), requestList())
 
@@ -101,6 +104,8 @@ class McpRequestTools(
             ?: throw InvalidParamsException("idempotency_key must be 1-128 characters without control characters")
         val projectId = args.requiredString("project_id", Regex(REQUEST_ID_SHAPE))
         if (projects.get(projectId) == null) return refusal("PROJECT_NOT_FOUND", "project not found")
+        val scope = caller.operationScope(operations)
+        if (scope != null && !scope.allowsProject(projectId)) return refusal("FORBIDDEN_SCOPE", "forbidden scope")
         val submitted = try {
             requests.submit(projectId, caller.principal, key, title)
         } catch (_: TooManyPendingRequestsException) {
@@ -138,6 +143,8 @@ class McpRequestTools(
         if (projects.get(projectId) == null) return refusal("PROJECT_NOT_FOUND", "project not found")
         // A project the caller may not read is the same not-found as a missing one (ADR 0022 PR-D3).
         if (!caller.readScope.sees(projectId)) return refusal("PROJECT_NOT_FOUND", "project not found")
+        val scope = caller.operationScope(operations)
+        if (scope != null && !scope.allowsProject(projectId)) return refusal("FORBIDDEN_SCOPE", "forbidden scope")
         val rows = requests.list(projectId, caller.principal, decidable = false, limit = REQUEST_LIST_LIMIT)
         val structured = buildJsonObject {
             put("project_id", projectId)

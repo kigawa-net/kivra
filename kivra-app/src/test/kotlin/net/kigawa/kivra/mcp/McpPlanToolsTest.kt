@@ -39,11 +39,17 @@ import net.kigawa.kivra.db.DbPlanInvitationStore
 import net.kigawa.kivra.db.DbPlanRevisionStore
 import net.kigawa.kivra.db.DbPlanStore
 import net.kigawa.kivra.db.DbPlannerStore
+import net.kigawa.kivra.db.DbOrderStore
 import net.kigawa.kivra.db.DbProjectStore
+import net.kigawa.kivra.db.DbTaskStore
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.Ulid
 import net.kigawa.kivra.github.RepoRef
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.PermissionGuard
 import net.kigawa.kivra.routes.legacyPermissionGuard
 
@@ -118,13 +124,17 @@ class McpPlanToolsTest {
         text: Boolean = false,
         guard: PermissionGuard? = null,
         writeEnabled: Boolean = false,
+        operations: OperationContextService? = null,
     ): McpRouteDeps {
         val e = env(plan, text, writeEnabled)
         return buildMcpRouteDeps(
             McpSettings.fromEnv(e), e, f.db.runs, repo,
             jwkProvider = OidcTestTokens.jwks(), guard = guard,
             projects = ProjectRepository(f.db.database, clock),
-            plans = if (plan) McpPlanDeps(f.planManager, f.projectStore, f.activities, textEnabled = text) else null,
+            plans = if (plan) {
+                McpPlanDeps(f.planManager, f.projectStore, f.activities, textEnabled = text, operations = operations)
+            } else null,
+            operations = operations,
         )!!
     }
 
@@ -135,10 +145,15 @@ class McpPlanToolsTest {
         }
     }
 
-    private suspend fun ApplicationTestBuilder.rpc(body: String, token: String): HttpResponse =
+    private suspend fun ApplicationTestBuilder.rpc(
+        body: String,
+        token: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): HttpResponse =
         client.post("/mcp") {
             header(HttpHeaders.Host, McpTestTokens.HOST)
             header(HttpHeaders.Authorization, "Bearer $token")
+            extraHeaders.forEach { (name, value) -> header(name, value) }
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -372,4 +387,73 @@ class McpPlanToolsTest {
             f.db.close()
         }
     }
+    @Test
+    fun `plan tools follow the operation context when the headers are present`() {
+        val f = fixture()
+        try {
+            val members = InMemoryUserActivityMemberStore()
+            val operations = OperationContextService(
+                f.activities, DbOrderStore(f.db.database, clock), DbTaskStore(f.db.database, clock),
+                members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
+            )
+            val userOwner = oidcOwnerKey(OidcTestTokens.ISSUER, "sub-bob")!!
+            for (id in listOf("act-user", "act-outside")) {
+                f.activities.put(
+                    Activity(
+                        id = ActivityId(id), parentId = null, type = ActivityType.USER, name = id, description = "",
+                        operation = OperationDefinition(kind = "noop"), domainBindPerms = emptySet(), scopedBindPerms = emptySet(),
+                        revision = 0, status = ActivityStatus.ACTIVE,
+                    ),
+                )
+            }
+            operations.addUserMember(ActivityId("act-user"), userOwner)
+            testApplication {
+                setUp(deps(f, plan = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), operations = operations))
+                val normal = mapOf("X-Kivra-Operation-Mode" to "normal", "X-Acting-Activity" to "act-user")
+                // ヘッダ無し (LEGACY) は従来どおり別 Activity 名義で作成できる。
+                val outsidePlan = rpc(
+                    call("kivra_plan_create", """{"type":"CREATE","created_by":"act-outside","name":"outside"}"""),
+                    writeToken,
+                ).json()
+                assertFalse(outsidePlan.isError(), outsidePlan.toString())
+                val outsidePlanId = outsidePlan.structured()["id"]!!.jsonPrimitive.content
+
+                // ヘッダ無しなら範囲外の Plan も読める (AI の API トークン経路)。
+                assertFalse(
+                    rpc(call("kivra_plan_get", """{"id":"$outsidePlanId"}"""), writeToken).json().isError(),
+                )
+
+                // 通常モード: 選択中 User Activity が参加していない Plan は読めず、別 Activity 名義でも作成できない。
+                val deniedGet = rpc(call("kivra_plan_get", """{"id":"$outsidePlanId"}"""), writeToken, normal).json()
+                assertTrue(deniedGet.isError(), deniedGet.toString())
+                assertEquals("FORBIDDEN_SCOPE", deniedGet.errorCode())
+                val deniedCreate = rpc(
+                    call("kivra_plan_create", """{"type":"CREATE","created_by":"act-outside","name":"x"}"""),
+                    writeToken, normal,
+                ).json()
+                assertEquals("FORBIDDEN_SCOPE", deniedCreate.errorCode())
+                val ownPlan = rpc(
+                    call("kivra_plan_create", """{"type":"CREATE","created_by":"act-user","name":"own"}"""),
+                    writeToken, normal,
+                ).json()
+                assertFalse(ownPlan.isError(), ownPlan.toString())
+                val ownPlanId = ownPlan.structured()["id"]!!.jsonPrimitive.content
+                val listed = rpc(call("kivra_plan_list", """{}"""), writeToken, normal).json()
+                assertFalse(listed.isError(), listed.toString())
+                val ids = listed.structured()["plans"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+                assertTrue(ownPlanId in ids && outsidePlanId !in ids, "ids=$ids")
+                val deniedInvite = rpc(
+                    call(
+                        "kivra_plan_invite",
+                        """{"plan_id":"$ownPlanId","activity_id":"act-outside"}""",
+                    ),
+                    writeToken, normal,
+                ).json()
+                assertEquals("FORBIDDEN_SCOPE", deniedInvite.errorCode())
+            }
+        } finally {
+            f.db.close()
+        }
+    }
+
 }

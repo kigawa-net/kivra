@@ -12,6 +12,7 @@ import net.kigawa.kivra.db.DevelopmentRunRepository
 import net.kigawa.kivra.db.ProjectFilter
 import net.kigawa.kivra.db.SELF_DEV_TASK_PREFIX
 import net.kigawa.kivra.github.RepoRef
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.narrow
 import net.kigawa.kivra.routes.pullRequestUrlOf
 
@@ -30,6 +31,8 @@ private const val MAX_LIST_LIMIT = 50
 class McpRunTools(
     private val runs: DevelopmentRunRepository,
     private val targetRepo: RepoRef?,
+    /** 操作コンテキスト service (docs/design/23)。配線時、操作ヘッダ付きの通常モードでは選択中 User Activity の Project だけを扱う。 */
+    private val operations: OperationContextService? = null,
 ) {
     fun tools(): List<McpTool> = listOf(runList(), runGet())
 
@@ -61,7 +64,9 @@ class McpRunTools(
                 ?: throw InvalidParamsException("cursor is not valid")
         }
         // The runs of the projects the caller may read (ADR 0022 PR-D3), narrowed in SQL before the limit. Shadow only records what would be hidden.
+        val scope = caller.operationScope(operations)
         val page = runs.listSelfDevPage(caller.principal, limit, after, caller.readScope.narrow(ProjectFilter.All))
+            .filter { scope == null || scope.allowsProject(it.projectId) }
         caller.recordRead(page.map { it.projectId }, "mcp.run_list")
         val items = buildJsonArray { page.forEach { add(runJson(it)) } }
         val structured = buildJsonObject {
@@ -89,7 +94,8 @@ class McpRunTools(
         val own = runs.getTask(RunId(id), caller.principal)?.takeIf { it.taskId.startsWith(SELF_DEV_TASK_PREFIX) }
         if (own != null) caller.recordRead(listOf(own.projectId), "mcp.run_get")
         // A run of a project the caller may not read is the same not-found as a missing one (ADR 0022 PR-D3).
-        val run = own?.takeIf { caller.readScope.sees(it.projectId) }
+        val scope = caller.operationScope(operations)
+        val run = own?.takeIf { caller.readScope.sees(it.projectId) && (scope == null || scope.allowsProject(it.projectId)) }
         if (run == null) {
             ToolOutcome(true, "run not found", buildJsonObject { put("reason_code", "NOT_FOUND") }, "NOT_FOUND")
         } else {

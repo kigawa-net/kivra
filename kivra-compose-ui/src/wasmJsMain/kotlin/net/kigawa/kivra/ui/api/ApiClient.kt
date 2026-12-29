@@ -143,9 +143,21 @@ object ApiClient {
         return if (scope == "all") getJson("/api/admin/runs?limit=100&$filter") else getJson("/api/runs?$filter")
     }
 
-    /** Run の詳細(イベントを含む)。`GET /api/runs/{id}`。404 は存在しない/他人の Run。 */
-    suspend fun getRun(runId: String): ApiRun =
-        getJson("/api/runs/${percentEncode(runId)}")
+    /** Run の詳細(イベントを含む)。自分の Run は `GET /api/runs/{id}`、他 principal の Run(「全員の Run」から開いた場合)は
+     *  本人向けの経路が 404 になるので、運用者向けの `GET /api/admin/runs/{id}` にフォールバックする。
+     *  運用者でない・存在しない Run は元の 404 のまま。 */
+    suspend fun getRun(runId: String): ApiRun {
+        return try {
+            getJson(ProjectApi.runDetail(runId))
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            try {
+                getJson(ProjectApi.adminRunDetail(runId))
+            } catch (fallback: ApiException) {
+                if (fallback.status == 403 || fallback.status == 404) throw e else throw fallback
+            }
+        }
+    }
 
     /** Task の詳細。`GET /api/selfdev/tasks/{id}`。404 は存在しない id、503 は自律運転が off。 */
     suspend fun getTask(taskId: String): ApiTaskDetail =

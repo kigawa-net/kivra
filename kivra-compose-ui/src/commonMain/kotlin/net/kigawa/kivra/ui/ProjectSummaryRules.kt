@@ -18,3 +18,14 @@ fun runningCountOf(byState: Map<String, Long>): Long =
 /** 失敗・解放待ちの Run の件数。 */
 fun attentionRunCountOf(byState: Map<String, Long>): Long =
     byState.filterKeys { it in ATTENTION_RUN_STATES }.values.sum()
+
+/** マージ待ち PR の Run の状態。kivra は PR を作った後は人がレビュー・マージする。 */
+private const val WAITING_MERGE_STATE = "PULL_REQUEST"
+
+/**
+ * マージ待ち PR の件数(状態が PULL_REQUEST の Run)。利用データ(dev DB)では PULL_REQUEST から
+ * COMPLETED まで平均 8 時間・最長 5 日超かかっており、放置された PR は平均 2 日で閉じられていた。
+ * 「実行中」に埋もれさせず、要対応として独立に数える。
+ */
+fun waitingMergeCountOf(byState: Map<String, Long>): Long =
+    byState[WAITING_MERGE_STATE] ?: 0L

@@ -11,12 +11,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import net.kigawa.kivra.ui.isUnassigned
+import net.kigawa.kivra.ui.nowMillis
 import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.IdempotencyKeys
 import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.LocalSelfDevAvailability
 import net.kigawa.kivra.ui.Route
+import net.kigawa.kivra.ui.RunListFilter
 import net.kigawa.kivra.ui.SubmitFailure
 import net.kigawa.kivra.ui.SubmitKind
 import net.kigawa.kivra.ui.SubmitResult
@@ -26,11 +30,17 @@ import net.kigawa.kivra.ui.TaskSignature
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiRun
 import net.kigawa.kivra.ui.displayTime
+import net.kigawa.kivra.ui.failureReasonSummary
 import net.kigawa.kivra.ui.pullRequestText
+import net.kigawa.kivra.ui.runDurationText
+import net.kigawa.kivra.ui.runFilterCounts
 import net.kigawa.kivra.ui.runKindText
+import net.kigawa.kivra.ui.runMatchesFilter
 import net.kigawa.kivra.ui.runReasonText
 import net.kigawa.kivra.ui.runStateText
 import net.kigawa.kivra.ui.runTitleText
+import net.kigawa.kivra.ui.runWaitNotice
+import net.kigawa.kivra.ui.sortedRunsForFilter
 import net.kigawa.kivra.ui.api.ApiSession
 import net.kigawa.kivra.ui.codePointCount
 import net.kigawa.kivra.ui.effectiveKind
@@ -51,6 +61,8 @@ import net.kigawa.kivra.ui.SESSION_EXPIRED_MESSAGE
 @Composable
 fun TasksScreen(projectId: String, onNavigate: (Route) -> Unit) {
     var scope by remember { mutableStateOf("mine") }
+    // 状態での絞り込み。利用データでは終端 Run の 4 割強が失敗なため、失敗だけをすぐ見られるようにする。
+    var filter by remember { mutableStateOf(RunListFilter.ALL) }
     // 投入が成功したら一覧を読み直す(旧 UI の refreshRuns)。
     var listReload by remember { mutableStateOf(0) }
     val perms = LocalCallerPermissions.current
@@ -59,6 +71,8 @@ fun TasksScreen(projectId: String, onNavigate: (Route) -> Unit) {
     val loaded = rememberLoad(listOf(scope, projectId), reload = listReload) {
         ApiClient.getRunsIn(projectId, scope)
     }
+    // 絞り込みは表示だけ(取得のやり直しはしない)。サマリーと件数は絞り込み前の一覧から出す。
+    val allRuns = loaded.value ?: emptyList()
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         // Scope toggle
@@ -83,15 +97,55 @@ fun TasksScreen(projectId: String, onNavigate: (Route) -> Unit) {
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 失敗の要約(理由の記録が無い失敗は「理由の記録なし」)。失敗が無いときは出さない。
+        failureReasonSummary(allRuns)?.let { summary ->
+            SelectableText(
+                summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // 状態での絞り込み(件数つき)。0 件の絞り込みも選べる(選んだ結果が空であることを出す)。
+        // 狭い画面でははみ出すので、横にスクロールできる(ActivityGraphCanvas と同じ)。
+        val counts = runFilterCounts(allRuns)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (candidate in RunListFilter.entries) {
+                FilterChip(
+                    selected = filter == candidate,
+                    onClick = { filter = candidate },
+                    label = { SelectableText("${candidate.label} ${counts[candidate] ?: 0}") },
+                )
+            }
+        }
+        // PR 待ちは古い順に並べる(放置を早く見つけられるように)。並びが一覧と違うことを示す。
+        if (filter == RunListFilter.WAITING_MERGE) {
+            SelectableText(
+                "古い順（作成が早い順）に表示しています",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Run list. 残りの高さを使い、フォームを下に残す。
         Column(modifier = Modifier.weight(1f)) {
             LoadedList(loaded, emptyText = "Run が見つかりません") { runs ->
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(runs) { run ->
-                        RunCard(run, showCreator = scope == "all", onClick = { onNavigate(Route.RunDetail(run.runId)) })
-                        Divider()
+                val visible = sortedRunsForFilter(runs.filter { runMatchesFilter(it.state, filter) }, filter)
+                if (visible.isEmpty()) {
+                    SelectableText("この絞り込みの Run はありません")
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        items(visible) { run ->
+                            RunCard(run, showCreator = scope == "all", onClick = { onNavigate(Route.RunDetail(run.runId)) })
+                            Divider()
+                        }
                     }
                 }
             }
@@ -241,14 +295,17 @@ private fun SubmitTaskCard(projectId: String, onAccepted: () -> Unit) {
 }
 
 /**
- * Run の一行(旧 UI の runRow)。題名、状態、種別、作成日時、(全員の一覧では)作成者、理由、PR。
+ * Run の一行(旧 UI の runRow)。題名、状態、種別、作成日時、所要時間・経過時間、(全員の一覧では)作成者、理由、PR。
  * 種別や状態の表示は [runKindText] / [runStateText] の表を使い、知らない値はそのまま出す。
+ * 利用データでは完了まで平均 8 時間掛かるため、動いている Run の経過と終端 Run の所要を一覧で出す。
  */
 @Composable
 private fun RunCard(run: ApiRun, showCreator: Boolean, onClick: () -> Unit) {
     val kind = runKindText(run.mode)
     val state = runStateText(run.state)
     val reason = runReasonText(run.reasonCode)
+    val duration = runDurationText(run.state, run.createdAt, run.updatedAt, nowMillis().toLong())
+    val waitNotice = runWaitNotice(run.state, run.createdAt, nowMillis().toLong())
     Card(modifier = Modifier.fillMaxWidth().padding(8.dp).clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -266,6 +323,17 @@ private fun RunCard(run: ApiRun, showCreator: Boolean, onClick: () -> Unit) {
             SelectableText("${kind.label} | 作成日時: ${displayTime(run.createdAt)}$creator",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (duration.isNotEmpty()) {
+                SelectableText(duration,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // 平均を大きく超えて PR を待っている Run(利用データでは放置 PR は平均 2 日で閉じられた)。
+            if (waitNotice.isNotEmpty()) {
+                SelectableText(waitNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
             if (run.projectName != null) {
                 SelectableText("プロジェクト: ${run.projectName}",
                     style = MaterialTheme.typography.bodySmall,

@@ -1,0 +1,69 @@
+package net.kigawa.kivra.ui
+
+import net.kigawa.kivra.ui.api.ApiRunEvent
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class RunEventRulesTest {
+
+    private var seq = 0L
+    private fun event(action: String, result: String = "OK", occurredAt: String = "2026-12-01T00:00:00Z"): ApiRunEvent =
+        ApiRunEvent(seq = seq++, occurredAt = occurredAt, action = action, result = result)
+
+    @Test
+    fun withoutAutoMergeJudgementsEveryEventIsKeptAsIs() {
+        val events = listOf(event("RUN_CREATED"), event("RUN_TRANSITION"), event("RUN_PR_BOUND"))
+        val timeline = runTimeline(events)
+        assertEquals(3, timeline.size)
+        assertEquals(events, timeline.map { assertIs<RunTimelineEntry.Event>(it).event })
+    }
+
+    @Test
+    fun aSingleJudgementStaysASingleEvent() {
+        val events = listOf(event("RUN_CREATED"), event("AUTO_MERGE_JUDGED", "REFUSE"), event("RUN_TRANSITION"))
+        val timeline = runTimeline(events)
+        assertEquals(3, timeline.size)
+        assertEquals(events, timeline.map { assertIs<RunTimelineEntry.Event>(it).event })
+    }
+
+    @Test
+    fun repeatedJudgementsCollapseIntoOneSummaryAtTheLastJudgement() {
+        val events = listOf(
+            event("RUN_CREATED", occurredAt = "2026-12-11T00:14:48Z"),
+            event("AUTO_MERGE_JUDGED", "REFUSE", occurredAt = "2026-12-11T00:20:16Z"),
+            event("PR_AI_REVIEW", "POSTED", occurredAt = "2026-12-11T00:23:21Z"),
+            event("AUTO_MERGE_JUDGED", "REFUSE", occurredAt = "2026-12-11T01:58:13Z"),
+            event("AUTO_MERGE_JUDGED", "HOLD", occurredAt = "2026-12-11T16:13:09Z"),
+            event("AUTO_MERGE_JUDGED", "REFUSE", occurredAt = "2026-12-12T14:31:11Z"),
+            event("RUN_TRANSITION", occurredAt = "2026-12-18T02:07:37Z"),
+        )
+        val timeline = runTimeline(events)
+        assertEquals(4, timeline.size)
+        assertIs<RunTimelineEntry.Event>(timeline[0])
+        assertIs<RunTimelineEntry.Event>(timeline[1])
+        assertEquals("PR_AI_REVIEW", (timeline[1] as RunTimelineEntry.Event).event.action)
+        val summary = assertIs<RunTimelineEntry.AutoMergeJudgements>(timeline[2])
+        assertEquals(4, summary.count)
+        assertEquals("2026-12-11T00:20:16Z", summary.firstAt)
+        assertEquals("2026-12-12T14:31:11Z", summary.lastAt)
+        // 回数の多い順、同数は結果コードの順
+        assertEquals(listOf("REFUSE" to 3, "HOLD" to 1), summary.results)
+        assertEquals("RUN_TRANSITION", (timeline[3] as RunTimelineEntry.Event).event.action)
+    }
+
+    @Test
+    fun summaryWithTiedResultsIsStable() {
+        val events = listOf(
+            event("AUTO_MERGE_JUDGED", "HOLD"),
+            event("AUTO_MERGE_JUDGED", "ELIGIBLE"),
+        )
+        val summary = assertIs<RunTimelineEntry.AutoMergeJudgements>(runTimeline(events).single())
+        assertEquals(listOf("ELIGIBLE" to 1, "HOLD" to 1), summary.results)
+    }
+
+    @Test
+    fun emptyEventsGiveAnEmptyTimeline() {
+        assertEquals(emptyList(), runTimeline(emptyList()))
+    }
+}

@@ -27,10 +27,16 @@ data class PrReviewBinding(val repository: String, val prNumber: Int)
 /** The states of one review row (`selfdev_pr_reviews`, V45). */
 enum class PrReviewState { CLAIMED, POSTED, FAILED, UNKNOWN, INVALID, SKIPPED }
 
+/** The latest AI review of a Run, for the Run detail view: the row's state, verdict and finding count. */
+data class PrReviewSummary(val state: String, val verdict: String?, val findingCount: Int)
+
 /** The database side of the review: the reads of the Runs, the rows that make a review idempotent, and the audit event. */
 interface PrReviewStore {
     /** The ids of the self-development Runs in PULL_REQUEST, oldest first, at most [limit]. */
     fun pullRequestRunIds(limit: Int): List<RunId>
+
+    /** The latest review row of [runId] (the newest head), or null when the Run was never reviewed. Read only. */
+    fun latestForRun(runId: RunId): PrReviewSummary?
 
     /** The pull request the Run is bound to, or null when it has none. */
     fun binding(runId: RunId): PrReviewBinding?
@@ -70,6 +76,14 @@ class DbPrReviewStore(
 ) : PrReviewStore {
 
     override fun pullRequestRunIds(limit: Int): List<RunId> = runs.selfDevRunIdsInState(DevelopmentRunState.PULL_REQUEST, limit)
+
+    override fun latestForRun(runId: RunId): PrReviewSummary? = transaction(database) {
+        execQuery(
+            "SELECT state, verdict, finding_count FROM selfdev_pr_reviews WHERE run_id = ? " +
+                "ORDER BY updated_at DESC, created_at DESC LIMIT 1",
+            runId.value,
+        ) { PrReviewSummary(it.getString(1), it.getString(2), it.getInt(3)) }.firstOrNull()
+    }
 
     override fun binding(runId: RunId): PrReviewBinding? {
         val b = runs.loadPullRequestBinding(runId) ?: return null

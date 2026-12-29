@@ -35,6 +35,14 @@ class ProjectApiPathTest {
     }
 
     @Test
+    fun runDetailsUseTheOwnRouteAndTheAdminRouteAsFallback() {
+        assertEquals("/api/runs/01M9H7ARJTKSRA3SEVN59DFWX5", ProjectApi.runDetail("01M9H7ARJTKSRA3SEVN59DFWX5"))
+        assertEquals("/api/admin/runs/01M9H7ARJTKSRA3SEVN59DFWX5", ProjectApi.adminRunDetail("01M9H7ARJTKSRA3SEVN59DFWX5"))
+        assertEquals("/api/runs/a%20b%2Fc", ProjectApi.runDetail("a b/c"))
+        assertEquals("/api/admin/runs/a%20b%2Fc", ProjectApi.adminRunDetail("a b/c"))
+    }
+
+    @Test
     fun unassignedListsUseTheOldRoutesWithTheProjectIdQuery() {
         assertEquals("/api/selfdev/orders?projectId=unassigned", ProjectApi.orders("unassigned"))
         assertEquals("/api/selfdev/stop-requests?state=PENDING&projectId=unassigned", ProjectApi.approvals("unassigned"))

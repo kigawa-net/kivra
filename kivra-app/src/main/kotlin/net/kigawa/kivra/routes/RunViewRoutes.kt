@@ -17,6 +17,7 @@ import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.selfdev.GitHubAuth
 import net.kigawa.kivra.selfdev.SelfDevForge
 import net.kigawa.kivra.selfdev.SelfDevSettings
+import net.kigawa.kivra.selfdev.review.PrReviewStore
 
 /**
  * Read-only views for the Web UI (`/ui/compose`). Registered with the Task API identity, so every route needs an authenticated caller
@@ -66,6 +67,7 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
     guard: PermissionGuard = offPermissionGuard(),
     projectRepo: ProjectRepository? = null,
     operations: OperationContextService? = null,
+    prReviews: PrReviewStore? = null,
 ) {
     val targetRepo = selfDev.config?.repo
 
@@ -135,6 +137,6 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             return@get
         }
         if (!call.requireProjectScope(operations, run.projectId)) return@get
-        call.respond(runs.viewOf(run, targetRepo, createdBy = run.principal, withEvents = true, projectRepo = projectRepo))
+        call.respond(runs.viewOf(run, targetRepo, createdBy = run.principal, withEvents = true, projectRepo = projectRepo, includeTaskBody = true, prReview = prReviews.reviewViewOf(run.runId)))
     }
 }

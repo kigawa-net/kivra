@@ -1524,6 +1524,10 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")
 
+    /** Plan の監査ログ (docs/design/24)。`GET /api/plans/{id}/audit`。順序は (occurredAt, id) 昇順。 */
+    suspend fun getPlanAudit(planId: String): List<ApiPlanAuditEvent> =
+        getJson("/api/plans/${percentEncode(planId)}/audit")
+
     /**
      * 計画の作成。`POST /api/plans` (201)。[type] は "CREATE" / "REPLAN"。
      * REPLAN は対象 Project と基準 Revision が必須 (409 は競合・404 は無い Project)。
@@ -1617,8 +1621,8 @@ private class HierarchyCreateTaskBody(
     )
 
     /** Plan の状態変更 (一時停止・取り消し・アーカイブ・再開)。`POST /api/plans/{id}/status`。遷移表に無ければ 409。 */
-    suspend fun changePlanStatus(planId: String, status: String) =
-        postWrite("/api/plans/${percentEncode(planId)}/status", PlanStatusBody(status))
+    suspend fun changePlanStatus(planId: String, status: String, reason: String = "") =
+        postWrite("/api/plans/${percentEncode(planId)}/status", PlanStatusBody(status, reason))
 
     /** Plan から作られた Project。`GET /api/plan-projects/{id}`。404 は無い Project。 */
     suspend fun getPlanProject(projectId: String): ApiPlanProject =
@@ -1632,9 +1636,13 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanProjectRevisions(projectId: String): List<ApiPlanProjectRevision> =
         getJson("/api/plan-projects/${percentEncode(projectId)}/revisions")
 
-    /** Project の状態変更。`POST /api/plan-projects/{id}/status`。 */
-    suspend fun changePlanProjectStatus(projectId: String, status: String) =
-        postWrite("/api/plan-projects/${percentEncode(projectId)}/status", PlanStatusBody(status))
+    /** Project の監査ログ (生成・改変・状態変更、docs/design/24)。`GET /api/plan-projects/{id}/audit`。 */
+    suspend fun getPlanProjectAudit(projectId: String): List<ApiPlanAuditEvent> =
+        getJson("/api/plan-projects/${percentEncode(projectId)}/audit")
+
+    /** Project の状態変更。`POST /api/plan-projects/{id}/status`。reason は監査ログに残る。 */
+    suspend fun changePlanProjectStatus(projectId: String, status: String, reason: String = "") =
+        postWrite("/api/plan-projects/${percentEncode(projectId)}/status", PlanStatusBody(status, reason))
 
     // ---- 操作コンテキスト (V87: 通常は User Activity、特権は短期付与) ----
 
@@ -1757,8 +1765,8 @@ private class CreatePlanBody(
 /** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
 @Serializable private class FinalizePlanBody(val revisionId: String)
 
-/** 状態変更の本文 (server `PlanStatusRequest`)。 */
-@Serializable private class PlanStatusBody(val status: String)
+/** 状態変更の本文 (server `PlanStatusRequest`)。reason は監査ログに残す任意の理由。 */
+@Serializable private class PlanStatusBody(val status: String, val reason: String = "")
 
 /** 議論の送信の本文 (server `SendMessageRequest`)。recipientPlannerId は省略で全 Planner 共有。 */
 @Serializable

@@ -15,6 +15,10 @@ import net.kigawa.kivra.core.plan.InvitationStatus
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
+import net.kigawa.kivra.core.plan.PlanAuditAction
+import net.kigawa.kivra.core.plan.PlanAuditEvent
+import net.kigawa.kivra.core.plan.PlanAuditEventId
+import net.kigawa.kivra.core.plan.PlanAuditStore
 import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
 import net.kigawa.kivra.core.plan.PlanMessage
@@ -395,6 +399,49 @@ class DbPlanMessageStore(private val database: Database) : PlanMessageStore {
             it[recipientPlannerId] = message.recipientPlannerId?.value
             it[content] = message.content
             it[createdAt] = message.createdAt.toDb()
+        }
+    }
+}
+
+private fun ResultRow.toPlanAuditEvent(): PlanAuditEvent = PlanAuditEvent(
+    id = PlanAuditEventId(this[PlanAuditEventsTable.id]),
+    planId = this[PlanAuditEventsTable.planId]?.let(::PlanId),
+    projectId = this[PlanAuditEventsTable.projectId]?.let(::ProjectId),
+    action = PlanAuditAction.valueOf(this[PlanAuditEventsTable.action]),
+    reason = this[PlanAuditEventsTable.reason],
+    detail = this[PlanAuditEventsTable.detail],
+    actorActivityId = this[PlanAuditEventsTable.actorActivityId],
+    occurredAt = this[PlanAuditEventsTable.occurredAt].toInstantUtc(),
+)
+
+/** 監査ログの DB Store (V88)。追記専用で、書き換え・削除は実装しない (docs/design/24-plan-audit.md)。 */
+class DbPlanAuditStore(private val database: Database) : PlanAuditStore {
+    override fun ofPlan(planId: PlanId): List<PlanAuditEvent> = transaction(database) {
+        PlanAuditEventsTable.selectAll().where { PlanAuditEventsTable.planId eq planId.value }
+            .orderBy(
+                PlanAuditEventsTable.occurredAt to SortOrder.ASC,
+                PlanAuditEventsTable.id to SortOrder.ASC,
+            ).map { it.toPlanAuditEvent() }
+    }
+
+    override fun ofProject(projectId: ProjectId): List<PlanAuditEvent> = transaction(database) {
+        PlanAuditEventsTable.selectAll().where { PlanAuditEventsTable.projectId eq projectId.value }
+            .orderBy(
+                PlanAuditEventsTable.occurredAt to SortOrder.ASC,
+                PlanAuditEventsTable.id to SortOrder.ASC,
+            ).map { it.toPlanAuditEvent() }
+    }
+
+    override fun put(event: PlanAuditEvent): Unit = writeTransaction(database) {
+        PlanAuditEventsTable.insert {
+            it[id] = event.id.value
+            it[planId] = event.planId?.value
+            it[projectId] = event.projectId?.value
+            it[action] = event.action.name
+            it[reason] = event.reason
+            it[detail] = event.detail
+            it[actorActivityId] = event.actorActivityId
+            it[occurredAt] = event.occurredAt.toDb()
         }
     }
 }

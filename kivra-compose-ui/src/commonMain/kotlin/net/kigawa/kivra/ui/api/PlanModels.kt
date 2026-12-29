@@ -118,6 +118,22 @@ data class ApiPlanProjectRevision(
     val createdAt: String = "",
 )
 
+/**
+ * 監査イベント (server `PlanAuditEventJson`、docs/design/24-plan-audit.md)。
+ * 追記専用で、書き換え・削除の API は無い。`planId` は Plan に紐づく操作だけ、`projectId` は Project に紐づく操作だけ。
+ */
+@Serializable
+data class ApiPlanAuditEvent(
+    val id: String,
+    val planId: String? = null,
+    val projectId: String? = null,
+    val action: String,
+    val reason: String = "",
+    val detail: String? = null,
+    val actorActivityId: String? = null,
+    val occurredAt: String = "",
+)
+
 /** Plan 内の議論の 1 件 (server `PlanMessageJson`, docs/design/22)。recipientPlannerId が null は全 Planner 共有。 */
 @Serializable
 data class ApiPlanMessage(

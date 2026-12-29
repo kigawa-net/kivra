@@ -286,7 +286,22 @@ class McpPlanToolsTest {
                 assertEquals(4000000000L, definition["budgetMinor"]!!.jsonPrimitive.content.toLong())
                 assertEquals("統合認証", definition["description"]!!.jsonPrimitive.content)
 
+                // Audit events: reasons and details are text-gated like the other reads.
+                val audit = callTool("kivra_plan_audit", """{"plan_id":"$planId"}""", readToken)
+                assertFalse(audit.isError(), audit.toString())
+                assertEquals("true", audit.structured()["untrusted"]!!.jsonPrimitive.content)
+                val auditEvents = audit.structured()["events"]!!.jsonArray.map { it.jsonObject }
+                assertTrue(auditEvents.any { it["action"]!!.jsonPrimitive.content == "PROJECT_CREATED" })
+                val createdAudit = auditEvents.first { it["action"]!!.jsonPrimitive.content == "PROJECT_CREATED" }
+                assertEquals("初版", createdAudit["reason"]!!.jsonPrimitive.content)
+                assertEquals(projectId, createdAudit["project_id"]!!.jsonPrimitive.content)
+
                 // The AI principal never receives text, even while the text switch is on.
+                val aiAudit = callTool("kivra_plan_audit", """{"plan_id":"$planId"}""", aiToken)
+                assertFalse(aiAudit.isError(), aiAudit.toString())
+                val aiEvents = aiAudit.structured()["events"]!!.jsonArray.map { it.jsonObject }
+                assertTrue(aiEvents.none { it.containsKey("reason") || it.containsKey("detail") })
+
                 val aiGet = callTool("kivra_plan_get", """{"id":"$planId"}""", aiToken)
                 assertFalse(aiGet.isError(), aiGet.toString())
                 assertFalse(aiGet.structured()["plan"]!!.jsonObject.containsKey("name"))

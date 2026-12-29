@@ -38,6 +38,7 @@ import net.kigawa.kivra.core.plan.ProjectDefinition
 import net.kigawa.kivra.core.plan.ProjectId
 import net.kigawa.kivra.core.plan.ProjectRevision
 import net.kigawa.kivra.core.plan.ProjectRevisionId
+import net.kigawa.kivra.core.plan.PlanAuditEvent
 import net.kigawa.kivra.core.plan.ProjectStatus
 import net.kigawa.kivra.core.plan.ProjectStore
 import net.kigawa.kivra.core.plan.Requirement
@@ -178,6 +179,22 @@ data class SendPlanMessageRequest(
     val content: String,
 )
 
+/** 監査イベント (docs/design/24-plan-audit.md)。追記専用で、書き換え・削除の API は無い。 */
+@Serializable
+data class PlanAuditEventJson(
+    val id: String,
+    /** Plan に紐づく操作だけ。Project の状態変更は null。 */
+    val planId: String? = null,
+    /** Project に紐づく操作だけ (生成・改変・状態変更)。 */
+    val projectId: String? = null,
+    val action: String,
+    val reason: String,
+    val detail: String? = null,
+    /** 通常モードの操作主体 (User Activity)。特権モード・LEGACY は null。 */
+    val actorActivityId: String? = null,
+    val occurredAt: String,
+)
+
 @Serializable
 data class CreatePlanRequest(
     val type: String,
@@ -205,7 +222,7 @@ data class AddPlanRevisionRequest(
 data class FinalizePlanRequest(val revisionId: String)
 
 @Serializable
-data class PlanStatusRequest(val status: String)
+data class PlanStatusRequest(val status: String, val reason: String = "")
 
 @Serializable
 data class PlanDecisionJson(val status: String = "ok")
@@ -338,6 +355,17 @@ private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevis
     createdAt = createdAt.toString(),
 )
 
+private fun PlanAuditEvent.toJson(): PlanAuditEventJson = PlanAuditEventJson(
+    id = id.value,
+    planId = planId?.value,
+    projectId = projectId?.value,
+    action = action.name,
+    reason = reason,
+    detail = detail,
+    actorActivityId = actorActivityId,
+    occurredAt = occurredAt.toString(),
+)
+
 private fun Refusal.httpStatus(): HttpStatusCode = when (this) {
     Refusal.NOT_FOUND -> HttpStatusCode.NotFound
     Refusal.ACTING_MISMATCH -> HttpStatusCode.Forbidden
@@ -376,6 +404,10 @@ private suspend fun ApplicationCall.checkActing(expected: String?): Boolean {
     }
     return true
 }
+
+/** 監査ログに残す操作主体。通常モードは選択中の User Activity、特権モード・LEGACY は null (偽装しない、docs/design/23)。 */
+private fun OperationContext.auditActor(): String? =
+    if (mode == OperationMode.NORMAL) actingActivity?.id?.value else null
 
 /** 認証と権限。false のときは応答済みなので、呼び出し側はそのまま return する。 */
 private suspend fun ApplicationCall.authorized(
@@ -818,6 +850,20 @@ internal fun Route.configurePlanRoutes(
         }
     }
 
+    /** 監査ログ (docs/design/24-plan-audit.md)。順序は (occurredAt, id) 昇順。確定・適用の後も読める。 */
+    get("/api/plans/{id}/audit") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_audit", operations)) return@get
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        call.respond(plans.auditEventsOf(planId).map { it.toJson() })
+    }
+
     get("/api/plans/{id}/revisions") {
         if (!call.authorized(identity, guard, Permission.READ, "plan_revisions", operations)) return@get
         val operation = call.operationContextOrLegacy()
@@ -836,7 +882,7 @@ internal fun Route.configurePlanRoutes(
         val operation = call.operationContextOrLegacy()
         val planId = call.planId()
         if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
-        call.respondDecision(plans.openReview(planId))
+        call.respondDecision(plans.openReview(planId, actorActivityId = operation.auditActor()))
     }
 
     post("/api/plans/{id}/finalize") {
@@ -845,7 +891,7 @@ internal fun Route.configurePlanRoutes(
         val body = call.receive<FinalizePlanRequest>()
         val planId = call.planId()
         if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
-        call.respondDecision(plans.finalize(planId, PlanRevisionId(body.revisionId)))
+        call.respondDecision(plans.finalize(planId, PlanRevisionId(body.revisionId), actorActivityId = operation.auditActor()))
     }
 
     post("/api/plans/{id}/apply") {
@@ -861,7 +907,7 @@ internal fun Route.configurePlanRoutes(
             val active = plans.revisionsOf(planId).firstOrNull { it.id == activeId }
             if (active != null && !call.planDefinitionScopeAllows(operation, operations, active.definition)) return@post
         }
-        when (val result = plans.apply(planId)) {
+        when (val result = plans.apply(planId, actorActivityId = operation.auditActor())) {
             is PlanApplyResult.Applied -> call.respond(
                 if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
                 PlanApplyResponse(
@@ -887,7 +933,7 @@ internal fun Route.configurePlanRoutes(
         }
         val planId = call.planId()
         if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
-        call.respondDecision(plans.changeStatus(planId, status))
+        call.respondDecision(plans.changeStatus(planId, status, reason = body.reason, actorActivityId = operation.auditActor()))
     }
 
     get("/api/plan-projects/{id}") {
@@ -923,6 +969,23 @@ internal fun Route.configurePlanRoutes(
         )
     }
 
+    /** Project の監査ログ (生成・改変・状態変更、docs/design/24-plan-audit.md)。 */
+    get("/api/plan-projects/{id}/audit") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_audit", operations)) return@get
+        call.operationContextOrLegacy()
+        val projectId = call.projectIdOrNull()
+        if (projectId == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
+            return@get
+        }
+        if (projects.get(projectId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
+        call.respond(plans.projectAuditEvents(projectId).map { it.toJson() })
+    }
+
     get("/api/plan-projects/{id}/revisions") {
         if (!call.authorized(identity, guard, Permission.READ, "plan_project_revisions", operations)) return@get
         val operation = call.operationContextOrLegacy()
@@ -954,6 +1017,8 @@ internal fun Route.configurePlanRoutes(
             return@post
         }
         if (!call.requireProjectScope(operations, projectId.value)) return@post
-        call.respondDecision(projects.changeStatus(projectId, status))
+        call.respondDecision(
+            plans.changeProjectStatus(projectId, status, reason = body.reason, actorActivityId = operation.auditActor()),
+        )
     }
 }

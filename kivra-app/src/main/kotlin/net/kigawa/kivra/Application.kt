@@ -455,6 +455,7 @@ internal fun Application.appModule(env: Map<String, String>) {
         newProjectId = { net.kigawa.kivra.db.Ulid.generate(java.time.Clock.systemUTC()) },
         messages = net.kigawa.kivra.db.DbPlanMessageStore(database),
         activities = hierarchyActivities,
+        audit = net.kigawa.kivra.db.DbPlanAuditStore(database),
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)

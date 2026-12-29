@@ -218,6 +218,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/plans/{id}/planners/{plannerId}/leave" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/planners/{plannerId}/remove" to Permission.ORDER_MANAGE,
         "POST /api/plans/{id}/revisions" to Permission.ORDER_MANAGE,
+        "GET /api/plans/{id}/audit" to Permission.READ,
         "GET /api/plans/{id}/revisions" to Permission.READ,
         "GET /api/plans/{id}/messages" to Permission.READ,
         "POST /api/plans/{id}/messages" to Permission.ORDER_MANAGE,
@@ -227,6 +228,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/plans/{id}/status" to Permission.ORDER_MANAGE,
         "GET /api/plan-projects/{id}" to Permission.READ,
         "GET /api/plan-projects/{id}/children" to Permission.READ,
+        "GET /api/plan-projects/{id}/audit" to Permission.READ,
         "GET /api/plan-projects/{id}/revisions" to Permission.READ,
         "POST /api/plan-projects/{id}/status" to Permission.ORDER_MANAGE,
     )
@@ -403,6 +405,7 @@ class RolesCoverageArchitectureTest {
         "kivra_plan_planners" to Permission.READ,
         "kivra_plan_invitations" to Permission.READ,
         "kivra_plan_revisions" to Permission.READ,
+        "kivra_plan_audit" to Permission.READ,
         "kivra_plan_create" to Permission.ORDER_MANAGE,
         "kivra_plan_invite" to Permission.ORDER_MANAGE,
         "kivra_plan_invitation_accept" to Permission.ORDER_MANAGE,

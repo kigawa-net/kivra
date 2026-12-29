@@ -102,6 +102,19 @@ class PlanRulesTest {
     }
 
     @Test
+    fun planAuditActionLabelCoversEveryAction() {
+        for (action in listOf(
+            "PLAN_CREATED", "REVISION_PROPOSED", "REVIEW_OPENED", "PLAN_FINALIZED",
+            "PROJECT_CREATED", "PROJECT_REVISED", "APPLY_FAILED",
+            "PLAN_STATUS_CHANGED", "PROJECT_STATUS_CHANGED",
+        )) {
+            assertTrue(planAuditActionLabel(action) != action, "no label for $action")
+        }
+        // 未知の操作はそのまま返す。
+        assertEquals("FUTURE_ACTION", planAuditActionLabel("FUTURE_ACTION"))
+    }
+
+    @Test
     fun projectStatusTargetsFollowTheTransitionTable() {
         assertEquals(listOf("ACTIVE", "CANCELLED", "ARCHIVED"), projectStatusTargets("CREATED"))
         assertEquals(listOf("SUSPENDED", "COMPLETED", "CANCELLED"), projectStatusTargets("ACTIVE"))

@@ -62,7 +62,7 @@ class McpPlanDeps(
 
 class McpPlanTools(private val deps: McpPlanDeps) {
     fun tools(writeEnabled: Boolean): List<McpTool> = listOf(
-        planList(), planGet(), planPlanners(), planInvitations(), planRevisions(),
+        planList(), planGet(), planPlanners(), planInvitations(), planRevisions(), planAudit(),
     ) + if (writeEnabled) listOf(
         planCreate(), planInvite(), planInvitationAccept(), planInvitationDecline(), planInvitationRevoke(),
         planPlannerLeave(), planPlannerRemove(), planRevisionAdd(), planReview(), planFinalize(), planApply(), planStatus(),
@@ -290,6 +290,42 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         val withText = withText(caller)
         ToolOutcome(false, "revisions", buildJsonObject {
             putJsonArray("revisions") { deps.plans.revisionsOf(PlanId(planId)).forEach { add(revisionJson(it, withText)) } }
+            if (withText) {
+                put("untrusted", true)
+                put("note", PLAN_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun auditJson(event: net.kigawa.kivra.core.plan.PlanAuditEvent, withText: Boolean): JsonObject = buildJsonObject {
+        put("id", event.id.value)
+        event.planId?.let { put("plan_id", it.value) }
+        event.projectId?.let { put("project_id", it.value) }
+        put("action", event.action.name)
+        event.actorActivityId?.let { put("actor_activity_id", it) }
+        put("occurred_at", event.occurredAt.toString())
+        if (withText) {
+            put("reason", event.reason)
+            event.detail?.let { put("detail", it) }
+        }
+    }
+
+    private fun planAudit() = McpTool(
+        name = "kivra_plan_audit",
+        description = "List the audit events of one plan (append-only, oldest first): action, actor and time. " +
+            "Reasons and details are returned only when the operator enabled text, and never to the AI principal.",
+        inputSchema = objectSchema("plan_id" to idSchema(), required = listOf("plan_id")),
+        scope = SCOPE_PLAN_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("plan_id")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        if (deps.plans.get(PlanId(planId)) == null) {
+            return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        }
+        val withText = withText(caller)
+        ToolOutcome(false, "audit", buildJsonObject {
+            putJsonArray("events") { deps.plans.auditEventsOf(PlanId(planId)).forEach { add(auditJson(it, withText)) } }
             if (withText) {
                 put("untrusted", true)
                 put("note", PLAN_UNTRUSTED_NOTE)

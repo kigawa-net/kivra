@@ -71,6 +71,9 @@ class PlanManager(
     private val messages: PlanMessageStore = InMemoryPlanMessageStore(),
     /** 親 Activity 指定の存在確認に使う。未配線のときは parentActivityId 付きの定義を拒否する (fail-closed)。 */
     private val activities: ActivityStore? = null,
+    /** 監査ログ (docs/design/24-plan-audit.md)。本番配線は DB Store を渡す。 */
+    private val audit: PlanAuditStore = InMemoryPlanAuditStore(),
+    private val newAuditId: () -> String = { UUID.randomUUID().toString() },
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -98,6 +101,35 @@ class PlanManager(
 
     /** Plan 内の議論 (Discussion)。順序は (createdAt, id) 昇順。確定後も読める (履歴)。 */
     fun messagesOf(planId: PlanId): List<PlanMessage> = messages.ofPlan(planId)
+
+    /** Plan の監査ログ (docs/design/24-plan-audit.md)。順序は (occurredAt, id) 昇順。 */
+    fun auditEventsOf(planId: PlanId): List<PlanAuditEvent> = audit.ofPlan(planId)
+
+    /** Project の監査ログ (生成・改変・状態変更)。順序は (occurredAt, id) 昇順。 */
+    fun projectAuditEvents(projectId: ProjectId): List<PlanAuditEvent> = audit.ofProject(projectId)
+
+    /** 監査ログに 1 件残す。理由・補足は上限で丸める (監査を落とすより、記録が残ることを優先する)。 */
+    private fun recordAudit(
+        planId: PlanId?,
+        projectId: ProjectId?,
+        action: PlanAuditAction,
+        reason: String,
+        detail: String? = null,
+        actorActivityId: String? = null,
+    ) {
+        audit.put(
+            PlanAuditEvent(
+                id = PlanAuditEventId(newAuditId()),
+                planId = planId,
+                projectId = projectId,
+                action = action,
+                reason = reason.take(MAX_AUDIT_REASON_LENGTH),
+                detail = detail?.take(MAX_AUDIT_DETAIL_LENGTH),
+                actorActivityId = actorActivityId,
+                occurredAt = clock.instant(),
+            ),
+        )
+    }
 
     /**
      * 議論への書き込み (§11)。送信者は書き込める状態の Planner ([canSpeakInDiscussion]) で、
@@ -185,6 +217,14 @@ class PlanManager(
             updatedAt = now,
         )
         plans.put(plan)
+        recordAudit(
+            planId = plan.id,
+            projectId = null,
+            action = PlanAuditAction.PLAN_CREATED,
+            reason = description,
+            detail = type.name,
+            actorActivityId = createdBy.value,
+        )
         return PlanCreationResult.Created(plan)
     }
 
@@ -318,16 +358,33 @@ class PlanManager(
         )
         revisions.put(revision)
         plans.put(plan.copy(activeRevisionId = revision.id, updatedAt = now))
+        recordAudit(
+            planId = planId,
+            projectId = null,
+            action = PlanAuditAction.REVISION_PROPOSED,
+            reason = rationale,
+            detail = "revision $revisionNo",
+            actorActivityId = author.activityId.value,
+        )
         return PlanRevisionResult.Created(revision)
     }
 
     /** 評価フェーズへ移す (§8 Review)。確定の前に Review を必須とする。 */
-    fun openReview(planId: PlanId): Decision {
+    fun openReview(planId: PlanId, actorActivityId: String? = null): Decision {
         val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
-        if (plan.activeRevisionId == null) return refused(Refusal.WRONG_STATUS)
+        val activeId = plan.activeRevisionId ?: return refused(Refusal.WRONG_STATUS)
         val transition = checkPlanStatusTransition(plan.status, PlanStatus.REVIEWING)
         if (transition is Decision.Refused) return transition
         plans.put(plan.copy(status = PlanStatus.REVIEWING, updatedAt = clock.instant()))
+        val active = revisions.get(activeId)
+        recordAudit(
+            planId = planId,
+            projectId = null,
+            action = PlanAuditAction.REVIEW_OPENED,
+            reason = active?.rationale ?: "",
+            detail = active?.let { "revision ${it.revision}" },
+            actorActivityId = actorActivityId,
+        )
         return allowed()
     }
 
@@ -335,7 +392,7 @@ class PlanManager(
      * 計画の確定 (§8 Finalization)。確定する Revision を明示し、現在の Active Revision と
      * 一致することを要求する (§19 Finalization)。確定後は内容を変えられない。
      */
-    fun finalize(planId: PlanId, revisionId: PlanRevisionId): Decision {
+    fun finalize(planId: PlanId, revisionId: PlanRevisionId, actorActivityId: String? = null): Decision {
         val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
         val transition = checkPlanStatusTransition(plan.status, PlanStatus.FINALIZED)
         if (transition is Decision.Refused) return transition
@@ -355,15 +412,63 @@ class PlanManager(
             return refused(Refusal.NO_ACTIVE_PLANNERS)
         }
         plans.put(plan.copy(status = PlanStatus.FINALIZED, updatedAt = clock.instant()))
+        recordAudit(
+            planId = planId,
+            projectId = null,
+            action = PlanAuditAction.PLAN_FINALIZED,
+            reason = revision.rationale,
+            detail = "revision ${revision.revision}",
+            actorActivityId = actorActivityId,
+        )
         return allowed()
     }
 
-    /** 一時停止・取り消し・アーカイブなど (§14)。遷移表にない変更は拒否する。 */
-    fun changeStatus(planId: PlanId, to: PlanStatus): Decision {
+    /**
+     * 一時停止・取り消し・アーカイブなど (§14)。遷移表にない変更は拒否する。
+     * [reason] は監査ログに残す (任意、API の入力)。
+     */
+    fun changeStatus(
+        planId: PlanId,
+        to: PlanStatus,
+        reason: String = "",
+        actorActivityId: String? = null,
+    ): Decision {
         val plan = plans.get(planId) ?: return refused(Refusal.NOT_FOUND)
         val transition = checkPlanStatusTransition(plan.status, to)
         if (transition is Decision.Refused) return transition
         plans.put(plan.copy(status = to, updatedAt = clock.instant()))
+        recordAudit(
+            planId = planId,
+            projectId = null,
+            action = PlanAuditAction.PLAN_STATUS_CHANGED,
+            reason = reason,
+            detail = "${plan.status.name}→${to.name}",
+            actorActivityId = actorActivityId,
+        )
+        return allowed()
+    }
+
+    /**
+     * Project の状態変更 (§14)。Revision は増やさない。監査ログに理由と共に残す (docs/design/24)。
+     * Plan を持たない操作なので [PlanAuditEvent.planId] は null。
+     */
+    fun changeProjectStatus(
+        projectId: ProjectId,
+        to: ProjectStatus,
+        reason: String = "",
+        actorActivityId: String? = null,
+    ): Decision {
+        val project = projects.get(projectId) ?: return refused(Refusal.NOT_FOUND)
+        val decision = projects.changeStatus(projectId, to, clock)
+        if (decision is Decision.Refused) return decision
+        recordAudit(
+            planId = null,
+            projectId = projectId,
+            action = PlanAuditAction.PROJECT_STATUS_CHANGED,
+            reason = reason,
+            detail = "${project.status.name}→${to.name}",
+            actorActivityId = actorActivityId,
+        )
         return allowed()
     }
 
@@ -375,7 +480,7 @@ class PlanManager(
      *   親・状態を更新する。失敗した場合は既存 Project の Revision を維持する。
      * - 同じ Plan Revision の再適用は既存の Project Revision を返す (Idempotency)。
      */
-    fun apply(planId: PlanId): PlanApplyResult {
+    fun apply(planId: PlanId, actorActivityId: String? = null): PlanApplyResult {
         val plan = plans.get(planId) ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
         val revisionId = plan.activeRevisionId ?: return PlanApplyResult.Refused(Refusal.WRONG_STATUS)
         val planRevision = revisions.get(revisionId) ?: return PlanApplyResult.Refused(Refusal.NOT_FOUND)
@@ -401,6 +506,14 @@ class PlanManager(
         }
         if (prepared is Prepared.Failed) {
             plans.put(plans.get(planId)?.copy(status = PlanStatus.APPLY_FAILED, updatedAt = clock.instant()) ?: plan)
+            recordAudit(
+                planId = planId,
+                projectId = plan.targetProjectId,
+                action = PlanAuditAction.APPLY_FAILED,
+                reason = planRevision.rationale,
+                detail = prepared.reason.name,
+                actorActivityId = actorActivityId,
+            )
             return PlanApplyResult.Refused(prepared.reason)
         }
         val (project, projectRevision) = prepared as Prepared.Ready
@@ -412,6 +525,14 @@ class PlanManager(
             return PlanApplyResult.Applied(stored, existing, created = false)
         }
         plans.put(plans.get(planId)?.copy(status = PlanStatus.APPLIED, updatedAt = clock.instant()) ?: plan)
+        recordAudit(
+            planId = planId,
+            projectId = project.id,
+            action = if (plan.type == PlanType.CREATE) PlanAuditAction.PROJECT_CREATED else PlanAuditAction.PROJECT_REVISED,
+            reason = planRevision.rationale,
+            detail = "project revision ${projectRevision.revision}",
+            actorActivityId = actorActivityId,
+        )
         return PlanApplyResult.Applied(project, projectRevision, created = plan.type == PlanType.CREATE)
     }
 

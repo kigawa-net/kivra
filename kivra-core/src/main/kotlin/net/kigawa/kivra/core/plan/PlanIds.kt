@@ -25,6 +25,11 @@ import net.kigawa.kivra.core.hierarchy.HIERARCHY_PROJECT_ID_SHAPE
     init { require(value.isNotBlank()) { "plan revision id must not be blank" } }
 }
 
+/** 監査イベントの ID (docs/design/24-plan-audit.md)。 */
+@JvmInline value class PlanAuditEventId(val value: String) {
+    init { require(value.isNotBlank()) { "plan audit event id must not be blank" } }
+}
+
 /**
  * Project の ID。既存の `projects` 表 (CHAR(26) ULID) と同じ形に合わせる。
  * Activity の `projectId` と同じ識別子空間である。

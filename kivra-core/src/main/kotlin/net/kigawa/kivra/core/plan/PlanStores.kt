@@ -113,6 +113,25 @@ class InMemoryPlanMessageStore : PlanMessageStore {
     override fun put(message: PlanMessage) { rows[message.id] = message }
 }
 
+/**
+ * Plan / Project の監査ログ (docs/design/24-plan-audit.md)。追記専用で、書き換え・削除の操作は持たない。
+ * 読み出しの順序は (occurredAt, id) の昇順。
+ */
+interface PlanAuditStore {
+    fun ofPlan(planId: PlanId): List<PlanAuditEvent>
+    fun ofProject(projectId: ProjectId): List<PlanAuditEvent>
+    fun put(event: PlanAuditEvent)
+}
+
+class InMemoryPlanAuditStore : PlanAuditStore {
+    private val rows = ConcurrentHashMap<PlanAuditEventId, PlanAuditEvent>()
+    override fun ofPlan(planId: PlanId): List<PlanAuditEvent> =
+        rows.values.filter { it.planId == planId }.sortedWith(compareBy({ it.occurredAt }, { it.id.value }))
+    override fun ofProject(projectId: ProjectId): List<PlanAuditEvent> =
+        rows.values.filter { it.projectId == projectId }.sortedWith(compareBy({ it.occurredAt }, { it.id.value }))
+    override fun put(event: PlanAuditEvent) { rows[event.id] = event }
+}
+
 class InMemoryProjectStore : ProjectStore {
     private val projects = ConcurrentHashMap<ProjectId, Project>()
     private val revisions = ConcurrentHashMap<ProjectRevisionId, ProjectRevision>()

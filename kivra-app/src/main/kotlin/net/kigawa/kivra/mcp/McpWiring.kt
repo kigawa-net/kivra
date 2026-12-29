@@ -57,22 +57,26 @@ fun buildMcpRouteDeps(
     val oidc = OidcJwtConfig.fromEnv(env).copy(audience = checkNotNull(settings.audience))
     // The one guard of the routes (the project check of a creation). Without [guard], the roles are off.
     val permissionGuard = guard ?: legacyPermissionGuard(aiPrincipal)
-    val tools = McpRunTools(runs, targetRepo).tools() +
+    val tools = McpRunTools(runs, targetRepo, operations).tools() +
         (if (settings.writeEnabled) {
-            McpWriteTools(runs, selfDevEnabled, maxActiveSelfDev, requireNotNull(projects) { "projects is required when the MCP writes are on" }).tools()
+            McpWriteTools(
+                runs, selfDevEnabled, maxActiveSelfDev,
+                requireNotNull(projects) { "projects is required when the MCP writes are on" },
+                operations = operations,
+            ).tools()
         } else {
             emptyList()
         }) +
         // The requeue (ADR 0015 amendment 2026-11-18), and the approve, skip and replan (amendment 2026-11-19) need the write switch and the
         // autopilot, as the REST routes need the autopilot.
-        (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it).tools() } ?: emptyList() else emptyList()) +
-        (if (settings.taskReadEnabled) tasks?.let { McpTaskTools(it, settings.taskTextEnabled).tools() } ?: emptyList() else emptyList()) +
+        (if (settings.writeEnabled) tasks?.let { McpTaskWriteTools(it, operations).tools() } ?: emptyList() else emptyList()) +
+        (if (settings.taskReadEnabled) tasks?.let { McpTaskTools(it, settings.taskTextEnabled, operations).tools() } ?: emptyList() else emptyList()) +
         (hierarchy?.let { McpHierarchyTools(it).tools(settings.writeEnabled) } ?: emptyList()) +
         (plans?.let { McpPlanTools(it).tools(settings.writeEnabled) } ?: emptyList()) +
         // The request tools of ADR 0025. The submit follows the write switch; the list answers while the requests exist.
         (requests?.let { requestRepo ->
             val requestProjects = requireNotNull(projects) { "projects is required with the request tools" }
-            val all = McpRequestTools(requestRepo, requestProjects).tools()
+            val all = McpRequestTools(requestRepo, requestProjects, operations).tools()
             if (settings.writeEnabled) all else all.filterNot { it.write }
         } ?: emptyList())
     return McpRouteDeps(

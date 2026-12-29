@@ -509,6 +509,7 @@ internal fun Application.appModule(env: Map<String, String>) {
             planProjects,
             hierarchyActivities,
             textEnabled = mcpSettings.planTextEnabled,
+            operations = operationContextService,
         ) else null,
         // MCP も操作ヘッダ付きの要求の操作コンテキストを解決し、書き込み tool の呼び出しを監査記録に残す。
         operations = operationContextService,

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.putJsonObject
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.ReadScope
 import net.kigawa.kivra.routes.OperationContext
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.GuardAccess
 import net.kigawa.kivra.routes.GuardResult
 import net.kigawa.kivra.routes.PermissionGuard
@@ -72,6 +73,16 @@ class McpCaller(
      */
     val operation: OperationContext? = null,
 )
+
+/**
+ * 操作コンテキスト (docs/design/23) の scope を返す。操作ヘッダ付きの要求でだけ context が入る。ヘッダの無い呼び出し
+ * (AI の API トークン等) と service 未配線構成では null (従来どおり scope 検査をしない)。
+ */
+internal fun McpCaller.operationScope(operations: OperationContextService?): OperationContextService.OperationScope? =
+    operation?.let { operations?.scope(it) }
+
+internal fun forbiddenScopeOutcome(): ToolOutcome =
+    ToolOutcome(true, "forbidden scope", buildJsonObject { put("reason_code", "FORBIDDEN_SCOPE") }, "FORBIDDEN")
 
 /**
  * A tool's answer. [code] is a fixed outcome name for the audit line (for example `OK` or `NOT_FOUND`). [runId] is set only when the

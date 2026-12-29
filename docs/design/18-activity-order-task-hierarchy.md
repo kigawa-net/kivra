@@ -185,8 +185,12 @@
     操作コンテキスト service の未配線構成 (tool 単体テストなど) ではこの検証を skip する (従来どおり)。
   - 書き込み tool の呼び出しは `operation_audit_events` に記録する (操作 `MCP <tool 名>`・対象 runId・結果。ヘッダの無い呼び出しは
     `LEGACY` として記録)。
-  - 未対応 (残課題): `message_send` / `modification_decide` 以外の MCP tool (階層の作成・更新・削除・付与・Plan 系) はまだ範囲検証を
-    しない。AI エージェントの self-development 経路 (API トークン) が操作ヘッダを持たないため、全 tool への一括適用は利用者の判断待ち。
+  - 残りの tool も操作ヘッダ付きの要求では同じ範囲検証をする (2026-12-29 補完): 階層の取得・一覧・作成・更新・削除・依存・
+    付与・通信・改変・実行/成果物、Plan 系 (通常モードでは選択中 User Activity が Plan の作成者か Planner のときだけ、
+    Plan の定義が参照する親 Project/Activity も範囲内、招待は範囲内 Activity のみ)、Project に紐づく tool
+    (`kivra_selfdev_start`・`kivra_task_request_*`・`kivra_run_*`・`kivra_task_*`) は選択中 User Activity の Project のみ。
+    範囲外は `FORBIDDEN_SCOPE`。**操作ヘッダの無い呼び出しは従来どおり (LEGACY) 範囲検証をしない**ので、
+    AI エージェントの self-development 経路 (API トークン) は影響を受けない。特権モードは全対象を許す。
 - **互換**: 権限モード OFF の開発用で、明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE では
   ヘッダ無しも既定の通常モードとして扱う。
 

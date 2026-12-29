@@ -184,6 +184,9 @@ class McpHierarchyToolsTest {
     private fun JsonObject.structured(): JsonObject = result()["structuredContent"]!!.jsonObject
     private fun JsonObject.errorCode(): String = structured()["reason_code"]!!.jsonPrimitive.content
 
+    private suspend fun ApplicationTestBuilder.normalCall(name: String, args: String, token: String, acting: String): JsonObject =
+        rpc(call(name, args), token, normalMode(acting)).json()
+
     @Test
     fun `message send and list follow the topology`() = TestDb().use { db ->
         testApplication {
@@ -348,6 +351,85 @@ class McpHierarchyToolsTest {
             }
             assertEquals(HttpStatusCode.Forbidden, impostor.status)
             assertEquals("acting_forbidden", impostor.json().errorMessage())
+        }
+    }
+
+    @Test
+    fun `hierarchy tools follow the operation context when the headers are present`() = TestDb().use { db ->
+        testApplication {
+            val activities = DbActivityStore(db.database, clock)
+            val members = InMemoryUserActivityMemberStore()
+            val operations = OperationContextService(
+                activities, DbOrderStore(db.database, clock), DbTaskStore(db.database, clock),
+                members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
+            )
+            setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true, operations = operations))
+            // 作成はヘッダ無し (LEGACY) で行い、通常モードの検査だけを見る。
+            val rootId = callTool("kivra_hierarchy_activity_create", """{"name":"Root","type":"AI"}""", writeToken)
+                .structured()["id"]!!.jsonPrimitive.content
+            val user = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"U","type":"USER","parent_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val child = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"C","type":"AI","parent_id":"$user"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val outsider = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"R","type":"AI","parent_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val orderOut = callTool(
+                "kivra_hierarchy_order_create", """{"title":"O-out","activity_id":"$outsider"}""", writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val taskOut = callTool(
+                "kivra_hierarchy_task_create", """{"title":"T-out","order_id":"$orderOut"}""", writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+
+            // ヘッダの無い呼び出しは従来どおり (AI の API トークン経路を壊さない)。
+            val legacyGet = callTool("kivra_hierarchy_activity_get", """{"id":"$outsider"}""", writeToken)
+            assertFalse(legacyGet.isError(), legacyGet.toString())
+
+            // 通常モード: 選択中 User Activity の部分木の外は読み取り・作成・実行のすべてで拒否。
+            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_activity_get", """{"id":"$outsider"}""", writeToken, user).errorCode())
+            assertFalse(normalCall("kivra_hierarchy_activity_get", """{"id":"$child"}""", writeToken, user).isError())
+            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_activity_children", """{"id":"$outsider"}""", writeToken, user).errorCode())
+            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_order_get", """{"id":"$orderOut"}""", writeToken, user).errorCode())
+            assertEquals(
+                "FORBIDDEN_SCOPE",
+                normalCall("kivra_hierarchy_order_create", """{"title":"x","activity_id":"$outsider"}""", writeToken, user).errorCode(),
+            )
+            assertEquals(
+                "FORBIDDEN_SCOPE",
+                normalCall("kivra_hierarchy_task_create", """{"title":"x","order_id":"$orderOut"}""", writeToken, user).errorCode(),
+            )
+            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_run_start", """{"task_id":"$taskOut"}""", writeToken, user).errorCode())
+            val createdOrder = normalCall("kivra_hierarchy_order_create", """{"title":"O-in","activity_id":"$child"}""", writeToken, user)
+            assertFalse(createdOrder.isError(), createdOrder.toString())
+            val orderIn = createdOrder.structured()["id"]!!.jsonPrimitive.content
+            val createdTask = normalCall("kivra_hierarchy_task_create", """{"title":"T-in","order_id":"$orderIn"}""", writeToken, user)
+            assertFalse(createdTask.isError(), createdTask.toString())
+            val taskIn = createdTask.structured()["id"]!!.jsonPrimitive.content
+            assertFalse(normalCall("kivra_hierarchy_run_start", """{"task_id":"$taskIn"}""", writeToken, user).isError())
+            assertEquals(
+                "FORBIDDEN_SCOPE",
+                normalCall(
+                    "kivra_hierarchy_modification_request",
+                    """{"target":{"kind":"ACTIVITY","id":"$outsider"},"expected_revision":0,"target_path":"description","new_value":"x","reason":"r"}""",
+                    writeToken, user,
+                ).errorCode(),
+            )
+            assertEquals(
+                "FORBIDDEN_SCOPE",
+                normalCall(
+                    "kivra_hierarchy_binding_grant",
+                    """{"granter":{"kind":"ACTIVITY","id":"$child"},"target":{"kind":"ACTIVITY","id":"$outsider"},"assignment":"ACTIVITY_TO_CHILD_SCOPED","exec_perms":[],"expected_revision":0}""",
+                    writeToken, user,
+                ).errorCode(),
+            )
         }
     }
 

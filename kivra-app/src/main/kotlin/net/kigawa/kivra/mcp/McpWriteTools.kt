@@ -12,6 +12,7 @@ import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.REQUEST_RUN_KEY_PREFIX
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.routes.MAX_IDEMPOTENCY_KEY_CODE_POINTS
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.MAX_TASK_BODY_CODE_POINTS
 import net.kigawa.kivra.routes.MAX_TASK_TITLE_CODE_POINTS
 import net.kigawa.kivra.routes.PROJECT_ID_SHAPE
@@ -44,6 +45,8 @@ class McpWriteTools(
     private val maxActiveSelfDev: Int,
     /** The projects a new run may be assigned to (ADR 0022). `project_id` must name one of them. */
     private val projects: ProjectRepository,
+    /** 操作コンテキスト service (docs/design/23)。配線時、操作ヘッダ付きの通常モードでは選択中 User Activity の Project に限る。 */
+    private val operations: OperationContextService? = null,
 ) {
     fun tools(): List<McpTool> = listOf(selfDevStart())
 
@@ -99,6 +102,8 @@ class McpWriteTools(
         }
         val projectId = args.requiredString("project_id", PROJECT_ID_SHAPE)
         if (projects.get(projectId) == null) return refusal("PROJECT_NOT_FOUND", "project not found")
+        val scope = caller.operationScope(operations)
+        if (scope != null && !scope.allowsProject(projectId)) return refusal("FORBIDDEN_SCOPE", "forbidden scope")
         val submitted = try {
             runs.submitTask(
                 caller.principal, key, title, selfDev = true, maxActiveSelfDev = maxActiveSelfDev, body = body, projectId = projectId,

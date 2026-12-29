@@ -26,10 +26,22 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.OidcTestTokens
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.db.DbActivityStore
+import net.kigawa.kivra.db.DbOrderStore
+import net.kigawa.kivra.db.DbTaskStore
 import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.TaskRequestRepository
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.github.RepoRef
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
+import net.kigawa.kivra.routes.OperationContextService
 
 /**
  * The request tools of ADR 0025 on `/mcp`, through the production wiring ([buildMcpRouteDeps]) on H2 with the real repositories and the
@@ -234,4 +246,67 @@ class McpRequestToolsTest {
 
     private fun JsonObject.names(): List<String> =
         this["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
+    @Test
+    fun `request tools follow the operation context project scope when the headers are present`() = withTestDb { db ->
+        val clock = Clock.systemUTC()
+        val projectRepository = ProjectRepository(db.database, clock)
+        val projectIn = projectRepository.create("in-scope", null).projectId
+        val projectOut = projectRepository.create("out-of-scope", null).projectId
+        val activities = DbActivityStore(db.database, clock)
+        activities.put(
+            Activity(
+                id = ActivityId("act-user"), parentId = null, type = ActivityType.USER, name = "U", description = "",
+                operation = OperationDefinition(kind = "noop"), domainBindPerms = emptySet(), scopedBindPerms = emptySet(),
+                revision = 0, status = ActivityStatus.ACTIVE, projectId = projectIn,
+            ),
+        )
+        val members = InMemoryUserActivityMemberStore()
+        val operations = OperationContextService(
+            activities, DbOrderStore(db.database, clock), DbTaskStore(db.database, clock),
+            members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
+        )
+        operations.addUserMember(ActivityId("act-user"), McpTestTokens.aliceOwner)
+        val e = env()
+        val settings = McpSettings.fromEnv(e)
+        testApplication {
+            setUp(
+                buildMcpRouteDeps(
+                    settings, e, db.runs, repo,
+                    jwkProvider = OidcTestTokens.jwks(), selfDevEnabled = true, maxActiveSelfDev = 1,
+                    projects = projectRepository, requests = TaskRequestRepository(db.database),
+                    operations = operations,
+                )!!,
+            )
+            val token = McpTestTokens.token(scope = requestScope)
+            val normal = mapOf("X-Kivra-Operation-Mode" to "normal", "X-Acting-Activity" to "act-user")
+            // ヘッダ無しは従来どおり範囲外の Project にも提出できる。
+            assertEquals("PENDING", submitCall(submitArgs(projectOut, "legacy", "k-legacy")).json().structured()["state"]!!.jsonPrimitive.content)
+            // 通常モードは選択中 User Activity の Project の外を拒否する。
+            val denied = client.post("/mcp") {
+                header(HttpHeaders.Host, McpTestTokens.HOST)
+                header(HttpHeaders.Authorization, "Bearer $token")
+                normal.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody(call("kivra_task_request_submit", submitArgs(projectOut, "denied", "k-denied")))
+            }.json()
+            assertEquals("FORBIDDEN_SCOPE", denied.code())
+            val listedDenied = client.post("/mcp") {
+                header(HttpHeaders.Host, McpTestTokens.HOST)
+                header(HttpHeaders.Authorization, "Bearer $token")
+                normal.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody(call("kivra_task_request_list", listArgs(projectOut)))
+            }.json()
+            assertEquals("FORBIDDEN_SCOPE", listedDenied.code())
+            val allowed = client.post("/mcp") {
+                header(HttpHeaders.Host, McpTestTokens.HOST)
+                header(HttpHeaders.Authorization, "Bearer $token")
+                normal.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody(call("kivra_task_request_submit", submitArgs(projectIn, "allowed", "k-allowed")))
+            }.json()
+            assertEquals("PENDING", allowed.structured()["state"]!!.jsonPrimitive.content)
+        }
+    }
+
 }

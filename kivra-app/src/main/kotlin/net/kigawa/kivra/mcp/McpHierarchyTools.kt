@@ -168,6 +168,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         val found = deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "activity $id", buildJsonObject {
@@ -191,6 +192,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         val found = deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -219,6 +221,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         val found = deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -268,6 +271,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             throw InvalidParamsException("type has an invalid format")
         }
         val parentId = args.optionalString("parent_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(parentId) }) return@McpTool scopeOutcome()
         val parent = parentId?.let { pid ->
             deps.activities.get(ActivityId(pid))
                 ?: return@McpTool ToolOutcome(true, "parent not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
@@ -322,7 +326,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("title", "description", "activity_id", "parent_order_id", "domain_binds", "scoped_binds")
         val title = validatedText(args.requiredString("title"), HIERARCHY_TEXT_MAX_CODE_POINTS)
             ?: throw InvalidParamsException("title is required")
@@ -332,6 +336,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         }.orEmpty()
         val activityId = args.requiredString("activity_id", HIERARCHY_ID_SHAPE)
         val parentOrderId = args.optionalString("parent_order_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { s ->
+                s.allowsActivityRaw(activityId) && (parentOrderId == null || s.allowsOrderRaw(parentOrderId))
+            }
+        ) return@McpTool scopeOutcome()
         val order = Order(
             id = OrderId(UUID.randomUUID().toString()),
             activityId = ActivityId(activityId),
@@ -377,7 +385,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("title", "description", "order_id", "parent_task_id", "exec_perms")
         val title = validatedText(args.requiredString("title"), HIERARCHY_TEXT_MAX_CODE_POINTS)
             ?: throw InvalidParamsException("title is required")
@@ -387,6 +395,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         }.orEmpty()
         val orderId = args.requiredString("order_id", HIERARCHY_ID_SHAPE)
         val parentTaskId = args.optionalString("parent_task_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { s ->
+                s.allowsOrderRaw(orderId) && (parentTaskId == null || s.allowsTaskRaw(parentTaskId))
+            }
+        ) return@McpTool scopeOutcome()
         val execPerms = args.parsePermList("exec_perms")
         val task = Task(
             id = TaskId(UUID.randomUUID().toString()),
@@ -500,11 +512,12 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             throw InvalidParamsException("recipient or conversation_id is required")
         }
         val withText = withText(caller)
-        val rows = if (recipient != null) {
+        val scope = caller.operationScopeOrNull()
+        val rows = (if (recipient != null) {
             deps.messageService.forRecipient(recipient)
         } else {
             deps.messageService.conversation(net.kigawa.kivra.core.hierarchy.ConversationId(conversationId!!))
-        }.take(50)
+        }).filter { scope == null || scope.allowsMessageRead(it.sender, it.recipient) }.take(50)
         ToolOutcome(false, "${rows.size} message(s)", buildJsonObject {
             putJsonArray("messages") {
                 rows.forEach { add(it.json(withText)) }
@@ -532,9 +545,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("target", "expected_revision", "modification_kind", "target_path", "new_value", "reason")
         val target = args.entityRef("target") ?: throw InvalidParamsException("target has an invalid format")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(target) }) return@McpTool scopeOutcome()
         val expectedRevision = args.requiredRevision()
         val kind = args.optionalString("modification_kind")?.let {
             try {
@@ -599,10 +613,14 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             false
         } else {
             val operation = caller.operation ?: return@McpTool operationRequiredOutcome()
-            if (operation.mode == OperationMode.NORMAL &&
-                !operation.allows(deps.operations) { it.allowsEntity(approver) }
-            ) {
-                return@McpTool scopeOutcome()
+            if (operation.mode == OperationMode.NORMAL) {
+                val scopedMod = deps.modificationManager.get(ModificationRequestId(id))
+                if (!operation.allows(deps.operations) { s ->
+                        (scopedMod == null || s.allowsEntity(scopedMod.target)) && s.allowsEntity(approver)
+                    }
+                ) {
+                    return@McpTool scopeOutcome()
+                }
             }
             operation.mode == OperationMode.PRIVILEGED
         }
@@ -638,10 +656,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "depends_on_id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val dependsOn = args.requiredString("depends_on_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         when (
             val decision = deps.dependencies.addOrderDependency(OrderId(id), OrderId(dependsOn))
         ) {
@@ -665,9 +684,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "order dependencies", buildJsonObject {
@@ -697,10 +717,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "depends_on_id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val dependsOn = args.requiredString("depends_on_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         when (
             val decision = deps.dependencies.addTaskDependency(TaskId(id), TaskId(dependsOn))
         ) {
@@ -724,9 +745,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "task dependencies", buildJsonObject {
@@ -755,6 +777,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -785,6 +808,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -815,6 +839,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -846,10 +871,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "depends_on_id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val dependsOn = args.requiredString("depends_on_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         if (!deps.dependencies.removeOrderDependency(OrderId(id), OrderId(dependsOn))) {
@@ -876,10 +902,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "depends_on_id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val dependsOn = args.requiredString("depends_on_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         if (!deps.dependencies.removeTaskDependency(TaskId(id), TaskId(dependsOn))) {
@@ -907,6 +934,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val found = deps.modificationManager.get(ModificationRequestId(id))
             ?: return@McpTool ToolOutcome(true, "modification not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(found.target) }) return@McpTool scopeOutcome()
         val withText = withText(caller)
         ToolOutcome(false, "modification $id", buildJsonObject {
             put("modification", found.json(withText))
@@ -929,10 +957,12 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("target")
         val target = args.entityRef("target") ?: throw InvalidParamsException("target has an invalid format")
+        val scope = caller.operationScopeOrNull()
         val withText = withText(caller)
         ToolOutcome(false, "modification requests", buildJsonObject {
             putJsonArray("modifications") {
-                deps.modificationManager.byTarget(target).forEach { add(it.json(withText)) }
+                deps.modificationManager.byTarget(target).filter { scope == null || scope.allowsEntity(it.target) }
+                    .forEach { add(it.json(withText)) }
             }
             if (withText) {
                 put("untrusted", true)
@@ -953,9 +983,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "activity bindings", buildJsonObject {
@@ -977,9 +1008,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "order bindings", buildJsonObject {
@@ -1001,9 +1033,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "task bindings", buildJsonObject {
@@ -1032,10 +1065,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("granter", "target", "assignment", "exec_perms", "expected_revision")
         val granter = args.entityRef("granter") ?: throw InvalidParamsException("granter has an invalid format")
         val target = args.entityRef("target") ?: throw InvalidParamsException("target has an invalid format")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(granter) && it.allowsEntity(target) }) return@McpTool scopeOutcome()
         val assignment = try {
             BindAssignment.valueOf(args.requiredString("assignment"))
         } catch (_: IllegalArgumentException) {
@@ -1076,10 +1110,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("granter", "target")
         val granter = args.entityRef("granter") ?: throw InvalidParamsException("granter has an invalid format")
         val target = args.entityRef("target") ?: throw InvalidParamsException("target has an invalid format")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(granter) && it.allowsEntity(target) }) return@McpTool scopeOutcome()
         val result = deps.revocations.revoke(granter, target)
         if (result.revoked.isEmpty()) {
             return@McpTool ToolOutcome(true, "binding not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
@@ -1107,11 +1142,12 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
-        deps.modificationManager.get(ModificationRequestId(id))
+        val found = deps.modificationManager.get(ModificationRequestId(id))
             ?: return@McpTool ToolOutcome(true, "modification not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(found.target) }) return@McpTool scopeOutcome()
         ToolOutcome(false, "modification revisions", buildJsonObject {
             putJsonArray("revisions") {
                 deps.modificationManager.historyOf(ModificationRequestId(id)).forEach { revision ->
@@ -1138,9 +1174,13 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        val scopedMessage = deps.messageService.get(MessageId(id))
+        if (!caller.allowsScope(deps.operations) { scopedMessage == null || it.allowsMessageRead(scopedMessage.sender, scopedMessage.recipient) }) {
+            return@McpTool scopeOutcome()
+        }
         when (val decision = deps.messageService.acknowledge(MessageId(id))) {
             is Decision.Allowed -> {
                 hierarchyOperatorLog.info("hierarchy message acknowledge id=$id via=mcp")
@@ -1163,6 +1203,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("recipient")
         val recipient = args.entityRef("recipient") ?: throw InvalidParamsException("recipient has an invalid format")
+        if (!caller.allowsScope(deps.operations) { it.allowsEntity(recipient) }) return@McpTool scopeOutcome()
         val withText = withText(caller)
         val rows = deps.messageService.pendingFor(recipient).take(50)
         ToolOutcome(false, "${rows.size} pending message(s)", buildJsonObject {
@@ -1190,9 +1231,13 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        val scopedMessage = deps.messageService.get(MessageId(id))
+        if (!caller.allowsScope(deps.operations) { scopedMessage == null || it.allowsMessageRead(scopedMessage.sender, scopedMessage.recipient) }) {
+            return@McpTool scopeOutcome()
+        }
         when (val decision = deps.messageService.redeliver(MessageId(id))) {
             is Decision.Allowed -> {
                 hierarchyOperatorLog.info("hierarchy message redeliver id=$id via=mcp")
@@ -1216,9 +1261,13 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        val scopedMod = deps.modificationManager.get(ModificationRequestId(id))
+        if (!caller.allowsScope(deps.operations) { scopedMod == null || it.allowsEntity(scopedMod.target) }) {
+            return@McpTool scopeOutcome()
+        }
         when (
             val decision = deps.modificationApplier.apply(ModificationRequestId(id))
         ) {
@@ -1244,9 +1293,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("task_id")
         val taskId = args.requiredString("task_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(taskId) }) return@McpTool scopeOutcome()
         val started = deps.runManager.start(TaskId(taskId))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         hierarchyOperatorLog.info("hierarchy run start id=${started.id.value} via=mcp")
@@ -1265,9 +1315,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         ),
         scope = SCOPE_HIERARCHY_READ,
         permission = Permission.READ,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("task_id")
         val taskId = args.requiredString("task_id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(taskId) }) return@McpTool scopeOutcome()
         deps.tasks.get(TaskId(taskId))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "task runs", buildJsonObject {
@@ -1298,9 +1349,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        val scopedRun = deps.runManager.get(TaskRunId(id))
+        if (!caller.allowsScope(deps.operations) { scopedRun == null || it.allowsRun(scopedRun) }) return@McpTool scopeOutcome()
         // 状態遷移のあと、実行者へ停止要求を送る (再試行・通知つき。未配線なら遷移のみ)。
         val decision = deps.runStops?.requestStop(TaskRunId(id)) ?: deps.runManager.requestStop(TaskRunId(id))
         when (decision) {
@@ -1325,9 +1378,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "status")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        val scopedRun = deps.runManager.get(TaskRunId(id))
+        if (!caller.allowsScope(deps.operations) { scopedRun == null || it.allowsRun(scopedRun) }) return@McpTool scopeOutcome()
         val status = try {
             TaskRunStatus.valueOf(args.requiredString("status"))
         } catch (_: IllegalArgumentException) {
@@ -1362,9 +1417,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("run_id", "name")
         val runId = args.requiredString("run_id", HIERARCHY_ID_SHAPE)
+        val scopedRun = deps.runManager.get(TaskRunId(runId))
+        if (!caller.allowsScope(deps.operations) { scopedRun == null || it.allowsRun(scopedRun) }) return@McpTool scopeOutcome()
         val name = validatedText(args.requiredString("name"), HIERARCHY_TEXT_MAX_CODE_POINTS)
             ?: throw InvalidParamsException("name is required")
         val attached = try {
@@ -1391,8 +1448,9 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("run_id")
         val runId = args.requiredString("run_id", HIERARCHY_ID_SHAPE)
-        deps.runManager.get(TaskRunId(runId))
+        val run = deps.runManager.get(TaskRunId(runId))
             ?: return@McpTool ToolOutcome(true, "run not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
+        if (!caller.allowsScope(deps.operations) { it.allowsRun(run) }) return@McpTool scopeOutcome()
         val withText = withText(caller)
         ToolOutcome(false, "run artifacts", buildJsonObject {
             putJsonArray("artifacts") {
@@ -1431,9 +1489,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "operation_kind", "operation_config", "expected_revision")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         val operationKind = args.optionalString("operation_kind")?.let {
             validatedText(it, HIERARCHY_TEXT_MAX_CODE_POINTS)
                 ?: throw InvalidParamsException("operation_kind has an invalid format")
@@ -1469,9 +1528,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         val activity = deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         if (activity.status != ActivityStatus.ACTIVE) {
@@ -1509,9 +1569,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "name", "description", "status", "expected_revision")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         val name = args.optionalString("name")?.let {
             validatedText(it, HIERARCHY_TEXT_MAX_CODE_POINTS)
                 ?: throw InvalidParamsException("name has an invalid format")
@@ -1571,9 +1632,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "title", "description", "status", "expected_revision")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         val title = args.optionalString("title")?.let {
             validatedText(it, HIERARCHY_TEXT_MAX_CODE_POINTS)
                 ?: throw InvalidParamsException("title has an invalid format")
@@ -1633,9 +1695,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "title", "description", "status", "expected_revision")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         val title = args.optionalString("title")?.let {
             validatedText(it, HIERARCHY_TEXT_MAX_CODE_POINTS)
                 ?: throw InvalidParamsException("title has an invalid format")
@@ -1691,9 +1754,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
         val current = deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val parentId = current.parentId
@@ -1729,9 +1793,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsOrderRaw(id) }) return@McpTool scopeOutcome()
         val current = deps.orders.get(OrderId(id))
             ?: return@McpTool ToolOutcome(true, "order not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val parentId = current.parentId
@@ -1767,9 +1832,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
+        if (!caller.allowsScope(deps.operations) { it.allowsTaskRaw(id) }) return@McpTool scopeOutcome()
         val current = deps.tasks.get(TaskId(id))
             ?: return@McpTool ToolOutcome(true, "task not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val parentId = current.parentId
@@ -1880,6 +1946,21 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     }
 
     private fun withText(caller: McpCaller): Boolean = deps.textEnabled && !caller.isAi
+
+    /**
+     * 操作ヘッダ付きの呼び出し (通常/特権モード) にだけ効く scope 検査。ヘッダの無い呼び出し (AI の API トークン等) と
+     * service 未配線構成では従来どおり true。特権モードは scope 側が全対象を許す。
+     */
+    private fun McpCaller.allowsScope(
+        operations: OperationContextService?,
+        predicate: (OperationContextService.OperationScope) -> Boolean,
+    ): Boolean = operation == null || operations == null || predicate(operations.scope(operation))
+
+    private fun McpCaller.operationScopeOrNull(): OperationContextService.OperationScope? {
+        val op = operation ?: return null
+        val ops = deps.operations ?: return null
+        return ops.scope(op)
+    }
 
     private fun refusedOutcome(decision: Decision.Refused): ToolOutcome = when (decision.reason) {
         Refusal.NOT_FOUND -> ToolOutcome(true, "not found", reasonCode("NOT_FOUND"), "NOT_FOUND")

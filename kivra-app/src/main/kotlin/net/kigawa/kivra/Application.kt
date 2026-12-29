@@ -1008,7 +1008,13 @@ internal fun Application.appModule(env: Map<String, String>) {
                 controller = hierarchyOperationController,
                 operations = operationContextService,
             )
-            configureOperationContextRoutes(operationContextService, taskApiIdentityWithSession, permissionGuard)
+            configureOperationContextRoutes(
+                operationContextService,
+                taskApiIdentityWithSession,
+                permissionGuard,
+                // sub のみの対応付け入力を owner key に組み立てる (担当者の紐付けと同じ規約)。
+                oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
+            )
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,
                 backfill = ProjectBackfillRepository(database),

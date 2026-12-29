@@ -158,6 +158,9 @@
   `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
   `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
   `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
+  principal は owner key (`<iss の byte 長>:<iss>:<sub>`) か **Keycloak の sub** を受け付ける。sub のみの入力は
+  サーバが `KIVRA_OIDC_ISSUER` から owner key を組み立てる (担当者の紐付けと同じ規約)。issuer 未設定で sub だけのときは
+  503 で拒否する (fail closed、推測しない)。UI の入力欄も sub を受け付ける。
   管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
   「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
 - **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、

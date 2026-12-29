@@ -198,7 +198,8 @@ internal fun GrantForm(granterKind: String, granterId: String, onGranted: () -> 
 /**
  * 認証ユーザーと User Activity の対応付け (docs/design/23 V87)。
  * Activity の Permissions タブ内に置き、独立した第三系統は作らない。特権モードかつ ASSIGNEE_MANAGE のある利用者だけに表示する。
- * owner key は応答に返らないため memberRef で一覧・解除し、追加は principal を入力する。
+ * owner key は応答に返らないため memberRef で一覧・解除し、追加は Keycloak の sub (または owner key) を入力する。
+ * sub のみの入力はサーバ側で OIDC issuer から owner key に組み立てられる (担当の紐付けと同じ規約)。
  */
 @Composable
 internal fun ActivityMembersSection(activityId: String) {
@@ -250,7 +251,15 @@ internal fun ActivityMembersSection(activityId: String) {
         OutlinedTextField(
             value = principal,
             onValueChange = { principal = it; error = null },
-            label = { SelectableText("認証ユーザーの principal (owner key)") },
+            label = { SelectableText("認証ユーザーの Keycloak の sub（owner key を直接入れてもよい）") },
+            supportingText = {
+                SelectableText(
+                    "sub のみの入力は、サーバが設定済みの OIDC issuer から owner key を組み立てる（担当の紐付けと同じ規約）。" +
+                        "自分の principal は /api/auth/me で確認できる。入力した値は送信後に消える。管理者は Keycloak で対象ユーザーの sub を確認すること。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )

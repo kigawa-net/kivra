@@ -12,6 +12,7 @@ import io.ktor.server.routing.post
 import kotlinx.serialization.Serializable
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 
@@ -48,11 +49,42 @@ private val MAX_PRINCIPAL_CHARS = 256
  * - 特権モード開始はサーバ側で PRIVILEGED_MODE を持つ者 (ENFORCE では ADMIN) のみ。開始のたびに短期トークンを発行し、
  *   終了・失効・ログアウトで無効になる。トークンはハッシュだけを保存する。
  * - User Activity の対応付けは管理者 (ASSIGNEE_MANAGE) のみが行える。応答に owner key は返さない。
+ *   追加/解除の `principal` は owner key (`<iss の byte 長>:<iss>:<sub>`) か、Keycloak の `sub` だけを受け付ける。
+ *   `sub` のみのときは設定済みの OIDC issuer (`KIVRA_OIDC_ISSUER`) から owner key を組み立てる (担当者紐付けと同じ規約)。
+ *   issuer が未設定で owner key を組み立てられない場合は 503 (fail closed、推測しない)。
  */
+/** 対応付けの `principal` 入力の解決結果。 */
+internal sealed interface MemberPrincipalResolution {
+    data class Ok(val ownerKey: String) : MemberPrincipalResolution
+    /** 入力が owner key でも sub の形でもない (400)。 */
+    data object Invalid : MemberPrincipalResolution
+    /** sub 単体の入力だが issuer 未設定で owner key を組み立てられない (503、推測しない)。 */
+    data object Unavailable : MemberPrincipalResolution
+}
+
+/**
+ * 対応付けの `principal` 入力を owner key に解決する。owner key の形 (`<byte 長>:` で始まる) はそのまま、
+ * それ以外は Keycloak の `sub` として設定済み issuer から組み立てる (担当者の紐付けと同じ規約)。
+ */
+private val MEMBER_OWNER_KEY_SHAPE = Regex("[0-9]{1,4}:.+")
+private val MEMBER_SUB_SHAPE = Regex("[A-Za-z0-9._:-]{1,255}")
+
+internal fun resolveMemberPrincipal(raw: String?, oidcIssuer: String?): MemberPrincipalResolution {
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
+        ?: return MemberPrincipalResolution.Invalid
+    if (MEMBER_OWNER_KEY_SHAPE.matches(value)) return MemberPrincipalResolution.Ok(value)
+    val issuer = oidcIssuer?.takeIf { it.isNotBlank() } ?: return MemberPrincipalResolution.Unavailable
+    if (!MEMBER_SUB_SHAPE.matches(value)) return MemberPrincipalResolution.Invalid
+    val ownerKey = oidcOwnerKey(issuer, value) ?: return MemberPrincipalResolution.Invalid
+    return MemberPrincipalResolution.Ok(ownerKey)
+}
+
 internal fun Route.configureOperationContextRoutes(
     operations: OperationContextService,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /** `KIVRA_OIDC_ISSUER`。`sub` のみの入力を owner key に組み立てるために使う。null は未設定。 */
+    oidcIssuer: String? = null,
 ) {
     get("/api/operation-context/user-activities") {
         val principal = identity.principal(call.request.headers)
@@ -114,12 +146,20 @@ internal fun Route.configureOperationContextRoutes(
             return@post
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
-        if (target == null) {
-            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
-            return@post
+        val target = body?.principal?.let { resolveMemberPrincipal(it, oidcIssuer) }
+        when (target) {
+            is MemberPrincipalResolution.Invalid, null -> {
+                call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+                return@post
+            }
+            MemberPrincipalResolution.Unavailable -> {
+                call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("binding unavailable"))
+                return@post
+            }
+            is MemberPrincipalResolution.Ok -> {}
         }
-        if (!operations.addUserMember(ActivityId(id), target)) {
+        val ownerKey = (target as MemberPrincipalResolution.Ok).ownerKey
+        if (!operations.addUserMember(ActivityId(id), ownerKey)) {
             call.respond(HttpStatusCode.NotFound, OperationErrorBody("user activity not found"))
             return@post
         }
@@ -128,7 +168,7 @@ internal fun Route.configureOperationContextRoutes(
             "USER_ACTIVITY_MEMBER_ADD",
             "ACTIVITY/$id",
             "CREATED",
-            SelfDevAssigneeRepository.memberRef(target),
+            SelfDevAssigneeRepository.memberRef(ownerKey),
         )
         call.respond(HttpStatusCode.Created, OperationErrorBody("ok"))
     }
@@ -149,18 +189,26 @@ internal fun Route.configureOperationContextRoutes(
             return@delete
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
-        if (target == null) {
-            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
-            return@delete
+        val target = body?.principal?.let { resolveMemberPrincipal(it, oidcIssuer) }
+        when (target) {
+            is MemberPrincipalResolution.Invalid, null -> {
+                call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+                return@delete
+            }
+            MemberPrincipalResolution.Unavailable -> {
+                call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("binding unavailable"))
+                return@delete
+            }
+            is MemberPrincipalResolution.Ok -> {}
         }
-        val removed = operations.removeUserMember(ActivityId(id), target)
+        val ownerKey = (target as MemberPrincipalResolution.Ok).ownerKey
+        val removed = operations.removeUserMember(ActivityId(id), ownerKey)
         operations.logAudit(
             OperationContext(principal, OperationMode.NORMAL),
             "USER_ACTIVITY_MEMBER_REMOVE",
             "ACTIVITY/$id",
             if (removed) "REMOVED" else "NOT_FOUND",
-            SelfDevAssigneeRepository.memberRef(target),
+            SelfDevAssigneeRepository.memberRef(ownerKey),
         )
         if (!removed) {
             call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))

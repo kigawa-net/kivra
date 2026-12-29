@@ -25,6 +25,11 @@ import net.kigawa.kivra.core.hierarchy.HIERARCHY_PROJECT_ID_SHAPE
     init { require(value.isNotBlank()) { "plan revision id must not be blank" } }
 }
 
+/** Planner の計画策定費用の ID (docs/design/25-plan-cost.md)。 */
+@JvmInline value class PlanCostId(val value: String) {
+    init { require(value.isNotBlank()) { "plan cost id must not be blank" } }
+}
+
 /** 監査イベントの ID (docs/design/24-plan-audit.md)。 */
 @JvmInline value class PlanAuditEventId(val value: String) {
     init { require(value.isNotBlank()) { "plan audit event id must not be blank" } }

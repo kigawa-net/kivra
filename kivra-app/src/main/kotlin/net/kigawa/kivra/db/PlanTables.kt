@@ -63,6 +63,19 @@ object PlanMessagesTable : Table("plan_messages") {
     override val primaryKey = PrimaryKey(id)
 }
 
+object PlannerCostsTable : Table("planner_costs") {
+    val id = varchar("id", 64)
+    val planId = varchar("plan_id", 64)
+    val plannerId = varchar("planner_id", 64)
+    val activityId = varchar("activity_id", 64)
+    val amountMinor = long("amount_minor")
+    val currency = varchar("currency", 16)
+    val costType = varchar("cost_type", 32)
+    val note = varchar("note", 500)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(id)
+}
+
 object PlanAuditEventsTable : Table("plan_audit_events") {
     val id = varchar("id", 64)
     val planId = varchar("plan_id", 64).nullable()

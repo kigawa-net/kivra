@@ -4,13 +4,16 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityStore
 import net.kigawa.kivra.core.hierarchy.Decision
+import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.hierarchy.EntityRef
+import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanApplyResult
 import net.kigawa.kivra.core.plan.PlanCreationResult
@@ -19,7 +22,9 @@ import net.kigawa.kivra.core.plan.PlanInvitation
 import net.kigawa.kivra.core.plan.PlanInvitationId
 import net.kigawa.kivra.core.plan.PlanInvitationResult
 import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanMessageResult
+import net.kigawa.kivra.core.plan.PlannerCost
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
 import net.kigawa.kivra.core.plan.PlanRevisionResult
@@ -66,10 +71,11 @@ class McpPlanDeps(
 
 class McpPlanTools(private val deps: McpPlanDeps) {
     fun tools(writeEnabled: Boolean): List<McpTool> = listOf(
-        planList(), planGet(), planPlanners(), planInvitations(), planRevisions(), planAudit(),
+        planList(), planGet(), planPlanners(), planInvitations(), planRevisions(), planAudit(), planCosts(),
     ) + if (writeEnabled) listOf(
         planCreate(), planInvite(), planInvitationAccept(), planInvitationDecline(), planInvitationRevoke(),
         planPlannerLeave(), planPlannerRemove(), planRevisionAdd(), planReview(), planFinalize(), planApply(), planStatus(),
+        planCostAdd(),
     ) else emptyList()
 
     private fun withText(caller: McpCaller): Boolean = deps.textEnabled && !caller.isAi
@@ -381,6 +387,79 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         val withText = withText(caller)
         ToolOutcome(false, "audit", buildJsonObject {
             putJsonArray("events") { deps.plans.auditEventsOf(PlanId(planId)).forEach { add(auditJson(it, withText)) } }
+            if (withText) {
+                put("untrusted", true)
+                put("note", PLAN_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun costJson(cost: PlannerCost, withText: Boolean): JsonObject = buildJsonObject {
+        put("id", cost.id.value)
+        put("plan_id", cost.planId.value)
+        put("planner_id", cost.plannerId.value)
+        put("activity_id", cost.activityId.value)
+        put("amount_minor", cost.amount.amountMinor)
+        put("currency", cost.amount.currency)
+        put("cost_type", cost.costType.name)
+        put("created_at", cost.createdAt.toString())
+        if (withText) put("note", cost.note)
+    }
+
+    private fun JsonObject.requiredPositiveLong(name: String): Long {
+        val primitive = this[name] as? JsonPrimitive ?: throw InvalidParamsException("$name is required")
+        if (primitive.isString) throw InvalidParamsException("$name must be an integer")
+        val value = primitive.longOrNull ?: throw InvalidParamsException("$name must be an integer")
+        if (value <= 0) throw InvalidParamsException("$name must be positive")
+        return value
+    }
+
+    private fun planCosts() = McpTool(
+        name = "kivra_plan_costs",
+        description = "List the planning cost of one plan (docs/design/25): per-planner and total amounts by currency, " +
+            "plus each recorded cost. Notes are returned only when the operator enabled text, and never to the AI principal.",
+        inputSchema = objectSchema("plan_id" to idSchema(), required = listOf("plan_id")),
+        scope = SCOPE_PLAN_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("plan_id")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val withText = withText(caller)
+        val byPlanner = deps.plans.costTotalsByPlanner(PlanId(planId))
+        ToolOutcome(false, "costs", buildJsonObject {
+            putJsonArray("planners") {
+                deps.plans.plannersOf(PlanId(planId)).forEach { planner ->
+                    byPlanner[planner.id]?.let { totals ->
+                        add(buildJsonObject {
+                            put("planner_id", planner.id.value)
+                            put("activity_id", planner.activityId.value)
+                            putJsonArray("totals") {
+                                totals.forEach { t ->
+                                    add(buildJsonObject {
+                                        put("currency", t.currency)
+                                        put("amount_minor", t.amountMinor)
+                                        put("entries", t.entries)
+                                    })
+                                }
+                            }
+                        })
+                    }
+                }
+            }
+            putJsonArray("total") {
+                deps.plans.costTotals(PlanId(planId)).forEach { t ->
+                    add(buildJsonObject {
+                        put("currency", t.currency)
+                        put("amount_minor", t.amountMinor)
+                        put("entries", t.entries)
+                    })
+                }
+            }
+            putJsonArray("costs") {
+                deps.plans.costsOf(PlanId(planId)).forEach { add(costJson(it, withText)) }
+            }
             if (withText) {
                 put("untrusted", true)
                 put("note", PLAN_UNTRUSTED_NOTE)
@@ -720,6 +799,46 @@ class McpPlanTools(private val deps: McpPlanDeps) {
             ?: throw InvalidParamsException("status has an invalid format")
         if (!caller.planScopeAllows(deps.plans.get(PlanId(planId)))) return@McpTool forbiddenScope()
         decision(deps.plans.changeStatus(PlanId(planId), status))
+    }
+
+    private fun planCostAdd() = McpTool(
+        name = "kivra_plan_cost_add",
+        description = "Record a planning cost of one planner (docs/design/25): the amount is consumed from the planner's " +
+            "Activity budget (insufficient budget is refused). amount_minor is a positive integer; currency defaults to JPY, " +
+            "cost_type to LLM. The note is untrusted text.",
+        inputSchema = objectSchema(
+            "plan_id" to idSchema(),
+            "planner_id" to idSchema(),
+            "amount_minor" to buildJsonObject { put("type", "integer") },
+            "currency" to buildJsonObject { put("type", "string") },
+            "cost_type" to buildJsonObject { put("type", "string") },
+            "note" to buildJsonObject { put("type", "string") },
+            required = listOf("plan_id", "planner_id", "amount_minor"),
+        ),
+        scope = SCOPE_PLAN_WRITE,
+        permission = Permission.ORDER_MANAGE,
+        write = true,
+    ) { caller, args ->
+        args.requireOnly("plan_id", "planner_id", "amount_minor", "currency", "cost_type", "note")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val plannerId = args.requiredString("planner_id", PLAN_ID_SHAPE)
+        val planner = deps.plans.planner(PlannerId(plannerId))
+            ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.activityScopeAllows(planner.activityId.value)) return@McpTool forbiddenScope()
+        val amountMinor = args.requiredPositiveLong("amount_minor")
+        val currency = args.optionalString("currency")?.takeIf { it.isNotBlank() } ?: "JPY"
+        val costType = args.optionalString("cost_type")?.let {
+            runCatching { CostType.valueOf(it.uppercase()) }.getOrNull()
+        } ?: if (args.containsKey("cost_type")) throw InvalidParamsException("cost_type has an invalid format") else CostType.LLM
+        val note = args.optionalString("note") ?: ""
+        when (val result = deps.plans.recordPlannerCost(PlanId(planId), PlannerId(plannerId), Money(amountMinor, currency), costType, note)) {
+            is PlanCostResult.Created -> ToolOutcome(false, "cost recorded", buildJsonObject {
+                put("cost", costJson(result.cost, withText(caller)))
+            }, "OK")
+            is PlanCostResult.Refused -> refused(result.reason)
+        }
     }
 
     companion object {

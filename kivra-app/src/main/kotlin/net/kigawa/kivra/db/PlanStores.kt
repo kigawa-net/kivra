@@ -16,6 +16,10 @@ import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanAuditAction
+import net.kigawa.kivra.core.plan.PlanCostId
+import net.kigawa.kivra.core.plan.PlanCostStore
+import net.kigawa.kivra.core.plan.PlannerCost
+import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.plan.PlanAuditEvent
 import net.kigawa.kivra.core.plan.PlanAuditEventId
 import net.kigawa.kivra.core.plan.PlanAuditStore
@@ -413,6 +417,42 @@ private fun ResultRow.toPlanAuditEvent(): PlanAuditEvent = PlanAuditEvent(
     actorActivityId = this[PlanAuditEventsTable.actorActivityId],
     occurredAt = this[PlanAuditEventsTable.occurredAt].toInstantUtc(),
 )
+
+private fun ResultRow.toPlannerCost(): PlannerCost = PlannerCost(
+    id = PlanCostId(this[PlannerCostsTable.id]),
+    planId = PlanId(this[PlannerCostsTable.planId]),
+    plannerId = PlannerId(this[PlannerCostsTable.plannerId]),
+    activityId = ActivityId(this[PlannerCostsTable.activityId]),
+    amount = Money(this[PlannerCostsTable.amountMinor], this[PlannerCostsTable.currency]),
+    costType = CostType.valueOf(this[PlannerCostsTable.costType]),
+    note = this[PlannerCostsTable.note],
+    createdAt = this[PlannerCostsTable.createdAt].toInstantUtc(),
+)
+
+/** 計画策定費用の DB Store (V89)。追記専用で、書き換え・削除は実装しない (docs/design/25-plan-cost.md)。 */
+class DbPlanCostStore(private val database: Database) : PlanCostStore {
+    override fun ofPlan(planId: PlanId): List<PlannerCost> = transaction(database) {
+        PlannerCostsTable.selectAll().where { PlannerCostsTable.planId eq planId.value }
+            .orderBy(
+                PlannerCostsTable.createdAt to SortOrder.ASC,
+                PlannerCostsTable.id to SortOrder.ASC,
+            ).map { it.toPlannerCost() }
+    }
+
+    override fun put(cost: PlannerCost): Unit = writeTransaction(database) {
+        PlannerCostsTable.insert {
+            it[id] = cost.id.value
+            it[planId] = cost.planId.value
+            it[plannerId] = cost.plannerId.value
+            it[activityId] = cost.activityId.value
+            it[amountMinor] = cost.amount.amountMinor
+            it[currency] = cost.amount.currency
+            it[costType] = cost.costType.name
+            it[note] = cost.note
+            it[createdAt] = cost.createdAt.toDb()
+        }
+    }
+}
 
 /** 監査ログの DB Store (V88)。追記専用で、書き換え・削除は実装しない (docs/design/24-plan-audit.md)。 */
 class DbPlanAuditStore(private val database: Database) : PlanAuditStore {

@@ -443,6 +443,16 @@ internal fun Application.appModule(env: Map<String, String>) {
         runManager = hierarchyRunManager,
         dependencies = hierarchyDependencies,
     )
+    // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
+    val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(
+        hierarchyActivities,
+        net.kigawa.kivra.db.DbHierarchyBudgetStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbHierarchyBudgetAllocationStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbHierarchyBudgetReservationStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbHierarchyCostEntryStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbHierarchyBudgetRequestStore(database, java.time.Clock.systemUTC()),
+        net.kigawa.kivra.db.DbHierarchyBudgetRevisionStore(database, java.time.Clock.systemUTC()),
+    )
     // Plan / Planner / Project (docs/design/20-plan-project.md, V84)。
     // Plan は独立した計画空間であり、Project は確定した Plan からだけ作られる。
     val planProjects = net.kigawa.kivra.db.DbProjectStore(database)
@@ -456,6 +466,8 @@ internal fun Application.appModule(env: Map<String, String>) {
         messages = net.kigawa.kivra.db.DbPlanMessageStore(database),
         activities = hierarchyActivities,
         audit = net.kigawa.kivra.db.DbPlanAuditStore(database),
+        costs = net.kigawa.kivra.db.DbPlanCostStore(database),
+        budgets = hierarchyBudgets,
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
@@ -513,16 +525,6 @@ internal fun Application.appModule(env: Map<String, String>) {
         ) else null,
         // MCP も操作ヘッダ付きの要求の操作コンテキストを解決し、書き込み tool の呼び出しを監査記録に残す。
         operations = operationContextService,
-    )
-    // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
-    val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(
-        hierarchyActivities,
-        net.kigawa.kivra.db.DbHierarchyBudgetStore(database, java.time.Clock.systemUTC()),
-        net.kigawa.kivra.db.DbHierarchyBudgetAllocationStore(database, java.time.Clock.systemUTC()),
-        net.kigawa.kivra.db.DbHierarchyBudgetReservationStore(database, java.time.Clock.systemUTC()),
-        net.kigawa.kivra.db.DbHierarchyCostEntryStore(database, java.time.Clock.systemUTC()),
-        net.kigawa.kivra.db.DbHierarchyBudgetRequestStore(database, java.time.Clock.systemUTC()),
-        net.kigawa.kivra.db.DbHierarchyBudgetRevisionStore(database, java.time.Clock.systemUTC()),
     )
     // The polling driver of hierarchy activities (operation.kind == polling). Off unless KIVRA_HIERARCHY_POLL_ENABLED=true.
     // Behaviorless without a registered polling handler: polling activities are then refused and logged, not executed.

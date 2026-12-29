@@ -129,7 +129,7 @@ Revision の提案にだけ適用している)。確定と適用は別エンド�
 | Idempotency | `project_revisions.source_plan_revision_id` の UNIQUE と `putWithRevision` の false で、同じ確定 Plan から Project を二重に作らない。再適用は既存を返す |
 | 失敗時 | 適用は Project と Revision を同一トランザクションで書く。失敗すると Plan は APPLY_FAILED、Project の Revision は変わらない |
 | Definition | 空の名前・長すぎる名前 (128) / 説明 (512)・空の requirement などを `validateProjectDefinition` で拒否 |
-| Permission / Budget | 未実装 (§11) |
+| Permission / Budget | 未実装 (§11)。Planner の計画策定費用の Activity 予算からの消費は実装済み (docs/design/25-plan-cost.md) |
 | Audit | Plan / Project の監査ログ (V88、`docs/design/24-plan-audit.md`) を実装済み (2026-12-30)。生成・改変の理由・状態変更の理由・操作主体を `plan_audit_events` に追記専用で残す |
 
 ## 6. 永続化 (V84)
@@ -169,6 +169,8 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 | `POST /api/plans/{id}/apply` | 適用。作成は 201、再適用は 200 |
 | `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ (本文に任意の `reason`、監査ログに残る) |
 | `GET /api/plans/{id}/audit` | Plan の監査ログ (docs/design/24) |
+| `GET /api/plans/{id}/costs` | Planner ごとの計画策定費用と合計 (docs/design/25) |
+| `POST /api/plans/{id}/planners/{plannerId}/costs` | 計画策定費用の記録 (Planner の Activity の予算から消費) |
 | `GET /api/plan-projects/{id}` / `children` / `revisions` / `audit` | Project と履歴、監査ログ |
 | `POST /api/plan-projects/{id}/status` | Project の状態変更 (本文に任意の `reason`) |
 
@@ -232,9 +234,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
   画面遷移は `docs/design/21-screen-transitions.md`。
 - **MCP**: Plan 操作用の `kivra_plan_*` ツールを提供 (`KIVRA_MCP_PLAN_ENABLED=true`、読みは `kivra.plan.read`、書きは
-  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions` / `audit`。
+  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions` / `audit` / `costs`。
   書き: `kivra_plan_create` / `invite` / `invitation_accept` / `invitation_decline` / `invitation_revoke` / `planner_leave` /
-  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status`。名前・説明・理由・Definition は
+  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status` / `cost_add`。名前・説明・理由・Definition は
   `KIVRA_MCP_PLAN_TEXT_ENABLED=true` のとき運用者にだけ返し、AI principal には返さない。書きの権限は REST と同じ `ORDER_MANAGE`
   (専用認可は未確定のまま)。REST の本人操作 (`X-Acting-Activity`) は MCP 入口にヘッダが無いため適用しない。
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
@@ -242,9 +244,11 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   確定の工程として実装)。
 - **合意形成方式**: 全会一致・多数決・決定者方式は未確定。現状は「Review 済み + ACTIVE Planner 1 人以上」。
   Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
-- **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目のうち、Role / Status / 参加時刻だけを実装。
-  Context・Memory・Messages・Proposals・Cost は未実装。
-- **Budget**: Project の独立予算、Planner の計画策定費用の Activity 予算からの消費、適用時の予算確保 (§19) は未実装。
+- **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目のうち、Role / Status / 参加時刻と Cost を実装 (2026-12-30)。
+  Cost は `docs/design/25-plan-cost.md` (Planner の計画策定費用を Activity 予算から消費し、Plan ごとに集計)。
+  Context・Memory は未実装。Messages は Discussion (docs/design/22)、Proposals は Revision で表す。
+- **Budget**: Planner の計画策定費用の Activity 予算からの消費は実装済み (2026-12-30、`docs/design/25-plan-cost.md`、
+  `planner_costs` V89 と hierarchy の `CostEntry`)。Project の独立予算と適用時の予算確保 (§19) は未確定のまま。
 - **Permission**: Project 生成・改変の専用認可、Plan 確定の認可、Creator の特別権限 (§20) は未確定。
   現状は REST の `ORDER_MANAGE` のみ。本人操作の主体確認 (`X-Acting-Activity`) は
   `docs/design/23-acting-activity.md` で追加済み (権限は変えず、対象との一致検査のみ)。

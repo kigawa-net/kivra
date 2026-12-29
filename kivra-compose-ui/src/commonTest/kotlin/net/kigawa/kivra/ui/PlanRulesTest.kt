@@ -102,6 +102,20 @@ class PlanRulesTest {
     }
 
     @Test
+    fun formatPlanCostTotalsShowsCurrenciesOrUnrecorded() {
+        assertEquals("未記録", formatPlanCostTotals(emptyList()))
+        assertEquals(
+            "1200 JPY, 300 USD",
+            formatPlanCostTotals(
+                listOf(
+                    net.kigawa.kivra.ui.api.ApiPlanCostTotal("JPY", 1200, 2),
+                    net.kigawa.kivra.ui.api.ApiPlanCostTotal("USD", 300, 1),
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun planAuditActionLabelCoversEveryAction() {
         for (action in listOf(
             "PLAN_CREATED", "REVISION_PROPOSED", "REVIEW_OPENED", "PLAN_FINALIZED",

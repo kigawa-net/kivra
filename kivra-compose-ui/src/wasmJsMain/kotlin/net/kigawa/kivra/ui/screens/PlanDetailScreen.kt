@@ -41,6 +41,8 @@ import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiPlan
 import net.kigawa.kivra.ui.api.ApiPlanAuditEvent
+import net.kigawa.kivra.ui.api.ApiPlanCosts
+import net.kigawa.kivra.ui.api.ApiPlanCostTotal
 import net.kigawa.kivra.ui.api.ApiPlanDefinition
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
 import net.kigawa.kivra.ui.api.ApiPlanMessage
@@ -52,6 +54,7 @@ import net.kigawa.kivra.ui.canDiscuss
 import net.kigawa.kivra.ui.canInvitePlan
 import net.kigawa.kivra.ui.canSpeakInDiscussion
 import net.kigawa.kivra.ui.canProposeRevision
+import net.kigawa.kivra.ui.formatPlanCostTotals
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planActionLabel
 import net.kigawa.kivra.ui.planAuditActionLabel
@@ -87,6 +90,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
     val revisions = rememberLoad<List<ApiPlanRevision>>(planId to reload) { ApiClient.getPlanRevisions(planId) }
     val discussion = rememberLoad<List<ApiPlanMessage>>(planId to reload) { ApiClient.getPlanMessages(planId) }
     val audit = rememberLoad<List<ApiPlanAuditEvent>>(planId to reload) { ApiClient.getPlanAudit(planId) }
+    val costs = rememberLoad<ApiPlanCosts>(planId to reload) { ApiClient.getPlanCosts(planId) }
     val activities: Loaded<List<ApiHierarchyActivity>> = if (inviteOpen || canProposeRevision(plan.value?.status ?: "")) {
         rememberLoad(planId to inviteOpen) { ApiClient.getHierarchyActivities() }
     } else {
@@ -244,7 +248,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
             }
 
             when (tab) {
-                "概要" -> PlanOverviewTab(p, planners.value, revisions.value)
+                "概要" -> PlanOverviewTab(p, planners.value, revisions.value, costs.value?.total)
                 "Planners" -> PlanPlannersTab(
                     plan = p,
                     planners = planners,
@@ -258,6 +262,10 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         write("離脱") { ApiClient.leavePlanPlanner(planId, plannerId, activityOfPlanner[plannerId]) }
                     },
                     onRemove = { plannerId -> write("参加解除") { ApiClient.removePlanPlanner(planId, plannerId) } },
+                    costs = costs.value,
+                    onRecordCost = { plannerId, amountMinor, note ->
+                        write("費用の記録") { ApiClient.recordPlanPlannerCost(planId, plannerId, amountMinor, note = note) }
+                    },
                 )
                 "Invitations" -> PlanInvitationsTab(
                     invitations = invitations,
@@ -431,7 +439,12 @@ private fun PlanDiscussionTab(
 
 /** 概要: Plan の主要な項目。 */
 @Composable
-private fun PlanOverviewTab(plan: ApiPlan, planners: List<ApiPlanPlanner>?, revisions: List<ApiPlanRevision>?) {
+private fun PlanOverviewTab(
+    plan: ApiPlan,
+    planners: List<ApiPlanPlanner>?,
+    revisions: List<ApiPlanRevision>?,
+    costs: List<ApiPlanCostTotal>?,
+) {
     val active = revisions?.firstOrNull { it.id == plan.activeRevisionId }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         overviewRow("種別", planTypeLabel(plan.type))
@@ -440,6 +453,8 @@ private fun PlanOverviewTab(plan: ApiPlan, planners: List<ApiPlanPlanner>?, revi
         plan.baseProjectRevisionId?.let { overviewRow("基準 Revision", it) }
         overviewRow("Active Revision", active?.let { "Revision ${it.revision} (${it.id.take(12)}…)" } ?: "未作成")
         overviewRow("Planner", planners?.let { "${it.count { p -> p.status != "LEFT" && p.status != "REMOVED" }} 人参加" } ?: "読み込み中")
+        // 計画策定費用 (docs/design/25-plan-cost.md)。未取得は「読み込み中」、記録なしは「未記録」。
+        overviewRow("計画策定費用", costs?.let { formatPlanCostTotals(it) } ?: "読み込み中")
         overviewRow("更新", plan.updatedAt)
         plan.appliedProjectId?.let { overviewRow("作られた Project", it) }
     }
@@ -475,6 +490,8 @@ private fun PlanPlannersTab(
     onInvite: (String) -> Unit,
     onLeave: (String) -> Unit,
     onRemove: (String) -> Unit,
+    costs: ApiPlanCosts?,
+    onRecordCost: (plannerId: String, amountMinor: Long, note: String) -> Unit,
 ) {
     Column {
         if (canManage && canInvitePlan(plan.status)) {
@@ -514,6 +531,7 @@ private fun PlanPlannersTab(
         }
         LoadedList(planners, emptyText = "Planner はまだいません。招待すると計画が始まります。") { rows ->
             rows.forEach { planner ->
+                val plannerCost = costs?.planners?.firstOrNull { it.plannerId == planner.id }
                 Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(modifier = Modifier.padding(8.dp)) {
                         FlowRow(
@@ -547,6 +565,13 @@ private fun PlanPlannersTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            plannerCost?.let {
+                                SelectableText(
+                                    "計画費用: ${formatPlanCostTotals(it.totals)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (canManage && planner.status != "LEFT" && planner.status != "REMOVED") {
                                 // 離脱は本人の操作 (docs/design/23)。主体が一致しないと出せない。参加解除は運用者の操作。
                                 TextButton(
@@ -557,6 +582,50 @@ private fun PlanPlannersTab(
                             }
                         }
                     }
+                }
+            }
+        }
+        // 計画策定費用 (docs/design/25-plan-cost.md)。運用者は実費を記録できる (対応 Activity の予算から消費する)。
+        if (canManage) {
+            val allPlanners = planners.value ?: emptyList()
+            if (allPlanners.isNotEmpty()) {
+                var costOpen by remember(plan.id) { mutableStateOf(false) }
+                TextButton(onClick = { costOpen = !costOpen }, modifier = Modifier.padding(top = 8.dp)) {
+                    SelectableText(if (costOpen) "費用フォームを閉じる" else "計画策定費用を記録")
+                }
+                if (costOpen) {
+                    val ids = allPlanners.map { it.id }
+                    var pickedRaw by remember(plan.id) { mutableStateOf("") }
+                    val picked = pickedRaw.takeIf { it in ids } ?: ids.first()
+                    var amount by remember(plan.id) { mutableStateOf("") }
+                    var note by remember(plan.id) { mutableStateOf("") }
+                    OptionPicker(
+                        label = "費用を記録する Planner",
+                        options = allPlanners.map { it.id to it.activityId },
+                        selected = picked,
+                        onSelect = { pickedRaw = it ?: picked },
+                        enabled = true,
+                    )
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it.filter { c -> c.isDigit() } },
+                        label = { SelectableText("金額 (小数なし・通貨は JPY)") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { SelectableText("備考") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    Button(
+                        onClick = {
+                            val parsed = amount.toLongOrNull()
+                            if (parsed != null && parsed > 0) onRecordCost(picked, parsed, note.trim())
+                        },
+                        enabled = (amount.toLongOrNull() ?: 0L) > 0,
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) { SelectableText("費用を記録") }
                 }
             }
         }

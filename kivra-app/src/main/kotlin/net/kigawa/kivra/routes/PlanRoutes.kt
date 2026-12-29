@@ -12,6 +12,8 @@ import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityStore
+import net.kigawa.kivra.core.hierarchy.CostTotal
+import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
@@ -39,6 +41,8 @@ import net.kigawa.kivra.core.plan.ProjectId
 import net.kigawa.kivra.core.plan.ProjectRevision
 import net.kigawa.kivra.core.plan.ProjectRevisionId
 import net.kigawa.kivra.core.plan.PlanAuditEvent
+import net.kigawa.kivra.core.plan.PlanCostResult
+import net.kigawa.kivra.core.plan.PlannerCost
 import net.kigawa.kivra.core.plan.ProjectStatus
 import net.kigawa.kivra.core.plan.ProjectStore
 import net.kigawa.kivra.core.plan.Requirement
@@ -193,6 +197,49 @@ data class PlanAuditEventJson(
     /** 通常モードの操作主体 (User Activity)。特権モード・LEGACY は null。 */
     val actorActivityId: String? = null,
     val occurredAt: String,
+)
+
+/** Planner の計画策定費用 1 件 (docs/design/25-plan-cost.md)。 */
+@Serializable
+data class PlannerCostJson(
+    val id: String,
+    val planId: String,
+    val plannerId: String,
+    val activityId: String,
+    val amountMinor: Long,
+    val currency: String,
+    val costType: String,
+    val note: String,
+    val createdAt: String,
+)
+
+/** 通貨別の合計 (件数つき)。 */
+@Serializable
+data class PlanCostTotalJson(val currency: String, val amountMinor: Long, val entries: Int)
+
+/** Planner ごとの費用合計。 */
+@Serializable
+data class PlanPlannerCostsJson(
+    val plannerId: String,
+    val activityId: String,
+    val totals: List<PlanCostTotalJson>,
+)
+
+/** Plan の計画策定費用 (Planner ごとの合計・全体の合計・記録の一覧)。 */
+@Serializable
+data class PlanCostsJson(
+    val planners: List<PlanPlannerCostsJson>,
+    val total: List<PlanCostTotalJson>,
+    val costs: List<PlannerCostJson>,
+)
+
+/** 費用記録の本文 (server `RecordPlannerCostRequest`)。amountMinor は正の整数。 */
+@Serializable
+data class RecordPlannerCostRequest(
+    val amountMinor: Long,
+    val currency: String = "JPY",
+    val costType: String = "LLM",
+    val note: String = "",
 )
 
 @Serializable
@@ -355,6 +402,20 @@ private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevis
     createdAt = createdAt.toString(),
 )
 
+private fun PlannerCost.toJson(): PlannerCostJson = PlannerCostJson(
+    id = id.value,
+    planId = planId.value,
+    plannerId = plannerId.value,
+    activityId = activityId.value,
+    amountMinor = amount.amountMinor,
+    currency = amount.currency,
+    costType = costType.name,
+    note = note,
+    createdAt = createdAt.toString(),
+)
+
+private fun CostTotal.toJson(): PlanCostTotalJson = PlanCostTotalJson(currency, amountMinor, entries)
+
 private fun PlanAuditEvent.toJson(): PlanAuditEventJson = PlanAuditEventJson(
     id = id.value,
     planId = planId?.value,
@@ -371,7 +432,7 @@ private fun Refusal.httpStatus(): HttpStatusCode = when (this) {
     Refusal.ACTING_MISMATCH -> HttpStatusCode.Forbidden
     Refusal.ALREADY_EXISTS, Refusal.REVISION_MISMATCH, Refusal.CYCLIC_DEPENDENCY,
     Refusal.WRONG_STATUS, Refusal.INVALID_TARGET, Refusal.NO_ACTIVE_PLANNERS,
-    Refusal.NO_BASE_REVISION, Refusal.PROJECT_MISMATCH,
+    Refusal.NO_BASE_REVISION, Refusal.PROJECT_MISMATCH, Refusal.INSUFFICIENT_BUDGET,
     -> HttpStatusCode.Conflict
     else -> HttpStatusCode.BadRequest
 }
@@ -847,6 +908,70 @@ internal fun Route.configurePlanRoutes(
             is net.kigawa.kivra.core.plan.PlanMessageResult.Created ->
                 call.respond(HttpStatusCode.Created, result.message.toJson())
             is net.kigawa.kivra.core.plan.PlanMessageResult.Refused -> call.refuse(result.reason)
+        }
+    }
+
+    /** 計画策定費用 (docs/design/25-plan-cost.md)。Planner ごとの合計・全体の合計・記録の一覧。 */
+    get("/api/plans/{id}/costs") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_costs", operations)) return@get
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        val byPlanner = plans.costTotalsByPlanner(planId)
+        call.respond(
+            PlanCostsJson(
+                planners = plans.plannersOf(planId).mapNotNull { planner ->
+                    byPlanner[planner.id]?.let { totals ->
+                        PlanPlannerCostsJson(planner.id.value, planner.activityId.value, totals.map { it.toJson() })
+                    }
+                },
+                total = plans.costTotals(planId).map { it.toJson() },
+                costs = plans.costsOf(planId).map { it.toJson() },
+            ),
+        )
+    }
+
+    /**
+     * Planner の計画策定費用を記録する (運用者。docs/design/25-plan-cost.md)。
+     * 費用は Planner の対応 Activity の予算から消費する (足りないと 409 INSUFFICIENT_BUDGET)。
+     */
+    post("/api/plans/{id}/planners/{plannerId}/costs") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_cost_add", operations)) return@post
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        if (plans.planner(plannerId) == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val body = runCatching { call.receive<RecordPlannerCostRequest>() }.getOrNull()
+        val costType = body?.let { runCatching { CostType.valueOf(it.costType.uppercase()) }.getOrNull() }
+        if (body == null || costType == null || body.currency.isBlank() || body.amountMinor <= 0) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid cost"))
+            return@post
+        }
+        when (
+            val result = plans.recordPlannerCost(
+                planId,
+                plannerId,
+                Money(body.amountMinor, body.currency),
+                costType,
+                body.note,
+            )
+        ) {
+            is PlanCostResult.Created -> call.respond(HttpStatusCode.Created, result.cost.toJson())
+            is PlanCostResult.Refused -> call.refuse(result.reason)
         }
     }
 

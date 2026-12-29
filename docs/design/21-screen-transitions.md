@@ -326,6 +326,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeProjectStatus` | `WRONG_STATUS` |
 | 履歴 (History) / Project 履歴 | 監査ログを読む | `GET /api/plans/{id}/audit`、`GET /api/plan-projects/{id}/audit` | `auditEventsOf` / `projectAuditEvents` (docs/design/24) | — |
+| 概要 / Planners | 計画策定費用の合計を見る、費用を記録 | `GET /api/plans/{id}/costs`、`POST /api/plans/{id}/planners/{plannerId}/costs` | `costTotalsByPlanner` / `recordPlannerCost` (docs/design/25) | `INSUFFICIENT_BUDGET`（409）、`INVALID_MODIFICATION`、`NOT_PLANNER` |
 
 招待の取消（`revokeInvitation`）は `POST /api/plans/{id}/invitations/{invitationId}/revoke` で公開済み（2026-12-19。PENDING からのみ、応答後は 409）。
 2026-12-28 に Plan 詳細の Invitations タブから実行できるようにした。
@@ -352,7 +353,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Plan / Project のドメイン | 実装済み（`kivra-core` の `plan/`。`PlanManager` は Store 経由。2026-12-19 に main へマージ） |
 | Plan / Project の HTTP API | 実装済み（`kivra-app/.../routes/PlanRoutes.kt`。`KIVRA_AUTH_MODE` 設定時だけ登録。GET は `READ`、書き込みは `ORDER_MANAGE`。2026-12-19 に main へマージ） |
 | Plan / Project の DB | 実装済み（`V84__plan_project.sql`。`plans` / `planners` / `plan_invitations` / `plan_revisions` / `project_revisions` と `projects` の 3 列。2026-12-19 に main へ適用） |
-| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion / Proposal / Decision / History タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。Identity Selector の操作化（ヘッダの「操作:」）と、Project 状態変更の導線（履歴ページの「状態」、2026-12-19）、監査ログの表示（Plan の History タブと Project 履歴ページ、`docs/design/24`、2026-12-30）も対応済み。**未実装の項目なし** |
+| Plan / Project の画面（§2） | 一覧・作成・Plan ワークスペース（含む Discussion タブ）・Revision 詳細・招待の応答は実装済み（`PlansScreen` / `PlanNewScreen` / `PlanDetailScreen`（Discussion / Proposal / Decision / History タブ）/ `PlanRevisionScreen` / `PlanInvitationScreen`、Route は `Route.PlanNew` / `Route.PlanDetail` / `Route.PlanRevision` / `Route.PlanInvitation`、サイドナビに `NavDestination.Plans`）。Project Revision 詳細の URL は Project 側の「履歴」ページ（`NavDestination.Revisions`、2026-12-19）に対応済み。Identity Selector の操作化（ヘッダの「操作:」）と、Project 状態変更の導線（履歴ページの「状態」、2026-12-19）、監査ログの表示（Plan の History タブと Project 履歴ページ、`docs/design/24`、2026-12-30）と、計画策定費用の表示・記録（概要・Planners タブ、`docs/design/25`、2026-12-30）も対応済み。**未実装の項目なし** |
 
 実装時に決めること:
 

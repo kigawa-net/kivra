@@ -175,6 +175,7 @@
   - `kivra_hierarchy_message_send` は sender / recipient が、`kivra_hierarchy_modification_decide` は approver (通常モード) が
     選択中 User Activity の配下にあることを要求する (範囲外は `FORBIDDEN_SCOPE`)。ヘッダの無い呼び出しでは主体を名れず
     `OPERATION_CONTEXT_REQUIRED` で拒否する (なりすまし防止)。特権モードは REST と同じく通信制限・承認者一致を上書きする。
+    操作コンテキスト service の未配線構成 (tool 単体テストなど) ではこの検証を skip する (従来どおり)。
   - 書き込み tool の呼び出しは `operation_audit_events` に記録する (操作 `MCP <tool 名>`・対象 runId・結果。ヘッダの無い呼び出しは
     `LEGACY` として記録)。
   - 未対応 (残課題): `message_send` / `modification_decide` 以外の MCP tool (階層の作成・更新・削除・付与・Plan 系) はまだ範囲検証を

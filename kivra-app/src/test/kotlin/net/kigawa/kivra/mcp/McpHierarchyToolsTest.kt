@@ -253,15 +253,24 @@ class McpHierarchyToolsTest {
                 members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
             )
             setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true, operations = operations))
-            val user = callTool("kivra_hierarchy_activity_create", """{"name":"U","type":"USER"}""", writeToken)
+            // Root は全体で 1 つ (§2)。U は Root の子、C は U の子、R は Root の子 (U の配下外)。
+            val rootId = callTool("kivra_hierarchy_activity_create", """{"name":"Root","type":"AI"}""", writeToken)
                 .structured()["id"]!!.jsonPrimitive.content
+            val user = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"U","type":"USER","parent_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
             val child = callTool(
                 "kivra_hierarchy_activity_create",
                 """{"name":"C","type":"AI","parent_id":"$user"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
-            val outsider = callTool("kivra_hierarchy_activity_create", """{"name":"R","type":"AI"}""", writeToken)
-                .structured()["id"]!!.jsonPrimitive.content
+            val outsider = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"R","type":"AI","parent_id":"$rootId"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
             members.add(ActivityId(user), bobOwner, java.time.Instant.now())
 
             // ヘッダの無い呼び出しは主体を名れない (fail closed)。従来の読み取りは変わらない。

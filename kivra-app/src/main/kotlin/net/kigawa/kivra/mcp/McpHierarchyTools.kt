@@ -435,9 +435,15 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         val recipient = args.entityRef("recipient") ?: throw InvalidParamsException("recipient has an invalid format")
         // 操作コンテキスト (docs/design/23)。REST と同じく、通常モードでは sender / recipient とも選択中 User Activity の
         // 配下に限る (§6.2 の関係検証はその後)。特権モードだけが通信制限を管理操作として上書きする。
-        val operation = caller.operationContext() ?: return@McpTool operationRequiredOutcome()
-        if (!operation.allows(deps.operations) { it.allowsEntity(sender) && it.allowsEntity(recipient) }) {
-            return@McpTool scopeOutcome()
+        // service 未配線の構成 (ツール単体テスト等) では従来どおり検証しない。
+        val privilegedMode = if (deps.operations == null) {
+            false
+        } else {
+            val operation = caller.operation ?: return@McpTool operationRequiredOutcome()
+            if (!operation.allows(deps.operations) { it.allowsEntity(sender) && it.allowsEntity(recipient) }) {
+                return@McpTool scopeOutcome()
+            }
+            operation.mode == OperationMode.PRIVILEGED
         }
         val type = try {
             MessageType.valueOf(args.requiredString("type"))
@@ -462,7 +468,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         when (
             val decision = deps.messageService.sendResolved(
                 message, deps.activityStore, deps.orderStore, deps.taskStore,
-                privileged = operation.isPrivilegedMode(),
+                privileged = privilegedMode,
             )
         ) {
             is Decision.Allowed -> {
@@ -586,15 +592,23 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         val approver = args.entityRef("approver") ?: throw InvalidParamsException("approver has an invalid format")
         // 操作コンテキスト (docs/design/23)。通常モードでは承認者も選択中 User Activity の配下でなければならない
         // (境界の User Activity 自身の改変を、範囲外の親を名乗って承認させない)。特権モードだけが上書きする。
-        val operation = caller.operationContext() ?: return@McpTool operationRequiredOutcome()
-        if (operation.mode == OperationMode.NORMAL && !operation.allows(deps.operations) { it.allowsEntity(approver) }) {
-            return@McpTool scopeOutcome()
+        // service 未配線の構成 (ツール単体テスト等) では従来どおり検証しない。
+        val privilegedMode = if (deps.operations == null) {
+            false
+        } else {
+            val operation = caller.operation ?: return@McpTool operationRequiredOutcome()
+            if (operation.mode == OperationMode.NORMAL &&
+                !operation.allows(deps.operations) { it.allowsEntity(approver) }
+            ) {
+                return@McpTool scopeOutcome()
+            }
+            operation.mode == OperationMode.PRIVILEGED
         }
         val approved = (args["approved"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull
             ?: throw InvalidParamsException("approved has an invalid format")
         when (
             val decision = deps.modificationManager.decide(
-                ModificationRequestId(id), approver, approved, privileged = operation.mode == OperationMode.PRIVILEGED,
+                ModificationRequestId(id), approver, approved, privileged = privilegedMode,
             )
         ) {
             is Decision.Allowed -> {
@@ -1875,19 +1889,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         )
     }
 
-    /**
-     * 呼び出しの操作コンテキスト (docs/design/23)。操作コンテキスト service が未配線なら null (呼び出し側は従来どおり
-     * 検証しない)。配線済みでヘッダの無い呼び出し (コンテキスト未解決) も null で、主体を名乗る tool は拒否する。
-     */
-    private fun McpCaller.operationContext(): OperationContext? = deps.operations?.let { this.operation }
-
     /** REST の `scopeAllows` と同じ則。[operations] が未配線なら常に true。 */
     private fun OperationContext.allows(
         operations: OperationContextService?,
         predicate: (OperationContextService.OperationScope) -> Boolean,
     ): Boolean = operations == null || predicate(operations.scope(this))
-
-    private fun OperationContext.isPrivilegedMode(): Boolean = mode == OperationMode.PRIVILEGED
 
     private fun operationRequiredOutcome() =
         ToolOutcome(true, "operation context required", reasonCode("OPERATION_CONTEXT_REQUIRED"), "FORBIDDEN")

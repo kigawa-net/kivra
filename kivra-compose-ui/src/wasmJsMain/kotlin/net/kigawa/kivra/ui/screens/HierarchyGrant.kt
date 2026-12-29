@@ -316,11 +316,11 @@ internal fun ActivityMembersSection(activityId: String) {
         OutlinedTextField(
             value = principal,
             onValueChange = { principal = it; error = null },
-            label = { SelectableText("認証ユーザーの Keycloak の sub（owner key を直接入れてもよい）") },
+            label = { SelectableText("認証ユーザーの Keycloak の sub") },
             supportingText = {
                 SelectableText(
-                    "sub のみの入力は、サーバが設定済みの OIDC issuer から owner key を組み立てる（担当の紐付けと同じ規約）。" +
-                        "自分の principal は /api/auth/me で確認できる。入力した値は送信後に消える。",
+                    "入力した sub は、サーバが設定済みの OIDC issuer から owner key を組み立てる（担当の紐付けと同じ規約）。" +
+                        "通常は上の候補一覧から選ぶ。入力した値は送信後に消える。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -338,7 +338,7 @@ internal fun ActivityMembersSection(activityId: String) {
                 result = null
                 scope.launch {
                     try {
-                        ApiClient.addOperationUserActivityMember(activityId, principal.trim())
+                        ApiClient.addOperationUserActivityMemberBySub(activityId, principal.trim())
                         principal = ""
                         result = "対応付けました。"
                         reload += 1

@@ -32,11 +32,13 @@ data class PrivilegedGrantJson(val token: String, val expiresAt: String, val exp
 }
 
 /**
- * 対応付けの本文。`principal` (owner key または Keycloak の sub) と `memberRef` (候補一覧の memberRef) のどちらか一方。
- * 両方・どちらも無しは 400。
+ * 対応付けの本文。次のどれか 1 つだけ指定する (2 つ以上・どれも無しは 400)。
+ * - `principal`: owner key (または旧来の principal 文字列) をそのまま使う
+ * - `sub`: Keycloak の sub。設定済みの OIDC issuer から owner key を組み立てる (issuer 未設定は 503)
+ * - `memberRef`: 候補一覧 (`GET /api/operation-context/member-candidates`) の memberRef。担当の紐付けから owner key に戻す
  */
 @Serializable
-data class UserActivityMemberRequest(val principal: String? = null, val memberRef: String? = null)
+data class UserActivityMemberRequest(val principal: String? = null, val sub: String? = null, val memberRef: String? = null)
 
 /** 対応付け 1 件。owner key は返さず、ハッシュ由来の memberRef だけを返す。 */
 @Serializable
@@ -59,18 +61,24 @@ internal sealed interface MemberPrincipalResolution {
     data object Unavailable : MemberPrincipalResolution
 }
 
-private val MEMBER_OWNER_KEY_SHAPE = Regex("[0-9]{1,4}:.+")
 private val MEMBER_SUB_SHAPE = Regex("[A-Za-z0-9._:-]{1,255}")
 
+private fun validMemberText(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
+
+/** 対応付けの `principal` 入力をそのまま owner key (または旧来の principal 文字列) として使う。空白のみ・長すぎ・制御文字は 400。 */
+internal fun resolveMemberPrincipal(raw: String?): MemberPrincipalResolution {
+    val value = validMemberText(raw) ?: return MemberPrincipalResolution.Invalid
+    return MemberPrincipalResolution.Ok(value)
+}
+
 /**
- * 対応付けの `principal` 入力を owner key に解決する。owner key の形 (`<byte 長>:` で始まる) はそのまま、
- * それ以外は Keycloak の `sub` として設定済み issuer から組み立てる (担当者の紐付けと同じ規約)。
+ * 対応付けの `sub` (Keycloak の sub) を、設定済み issuer から owner key に組み立てる (担当者の紐付けと同じ規約)。
+ * 形が sub でなければ 400、issuer 未設定なら 503 (fail closed、推測しない)。
  */
-internal fun resolveMemberPrincipal(raw: String?, oidcIssuer: String?): MemberPrincipalResolution {
-    val value = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
-        ?: return MemberPrincipalResolution.Invalid
-    if (MEMBER_OWNER_KEY_SHAPE.matches(value)) return MemberPrincipalResolution.Ok(value)
-    val issuer = oidcIssuer?.takeIf { it.isNotBlank() } ?: return MemberPrincipalResolution.Unavailable
+internal fun resolveMemberSub(raw: String?, oidcIssuer: String?): MemberPrincipalResolution {
+    val value = validMemberText(raw) ?: return MemberPrincipalResolution.Invalid
+    val issuer = oidcIssuer?.trim()?.takeIf { it.isNotEmpty() } ?: return MemberPrincipalResolution.Unavailable
     if (!MEMBER_SUB_SHAPE.matches(value)) return MemberPrincipalResolution.Invalid
     val ownerKey = oidcOwnerKey(issuer, value) ?: return MemberPrincipalResolution.Invalid
     return MemberPrincipalResolution.Ok(ownerKey)
@@ -83,9 +91,9 @@ internal fun resolveMemberPrincipal(raw: String?, oidcIssuer: String?): MemberPr
  * - 特権モード開始はサーバ側で PRIVILEGED_MODE を持つ者 (ENFORCE では ADMIN) のみ。開始のたびに短期トークンを発行し、
  *   終了・失効・ログアウトで無効になる。トークンはハッシュだけを保存する。
  * - User Activity の対応付けは管理者 (ASSIGNEE_MANAGE) のみが行える。応答に owner key は返さない。
- *   追加/解除の `principal` は owner key (`<iss の byte 長>:<iss>:<sub>`) か、Keycloak の `sub` だけを受け付ける。
- *   `sub` のみのときは設定済みの OIDC issuer (`KIVRA_OIDC_ISSUER`) から owner key を組み立てる (担当者紐付けと同じ規約)。
- *   issuer が未設定で owner key を組み立てられない場合は 503 (fail closed、推測しない)。
+ *   追加/解除は `principal` (owner key をそのまま)・`sub` (Keycloak の sub。設定済み OIDC issuer から owner key を
+ *   組み立てる。issuer 未設定は 503 で fail closed)・`memberRef` (候補一覧の ref を担当の紐付けから戻す。
+ *   assignee ストア未設定は 503) のどれか 1 つを受け付ける。
  */
 internal fun Route.configureOperationContextRoutes(
     operations: OperationContextService,
@@ -101,11 +109,11 @@ internal fun Route.configureOperationContextRoutes(
 ) {
     fun resolveTarget(body: UserActivityMemberRequest?): MemberPrincipalResolution {
         if (body == null) return MemberPrincipalResolution.Invalid
-        val principal = body.principal
-        val memberRef = body.memberRef
-        if ((principal != null) == (memberRef != null)) return MemberPrincipalResolution.Invalid
-        if (principal != null) return resolveMemberPrincipal(principal, oidcIssuer)
-        val ref = memberRef.orEmpty().trim()
+        val given = listOf(body.principal, body.sub, body.memberRef).count { it != null }
+        if (given != 1) return MemberPrincipalResolution.Invalid
+        body.principal?.let { return resolveMemberPrincipal(it) }
+        body.sub?.let { return resolveMemberSub(it, oidcIssuer) }
+        val ref = body.memberRef.orEmpty().trim()
         if (!OPERATION_MEMBER_REF_SHAPE.matches(ref)) return MemberPrincipalResolution.Invalid
         val repo = assignees ?: return MemberPrincipalResolution.Unavailable
         val ownerKey = try {

@@ -1650,11 +1650,11 @@ private class HierarchyCreateTaskBody(
     suspend fun getOperationMemberCandidates(): List<ApiOperationMemberCandidate> =
         getJson("/api/operation-context/member-candidates")
 
-    /** 認証ユーザーの principal を User Activity に対応付ける。 */
-    suspend fun addOperationUserActivityMember(activityId: String, principal: String) =
+    /** 認証ユーザーの Keycloak の sub を User Activity に対応付ける (owner key はサーバが組み立てる)。 */
+    suspend fun addOperationUserActivityMemberBySub(activityId: String, sub: String) =
         postWrite(
             "/api/operation-context/activities/${percentEncode(activityId)}/members",
-            OperationUserActivityMemberBody(principal),
+            OperationUserActivityMemberSubBody(sub),
         )
 
     /** 候補一覧の memberRef で User Activity に対応付ける (owner key を画面に出さない経路)。 */
@@ -1700,7 +1700,7 @@ private class HierarchyCreateTaskBody(
     private const val SESSION_DETAIL = "session expired"
 }
 
-@Serializable private class OperationUserActivityMemberBody(val principal: String)
+@Serializable private class OperationUserActivityMemberSubBody(val sub: String)
 
 @Serializable private class OperationUserActivityMemberRefBody(val memberRef: String)
 

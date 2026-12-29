@@ -158,9 +158,9 @@
   `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
   `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
   `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
-  principal は owner key (`<iss の byte 長>:<iss>:<sub>`) か **Keycloak の sub** を受け付ける。sub のみの入力は
-  サーバが `KIVRA_OIDC_ISSUER` から owner key を組み立てる (担当者の紐付けと同じ規約)。issuer 未設定で sub だけのときは
-  503 で拒否する (fail closed、推測しない)。UI の入力欄も sub を受け付ける。
+  本文は `principal` (owner key / 旧来の principal 文字列をそのまま)・`sub` (Keycloak の sub。サーバが
+  `KIVRA_OIDC_ISSUER` から owner key を組み立てる。担当者の紐付けと同じ規約)・`memberRef` (候補一覧の ref を担当の紐付けから
+  戻す) のどれか 1 つ。issuer 未設定で `sub` のときは 503 で拒否する (fail closed、推測しない)。UI の手動入力は `sub` を送る。
   対応付けの候補は `GET /api/operation-context/member-candidates` (ASSIGNEE_MANAGE) が担当に紐付く認証ユーザーを
   `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。`POST/DELETE .../members` は
   `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (assignee ストア未設定時は 503)。

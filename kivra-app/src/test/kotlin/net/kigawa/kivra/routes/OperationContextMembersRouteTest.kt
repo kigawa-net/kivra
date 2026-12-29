@@ -119,7 +119,7 @@ class OperationContextMembersRouteTest {
         val added = client.post("/api/operation-context/activities/u1/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"$SUB"}""")
+            setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.Created, added.status)
 
@@ -146,7 +146,7 @@ class OperationContextMembersRouteTest {
         val removed = client.delete("/api/operation-context/activities/u1/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"$SUB"}""")
+            setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.NoContent, removed.status)
         val empty = client.get("/api/operation-context/activities/u1/members") {
@@ -161,7 +161,7 @@ class OperationContextMembersRouteTest {
         val refused = client.post("/api/operation-context/activities/u1/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"$SUB"}""")
+            setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
         val ownerKey = oidcOwnerKey(ISSUER, SUB)!!
@@ -258,24 +258,24 @@ class OperationContextMembersRouteTest {
         val badShape = client.post("/api/operation-context/activities/u1/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"bad sub with spaces"}""")
+            setBody("""{"sub":"bad sub with spaces"}""")
         }
         assertEquals(HttpStatusCode.BadRequest, badShape.status)
         val blank = client.post("/api/operation-context/activities/u1/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":""}""")
+            setBody("""{"sub":""}""")
         }
         assertEquals(HttpStatusCode.BadRequest, blank.status)
         val unknown = client.post("/api/operation-context/activities/no-such/members") {
             header("X-Auth-Request-Email", OPERATOR)
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"$SUB"}""")
+            setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.NotFound, unknown.status)
         val unauthenticated = client.post("/api/operation-context/activities/u1/members") {
             contentType(ContentType.Application.Json)
-            setBody("""{"principal":"$SUB"}""")
+            setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.Unauthorized, unauthenticated.status)
     }

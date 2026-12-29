@@ -40,6 +40,7 @@ import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiPlan
+import net.kigawa.kivra.ui.api.ApiPlanAuditEvent
 import net.kigawa.kivra.ui.api.ApiPlanDefinition
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
 import net.kigawa.kivra.ui.api.ApiPlanMessage
@@ -53,6 +54,7 @@ import net.kigawa.kivra.ui.canSpeakInDiscussion
 import net.kigawa.kivra.ui.canProposeRevision
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planActionLabel
+import net.kigawa.kivra.ui.planAuditActionLabel
 import net.kigawa.kivra.ui.planActions
 import net.kigawa.kivra.ui.planStatusLabel
 import net.kigawa.kivra.ui.planStatusNote
@@ -84,6 +86,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
     val invitations = rememberLoad<List<ApiPlanInvitation>>(planId to reload) { ApiClient.getPlanInvitations(planId) }
     val revisions = rememberLoad<List<ApiPlanRevision>>(planId to reload) { ApiClient.getPlanRevisions(planId) }
     val discussion = rememberLoad<List<ApiPlanMessage>>(planId to reload) { ApiClient.getPlanMessages(planId) }
+    val audit = rememberLoad<List<ApiPlanAuditEvent>>(planId to reload) { ApiClient.getPlanAudit(planId) }
     val activities: Loaded<List<ApiHierarchyActivity>> = if (inviteOpen || canProposeRevision(plan.value?.status ?: "")) {
         rememberLoad(planId to inviteOpen) { ApiClient.getHierarchyActivities() }
     } else {
@@ -299,7 +302,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     },
                 )
                 "Decision" -> PlanReviewTab(plan = p, revisions = revisions.value)
-                "History" -> PlanHistoryTab(plan = p, revisions = revisions, onNavigate = onNavigate)
+                "History" -> PlanHistoryTab(plan = p, revisions = revisions, audit = audit, onNavigate = onNavigate)
                 "Apply" -> PlanApplyTab(plan = p, onNavigate = onNavigate)
             }
         }
@@ -832,7 +835,12 @@ internal fun DefinitionView(d: ApiPlanDefinition) {
 
 /** History: 確定・提案の履歴 (Revision 一覧)。内容は読み取り専用で、詳細 URL へ開く。 */
 @Composable
-private fun PlanHistoryTab(plan: ApiPlan, revisions: Loaded<List<ApiPlanRevision>>, onNavigate: (Route) -> Unit) {
+private fun PlanHistoryTab(
+    plan: ApiPlan,
+    revisions: Loaded<List<ApiPlanRevision>>,
+    audit: Loaded<List<ApiPlanAuditEvent>>,
+    onNavigate: (Route) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SelectableText("Revision 履歴", style = MaterialTheme.typography.titleSmall)
         LoadedList(revisions, emptyText = "Revision はまだありません。") { rows ->
@@ -852,6 +860,54 @@ private fun PlanHistoryTab(plan: ApiPlan, revisions: Loaded<List<ApiPlanRevision
                         }
                     }
                 }
+            }
+        }
+        // 監査ログ (docs/design/24-plan-audit.md)。追記専用で、生成・改変の理由と操作主体を残す。新しい順に出す。
+        SelectableText(
+            "監査ログ",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        SelectableText(
+            "操作と、その理由 (Revision の rationale・状態変更の理由) の記録。書き換えはできない。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LoadedList(audit, emptyText = "監査イベントはまだありません。") { events ->
+            events.sortedWith(
+                compareByDescending<ApiPlanAuditEvent> { it.occurredAt }.thenByDescending { it.id },
+            ).forEach { event ->
+                AuditEventRow(event)
+            }
+        }
+    }
+}
+
+/** 監査イベント 1 件 (Plan / Project の両方の画面で使う)。 */
+@Composable
+internal fun AuditEventRow(event: ApiPlanAuditEvent) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectableText(planAuditActionLabel(event.action), style = MaterialTheme.typography.titleSmall)
+                event.detail?.takeIf { it.isNotBlank() }?.let {
+                    SelectableText(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            SelectableText(
+                listOfNotNull(
+                    event.occurredAt.ifBlank { null },
+                    event.actorActivityId?.let { "操作主体 $it" } ?: "操作主体なし (運用者/特権)",
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (event.reason.isNotBlank()) {
+                SelectableText(event.reason, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

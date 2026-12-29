@@ -131,6 +131,20 @@ fun plannerStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
+/** 監査ログの操作の表示名 (docs/design/24-plan-audit.md)。 */
+fun planAuditActionLabel(action: String): String = when (action) {
+    "PLAN_CREATED" -> "計画の作成"
+    "REVISION_PROPOSED" -> "Revision の提案"
+    "REVIEW_OPENED" -> "評価へ"
+    "PLAN_FINALIZED" -> "確定"
+    "PROJECT_CREATED" -> "Project の生成"
+    "PROJECT_REVISED" -> "Project の改変"
+    "APPLY_FAILED" -> "適用の失敗"
+    "PLAN_STATUS_CHANGED" -> "計画の状態変更"
+    "PROJECT_STATUS_CHANGED" -> "Project の状態変更"
+    else -> action
+}
+
 fun invitationStatusLabel(status: String): String = when (status) {
     "PENDING" -> "承諾待ち"
     "ACCEPTED" -> "承諾"

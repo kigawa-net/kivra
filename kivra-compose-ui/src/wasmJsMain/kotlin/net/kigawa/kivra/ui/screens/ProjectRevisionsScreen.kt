@@ -32,6 +32,7 @@ import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
+import net.kigawa.kivra.ui.api.ApiPlanAuditEvent
 import net.kigawa.kivra.ui.api.ApiPlanProject
 import net.kigawa.kivra.ui.api.ApiPlanProjectRevision
 import net.kigawa.kivra.ui.projectStatusLabel
@@ -48,6 +49,9 @@ fun ProjectRevisionsScreen(projectId: String, onNavigate: (Route) -> Unit) {
     var reload by remember(projectId) { mutableStateOf(0) }
     val loaded = rememberLoad<List<ApiPlanProjectRevision>>(projectId to reload) {
         ApiClient.getPlanProjectRevisions(projectId)
+    }
+    val audit = rememberLoad<List<ApiPlanAuditEvent>>(projectId to reload) {
+        ApiClient.getPlanProjectAudit(projectId)
     }
     val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -68,6 +72,17 @@ fun ProjectRevisionsScreen(projectId: String, onNavigate: (Route) -> Unit) {
         ProjectStatusSection(projectId, reload = { reload += 1 })
         LoadedList(loaded, emptyText = "Revision がありません。計画 (Plan) の適用で作られます。") { rows ->
             RevisionRows(projectId, rows, onNavigate)
+        }
+        // 監査ログ (docs/design/24-plan-audit.md)。生成・改変・状態変更の理由を追記専用で残す。新しい順。
+        SelectableText(
+            "監査ログ",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        LoadedList(audit, emptyText = "監査イベントはまだありません。") { events ->
+            events.sortedWith(
+                compareByDescending<ApiPlanAuditEvent> { it.occurredAt }.thenByDescending { it.id },
+            ).forEach { event -> AuditEventRow(event) }
         }
     }
 }

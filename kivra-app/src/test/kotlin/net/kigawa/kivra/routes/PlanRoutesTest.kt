@@ -33,6 +33,7 @@ import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
 import net.kigawa.kivra.core.plan.PlanManager
 import net.kigawa.kivra.db.DbActivityStore
+import net.kigawa.kivra.db.DbPlanAuditStore
 import net.kigawa.kivra.db.DbPlanInvitationStore
 import net.kigawa.kivra.db.DbPlanRevisionStore
 import net.kigawa.kivra.db.DbPlanStore
@@ -63,6 +64,7 @@ class PlanRoutesTest {
             clock = clock,
             newProjectId = { Ulid.generate(clock) },
             activities = activities,
+            audit = DbPlanAuditStore(db.database),
         )
         for (id in listOf("act-creator", "act-backend", "act-security")) {
             activities.put(
@@ -198,6 +200,125 @@ class PlanRoutesTest {
             assertEquals(
                 "act-creator",
                 json.parseToJsonElement(appliedProject.bodyAsText()).jsonObject["parentActivityId"]!!.jsonPrimitive.content,
+            )
+        }
+    }
+
+    @Test
+    fun `plan and project audit logs are served with reasons`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":"OIDC 基盤"}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+
+            // 状態変更の理由は監査ログに残る。
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/status") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"status":"CANCELLED","reason":"重複した計画"}""")
+                }.status,
+            )
+            val planAudit = client.get("/api/plans/$planId/audit") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, planAudit.status)
+            val planEvents = json.parseToJsonElement(planAudit.bodyAsText()).jsonArray
+                .map { it.jsonObject }
+            assertEquals(
+                setOf("PLAN_CREATED", "PLAN_STATUS_CHANGED"),
+                planEvents.map { it["action"]!!.jsonPrimitive.content }.toSet(),
+            )
+            val createdEvent = planEvents.first { it["action"]!!.jsonPrimitive.content == "PLAN_CREATED" }
+            assertEquals("OIDC 基盤", createdEvent["reason"]!!.jsonPrimitive.content)
+            assertEquals("act-creator", createdEvent["actorActivityId"]!!.jsonPrimitive.content)
+            val statusEvent = planEvents.first { it["action"]!!.jsonPrimitive.content == "PLAN_STATUS_CHANGED" }
+            assertEquals("重複した計画", statusEvent["reason"]!!.jsonPrimitive.content)
+            assertEquals("CREATED→CANCELLED", statusEvent["detail"]!!.jsonPrimitive.content)
+            assertEquals("null", statusEvent["actorActivityId"]!!.jsonPrimitive.content)
+
+            // 2 つ目の Plan を最後まで進めて Project を作る。
+            val second = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P2","description":""}""")
+            }
+            val plan2 = json.parseToJsonElement(second.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$plan2/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$plan2/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerId = json.parseToJsonElement(
+                client.get("/api/plans/$plan2/planners") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.bodyAsText(),
+            ).jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+            val revisionId = json.parseToJsonElement(
+                client.post("/api/plans/$plan2/revisions") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-backend")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","rationale":"初版の合意","definition":{"name":"P2"}}""")
+                }.bodyAsText(),
+            ).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$plan2/review") { header("X-Auth-Request-Email", PLAN_OPERATOR) }
+            client.post("/api/plans/$plan2/finalize") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"revisionId":"$revisionId"}""")
+            }
+            val applied = client.post("/api/plans/$plan2/apply") { header("X-Auth-Request-Email", PLAN_OPERATOR) }
+            assertEquals(HttpStatusCode.Created, applied.status)
+            val projectId = json.parseToJsonElement(applied.bodyAsText()).jsonObject["projectId"]!!.jsonPrimitive.content
+
+            // Project の状態変更 (理由つき) も監査ログに残る。
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plan-projects/$projectId/status") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"status":"ACTIVE","reason":"開始"}""")
+                }.status,
+            )
+            val projectAudit = client.get("/api/plan-projects/$projectId/audit") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, projectAudit.status)
+            val projectEvents = json.parseToJsonElement(projectAudit.bodyAsText()).jsonArray
+                .map { it.jsonObject }
+            assertEquals(
+                setOf("PROJECT_CREATED", "PROJECT_STATUS_CHANGED"),
+                projectEvents.map { it["action"]!!.jsonPrimitive.content }.toSet(),
+            )
+            val revisedEvent = projectEvents.first { it["action"]!!.jsonPrimitive.content == "PROJECT_CREATED" }
+            assertEquals("初版の合意", revisedEvent["reason"]!!.jsonPrimitive.content)
+            assertEquals(plan2, revisedEvent["planId"]!!.jsonPrimitive.content)
+            val projectStatus = projectEvents.first { it["action"]!!.jsonPrimitive.content == "PROJECT_STATUS_CHANGED" }
+            assertEquals("開始", projectStatus["reason"]!!.jsonPrimitive.content)
+            assertEquals("CREATED→ACTIVE", projectStatus["detail"]!!.jsonPrimitive.content)
+            assertEquals("null", projectStatus["planId"]!!.jsonPrimitive.content)
+
+            // 不明な Plan / Project は 404。
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/no-such-plan/audit") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.status,
+            )
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plan-projects/01J0000000000000000000000Z/audit") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
             )
         }
     }

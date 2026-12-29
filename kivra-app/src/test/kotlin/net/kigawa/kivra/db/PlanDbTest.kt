@@ -50,6 +50,7 @@ class PlanDbTest {
         clock = clock,
         newProjectId = { projectIds.removeFirst() },
         messages = DbPlanMessageStore(db.database),
+        audit = DbPlanAuditStore(db.database),
     )
 
     private fun activity(id: String): Activity = Activity(
@@ -214,6 +215,57 @@ class PlanDbTest {
             listOf(1L, 2L),
             DbProjectStore(db.database).revisionsOf(applied.project.id).map { it.revision },
         )
+    }
+
+    @Test
+    fun `audit events round trip through V88`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        val create = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", "OIDC 基盤"),
+        ).plan
+        plans.invite(create.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        val invitation = plans.invitationsOf(create.id).single()
+        plans.acceptInvitation(invitation.id)
+        val planner = plans.plannersOf(create.id).single()
+        val revision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(create.id, planner.id, definition(), "初版の合意"),
+        ).revision
+        plans.openReview(create.id)
+        plans.finalize(create.id, revision.id, actorActivityId = "act-operator")
+        val applied = assertIs<PlanApplyResult.Applied>(plans.apply(create.id, actorActivityId = "act-operator"))
+        plans.changeProjectStatus(applied.project.id, ProjectStatus.ACTIVE, reason = "開始", actorActivityId = "act-operator")
+
+        val store = DbPlanAuditStore(db.database)
+        val byPlan = store.ofPlan(create.id)
+        assertEquals(
+            // 同じ時刻 (固定クロック) のイベントは id 順なので、操作の集合で比べる。
+            setOf(
+                "PLAN_CREATED", "REVISION_PROPOSED", "REVIEW_OPENED", "PLAN_FINALIZED",
+                "PROJECT_CREATED",
+            ),
+            byPlan.map { it.action.name }.toSet(),
+        )
+        val appliedEvent = byPlan.first { it.action.name == "PROJECT_CREATED" }
+        assertEquals("初版の合意", appliedEvent.reason)
+        assertEquals("project revision 1", appliedEvent.detail)
+        assertEquals(applied.project.id, appliedEvent.projectId)
+        assertEquals("act-operator", appliedEvent.actorActivityId)
+        assertEquals(clock.instant(), appliedEvent.occurredAt)
+
+        val byProject = store.ofProject(applied.project.id)
+        assertEquals(
+            setOf("PROJECT_CREATED", "PROJECT_STATUS_CHANGED"),
+            byProject.map { it.action.name }.toSet(),
+        )
+        // Project の状態変更は Plan を持たない。
+        val statusEvent = byProject.first { it.action.name == "PROJECT_STATUS_CHANGED" }
+        assertNull(statusEvent.planId)
+        assertEquals("CREATED→ACTIVE", statusEvent.detail)
+        assertEquals("開始", statusEvent.reason)
     }
 
     @Test

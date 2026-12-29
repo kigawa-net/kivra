@@ -129,7 +129,8 @@ Revision の提案にだけ適用している)。確定と適用は別エンド�
 | Idempotency | `project_revisions.source_plan_revision_id` の UNIQUE と `putWithRevision` の false で、同じ確定 Plan から Project を二重に作らない。再適用は既存を返す |
 | 失敗時 | 適用は Project と Revision を同一トランザクションで書く。失敗すると Plan は APPLY_FAILED、Project の Revision は変わらない |
 | Definition | 空の名前・長すぎる名前 (128) / 説明 (512)・空の requirement などを `validateProjectDefinition` で拒否 |
-| Permission / Budget / Audit | 未実装 (§11) |
+| Permission / Budget | 未実装 (§11) |
+| Audit | Plan / Project の監査ログ (V88、`docs/design/24-plan-audit.md`) を実装済み (2026-12-30)。生成・改変の理由・状態変更の理由・操作主体を `plan_audit_events` に追記専用で残す |
 
 ## 6. 永続化 (V84)
 
@@ -166,9 +167,10 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 | `POST /api/plans/{id}/review` | 評価へ |
 | `POST /api/plans/{id}/finalize` | 確定 (`revisionId`) |
 | `POST /api/plans/{id}/apply` | 適用。作成は 201、再適用は 200 |
-| `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ |
-| `GET /api/plan-projects/{id}` / `children` / `revisions` | Project と履歴 |
-| `POST /api/plan-projects/{id}/status` | Project の状態変更 |
+| `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ (本文に任意の `reason`、監査ログに残る) |
+| `GET /api/plans/{id}/audit` | Plan の監査ログ (docs/design/24) |
+| `GET /api/plan-projects/{id}` / `children` / `revisions` / `audit` | Project と履歴、監査ログ |
+| `POST /api/plan-projects/{id}/status` | Project の状態変更 (本文に任意の `reason`) |
 
 Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよう `/api/plan-projects` に置く。
 既存 Project API との一本化は後続 (§11)。
@@ -230,7 +232,7 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
   画面遷移は `docs/design/21-screen-transitions.md`。
 - **MCP**: Plan 操作用の `kivra_plan_*` ツールを提供 (`KIVRA_MCP_PLAN_ENABLED=true`、読みは `kivra.plan.read`、書きは
-  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions`。
+  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions` / `audit`。
   書き: `kivra_plan_create` / `invite` / `invitation_accept` / `invitation_decline` / `invitation_revoke` / `planner_leave` /
   `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status`。名前・説明・理由・Definition は
   `KIVRA_MCP_PLAN_TEXT_ENABLED=true` のとき運用者にだけ返し、AI principal には返さない。書きの権限は REST と同じ `ORDER_MANAGE`
@@ -246,7 +248,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - **Permission**: Project 生成・改変の専用認可、Plan 確定の認可、Creator の特別権限 (§20) は未確定。
   現状は REST の `ORDER_MANAGE` のみ。本人操作の主体確認 (`X-Acting-Activity`) は
   `docs/design/23-acting-activity.md` で追加済み (権限は変えず、対象との一致検査のみ)。
-- **Audit**: 生成・改変理由の監査ログ (§19) は未実装。`rationale` は Revision に残る。
+- **Audit**: 生成・改変理由の監査ログ (§19) は実装済み (2026-12-30、`docs/design/24-plan-audit.md`)。
+  `plan_audit_events` (V88) に Plan / Project の操作と理由・操作主体を追記専用で残し、
+  `GET /api/plans/{id}/audit` / `GET /api/plan-projects/{id}/audit`・MCP `kivra_plan_audit`・UI (History / Project 履歴) で読める。
 - **Order / Task との関連付け**: Project と Order の関係 (§20) は未定義のまま。既存の Project スコープ
   (`selfdev_*`) は `projects.project_id` を共有するため、Plan が作った Project でもそのまま使える。
 - **複数 Replan の競合**: base revision の一致で 1 つだけ勝つ。敗者の Plan を自動で止める処理は無いが、

@@ -188,6 +188,7 @@ class McpHierarchyToolsTest {
     fun `message send and list follow the topology`() = TestDb().use { db ->
         testApplication {
             setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true))
+            // Root は全体で 1 つ (§2)。A2 は A1 の子として作る。
             val a1 = callTool(
                 "kivra_hierarchy_activity_create",
                 """{"name":"A1","type":"AI"}""",
@@ -195,7 +196,7 @@ class McpHierarchyToolsTest {
             ).structured()["id"]!!.jsonPrimitive.content
             val a2 = callTool(
                 "kivra_hierarchy_activity_create",
-                """{"name":"A2","type":"AI"}""",
+                """{"name":"A2","type":"AI","parent_id":"$a1"}""",
                 writeToken,
             ).structured()["id"]!!.jsonPrimitive.content
             val sent = callTool(

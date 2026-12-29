@@ -105,6 +105,7 @@ internal fun Route.configureOperationContextRoutes(
         val memberRef = body.memberRef
         if ((principal != null) == (memberRef != null)) return MemberPrincipalResolution.Invalid
         if (principal != null) return resolveMemberPrincipal(principal, oidcIssuer)
+        val ref = memberRef.orEmpty().trim()
         if (!OPERATION_MEMBER_REF_SHAPE.matches(ref)) return MemberPrincipalResolution.Invalid
         val repo = assignees ?: return MemberPrincipalResolution.Unavailable
         val ownerKey = try {

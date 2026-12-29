@@ -258,18 +258,32 @@ fun resolveMessageRelation(
     tasks: TaskStore,
 ): MessageRelation? {
     return when (sender) {
-    is EntityRef.Activity -> when (recipient) {
-        is EntityRef.Activity -> MessageRelation()
-        is EntityRef.Order -> {
-            val order = orders.get(recipient.id) ?: return null
-            MessageRelation(senderIsOwnerActivity = order.activityId == sender.id)
+    is EntityRef.Activity -> {
+        // 送信側の存在確認は全方向で必須 (Activity -> Activity / Task は関係だけでは
+        // 存在を検証できないため、ここで fail-closed にする)。
+        activities.get(sender.id) ?: return null
+        when (recipient) {
+            is EntityRef.Activity -> {
+                activities.get(recipient.id) ?: return null
+                MessageRelation()
+            }
+            is EntityRef.Order -> {
+                val order = orders.get(recipient.id) ?: return null
+                MessageRelation(senderIsOwnerActivity = order.activityId == sender.id)
+            }
+            is EntityRef.Task -> {
+                tasks.get(recipient.id) ?: return null
+                MessageRelation()
+            }
         }
-        is EntityRef.Task -> MessageRelation()
     }
     is EntityRef.Order -> {
         val order = orders.get(sender.id) ?: return null
         when (recipient) {
-            is EntityRef.Activity -> MessageRelation(orderToOwnActivity = recipient.id == order.activityId)
+            is EntityRef.Activity -> {
+                activities.get(recipient.id) ?: return null
+                MessageRelation(orderToOwnActivity = recipient.id == order.activityId)
+            }
             is EntityRef.Order -> {
                 val other = orders.get(recipient.id) ?: return null
                 MessageRelation(sameActivity = other.activityId == order.activityId)
@@ -283,7 +297,10 @@ fun resolveMessageRelation(
     is EntityRef.Task -> {
         val task = tasks.get(sender.id) ?: return null
         when (recipient) {
-            is EntityRef.Activity -> MessageRelation()
+            is EntityRef.Activity -> {
+                activities.get(recipient.id) ?: return null
+                MessageRelation()
+            }
             is EntityRef.Order -> {
                 val order = orders.get(recipient.id) ?: return null
                 MessageRelation(isDirectParentChild = task.orderId == order.id && task.parentId == null)

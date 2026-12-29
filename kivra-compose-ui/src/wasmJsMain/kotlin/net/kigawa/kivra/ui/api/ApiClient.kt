@@ -1646,11 +1646,22 @@ private class HierarchyCreateTaskBody(
     suspend fun getOperationUserActivityMembers(activityId: String): List<ApiOperationUserActivityMember> =
         getJson("/api/operation-context/activities/${percentEncode(activityId)}/members")
 
+    /** 対応付けの候補 (担当に紐付く認証ユーザー)。一覧から選んで対応付けるために使う。 */
+    suspend fun getOperationMemberCandidates(): List<ApiOperationMemberCandidate> =
+        getJson("/api/operation-context/member-candidates")
+
     /** 認証ユーザーの principal を User Activity に対応付ける。 */
     suspend fun addOperationUserActivityMember(activityId: String, principal: String) =
         postWrite(
             "/api/operation-context/activities/${percentEncode(activityId)}/members",
             OperationUserActivityMemberBody(principal),
+        )
+
+    /** 候補一覧の memberRef で User Activity に対応付ける (owner key を画面に出さない経路)。 */
+    suspend fun addOperationUserActivityMemberByRef(activityId: String, memberRef: String) =
+        postWrite(
+            "/api/operation-context/activities/${percentEncode(activityId)}/members",
+            OperationUserActivityMemberRefBody(memberRef),
         )
 
     /** memberRef で対応付けを解除する。 */
@@ -1690,6 +1701,8 @@ private class HierarchyCreateTaskBody(
 }
 
 @Serializable private class OperationUserActivityMemberBody(val principal: String)
+
+@Serializable private class OperationUserActivityMemberRefBody(val memberRef: String)
 
 @Serializable private class DigestRequest(val digest: String)
 

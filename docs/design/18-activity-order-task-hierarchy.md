@@ -161,6 +161,10 @@
   principal は owner key (`<iss の byte 長>:<iss>:<sub>`) か **Keycloak の sub** を受け付ける。sub のみの入力は
   サーバが `KIVRA_OIDC_ISSUER` から owner key を組み立てる (担当者の紐付けと同じ規約)。issuer 未設定で sub だけのときは
   503 で拒否する (fail closed、推測しない)。UI の入力欄も sub を受け付ける。
+  対応付けの候補は `GET /api/operation-context/member-candidates` (ASSIGNEE_MANAGE) が担当に紐付く認証ユーザーを
+  `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。`POST/DELETE .../members` は
+  `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (assignee ストア未設定時は 503)。
+  UI は候補一覧から「追加」で対応付ける。手動入力 (sub / owner key) も補助として残す。
   管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
   「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
 - **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、

@@ -256,6 +256,18 @@ data class ApiOperationUserActivity(
 @Serializable
 data class ApiOperationUserActivityMember(val memberRef: String)
 
+/**
+ * 対応付けの候補 1 件 (`GET /api/operation-context/member-candidates`)。担当に紐付く認証ユーザーで、owner key は返らない。
+ * [displayName] / [role] / [state] は紐付く担当のもの。
+ */
+@Serializable
+data class ApiOperationMemberCandidate(
+    val memberRef: String,
+    val displayName: String,
+    val role: String,
+    val state: String,
+)
+
 /** 特権モード開始の応答。トークンはこの応答でのみ返る。 */
 @Serializable
 data class ApiPrivilegedGrant(

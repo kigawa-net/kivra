@@ -18,7 +18,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 | 項目 | 決定 |
 |---|---|
 | 通常モード (既定) | 認証ユーザーは、自分に対応付けられた ACTIVE な `USER` Activity だけを操作主体として選べる。1 つも無ければ操作できない (権限エラー / 空状態) |
-| 認証ユーザーと主体の対応 | `hierarchy_user_activity_members (activity_id, owner_key)`。`GET /api/operation-context/user-activities` が対応付け済みの ACTIVE な USER Activity を返す。USER Activity 作成時は作成者を自動対応付け。管理者 (`ASSIGNEE_MANAGE`) は `GET /api/operation-context/activities/{id}/members` (owner key は返さず `memberRef` のみ)、`POST/DELETE .../members` (principal 指定。owner key か Keycloak の sub で、sub はサーバが `KIVRA_OIDC_ISSUER` から owner key に組み立てる)、`DELETE .../members/{memberRef}` で対応付けを操作できる。UI は特権モード + `ASSIGNEE_MANAGE` のときだけ Activity Permissions タブ内に出す |
+| 認証ユーザーと主体の対応 | `hierarchy_user_activity_members (activity_id, owner_key)`。`GET /api/operation-context/user-activities` が対応付け済みの ACTIVE な USER Activity を返す。USER Activity 作成時は作成者を自動対応付け。管理者 (`ASSIGNEE_MANAGE`) は `GET /api/operation-context/activities/{id}/members` (owner key は返さず `memberRef` のみ)、`GET /api/operation-context/member-candidates` (担当に紐付く認証ユーザーの候補を `memberRef` + 担当の表示名・ロール・状態で返し owner key は返さない)、`POST/DELETE .../members` (`principal` = owner key か Keycloak の sub (サーバが `KIVRA_OIDC_ISSUER` から owner key に組み立てる) または `memberRef`)、`DELETE .../members/{memberRef}` で対応付けを操作できる。UI は特権モード + `ASSIGNEE_MANAGE` のときだけ Activity Permissions タブ内に出す |
 | リクエストの伝え方 | `X-Kivra-Operation-Mode: normal` + `X-Acting-Activity: <selected User Activity id>`。ENFORCE ではヘッダ無しも通常モードで、主体が無ければ 403 `ACTING_REQUIRED` (fail-closed) |
 | 通常モードの権限 | 選択中 User Activity の配下 (subtree) だけを閲覧・操作できる。認証ユーザーが Root や ADMIN でも、それだけで配下外を操作できない (範囲外は 403 `FORBIDDEN_SCOPE`)。既存の自己改変・承認者・Message 送信権限・Bind・Budget・Revision のドメイン規則はそのまま適用する |
 | 通常モードの Plan | 選択中 User Activity を作成者 / Planner として扱う。Plan の作成 (`createdBy`)・招待 (`invitedBy`)・招待応答・離脱・Revision 提案・議論送信は選択中 Activity と一致必須 (不一致 403 `ACTING_MISMATCH`)。招待先 Activity も選択中 User Activity の配下に限る (範囲外は 403 `forbidden_scope`)。読み取りは作成者または Planner の Plan に限り、参加していない Plan の直接参照は 403 `forbidden_scope` |
@@ -87,7 +87,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
   特権の開始・終了 API と状態反映が終わってから行い、`refreshCount` もここでは進めない。終了直後に失効済みトークンや
   範囲外の旧詳細 (例: 特権中に見ていた Kivra Root) で旧画面が読み直して 403 になる競合を避ける。
 - `HierarchyScreens.kt` / `HierarchyGrant.kt`: 通常モードの境界 Activity の Permissions タブは親を取得せず範囲外と明示する。
-  特権モード + `ASSIGNEE_MANAGE` のときだけ USER Activity の Permissions タブに「認証ユーザーの対応付け」節 (`memberRef` 一覧・
+  特権モード + `ASSIGNEE_MANAGE` のときだけ USER Activity の Permissions タブに「認証ユーザーの対応付け」節 (候補一覧からの追加・`memberRef` 一覧・
   principal 追加・解除) を出す。
 - `ActivityTreeSidebar.kt` / `HierarchyScreens.kt`: 操作コンテキストごとに Activity Tree を読み直す。`#/activities` の Root は
   一覧の最上位 (通常モードでは選択中 User Activity) とし、同じ Activity 詳細を開く。最上位 Activity の作成は特権モードのみ表示。

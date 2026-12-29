@@ -210,11 +210,18 @@ internal fun ActivityMembersSection(activityId: String) {
     val members = rememberLoad("operation-members" to activityId to reload) {
         ApiClient.getOperationUserActivityMembers(activityId)
     }
+    val candidates = rememberLoad("operation-member-candidates" to reload) {
+        ApiClient.getOperationMemberCandidates()
+    }
     val scope = rememberCoroutineScope()
     var principal by remember(activityId) { mutableStateOf("") }
     var busy by remember(activityId) { mutableStateOf(false) }
     var error by remember(activityId) { mutableStateOf<String?>(null) }
     var result by remember(activityId) { mutableStateOf<String?>(null) }
+    val candidateRows = candidates.value.orEmpty()
+    val candidateByRef = candidateRows.associateBy { it.memberRef }
+    val boundRefs = members.value.orEmpty().map { it.memberRef }.toSet()
+    val addable = candidateRows.filter { it.memberRef !in boundRefs }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SelectableText("認証ユーザーの対応付け", style = MaterialTheme.typography.titleSmall)
         SelectableText(
@@ -224,8 +231,20 @@ internal fun ActivityMembersSection(activityId: String) {
         )
         LoadedList(members, emptyText = "対応付けられた認証ユーザーはありません。") { rows ->
             rows.forEach { member ->
+                val candidate = candidateByRef[member.memberRef]
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SelectableText("memberRef: ${member.memberRef}", style = MaterialTheme.typography.bodySmall)
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (candidate != null) {
+                            SelectableText("${candidate.displayName}（${candidate.role} / ${candidate.state}）")
+                            SelectableText(
+                                "memberRef: ${member.memberRef}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            SelectableText("memberRef: ${member.memberRef}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     OutlinedButton(
                         enabled = !busy,
                         onClick = {
@@ -248,6 +267,52 @@ internal fun ActivityMembersSection(activityId: String) {
                 }
             }
         }
+        SelectableText("対応付けする認証ユーザーを一覧から選ぶ", style = MaterialTheme.typography.titleSmall)
+        LoadedList(
+            candidates,
+            emptyText = "対応付けの候補がありません。担当の管理で認証ユーザーを担当に紐付けてください。",
+        ) { _ ->
+            if (addable.isEmpty()) {
+                SelectableText(
+                    "すべての候補は対応付け済みです。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                addable.forEach { candidate ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SelectableText("${candidate.displayName}（${candidate.role} / ${candidate.state}）")
+                            SelectableText(
+                                "memberRef: ${candidate.memberRef}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                busy = true
+                                error = null
+                                result = null
+                                scope.launch {
+                                    try {
+                                        ApiClient.addOperationUserActivityMemberByRef(activityId, candidate.memberRef)
+                                        result = "${candidate.displayName} を対応付けました。"
+                                        reload += 1
+                                    } catch (e: Exception) {
+                                        error = loadErrorMessage(e)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                        ) { SelectableText("追加") }
+                    }
+                }
+            }
+        }
+        SelectableText("手動入力（一覧に無い認証ユーザー）", style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(
             value = principal,
             onValueChange = { principal = it; error = null },
@@ -255,7 +320,7 @@ internal fun ActivityMembersSection(activityId: String) {
             supportingText = {
                 SelectableText(
                     "sub のみの入力は、サーバが設定済みの OIDC issuer から owner key を組み立てる（担当の紐付けと同じ規約）。" +
-                        "自分の principal は /api/auth/me で確認できる。入力した値は送信後に消える。管理者は Keycloak で対象ユーザーの sub を確認すること。",
+                        "自分の principal は /api/auth/me で確認できる。入力した値は送信後に消える。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

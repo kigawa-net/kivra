@@ -1014,6 +1014,8 @@ internal fun Application.appModule(env: Map<String, String>) {
                 permissionGuard,
                 // sub のみの対応付け入力を owner key に組み立てる (担当者の紐付けと同じ規約)。
                 oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
+                // 対応付け候補 (担当に紐付く認証ユーザー) の一覧と memberRef からの解決。
+                assignees = assigneeRepo,
             )
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,

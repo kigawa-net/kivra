@@ -80,6 +80,12 @@ data class Assignee(
  */
 data class AssigneeSummary(val assignee: Assignee, val memberCount: Int, val activeTokenCount: Int)
 
+/**
+ * 認証ユーザーと Activity の対応付けで選べる候補 1 件 (担当に紐付く人)。owner key は含めず [memberRef] だけを持つ。
+ * [role] と [state] は担当のもの (DISABLED の担当も候補に出すが、その状態で見せる)。
+ */
+data class MemberCandidate(val memberRef: String, val displayName: String, val role: String, val state: String)
+
 /** What an owner key may do: the assignee it belongs to, its role and its state (a DISABLED assignee is returned as DISABLED). */
 data class AssigneeAccess(val assigneeId: String, val role: AssigneeRole, val state: AssigneeState)
 
@@ -154,6 +160,28 @@ class SelfDevAssigneeRepository(
     /** The hashed references of the owner keys bound to an assignee (never the keys). */
     fun memberRefs(assigneeId: String): List<String> = transaction(database) {
         execQuery("SELECT member_ref FROM selfdev_assignee_members WHERE assignee_id = ? ORDER BY member_ref", assigneeId) { it.getString(1) }
+    }
+
+    /**
+     * The people bound to any assignee (the synthetic token keys of assignees are excluded), with the assignee's display
+     * name, role and state. Owner keys are never returned; the row carries the hashed [memberRef] only.
+     */
+    fun memberCandidates(): List<MemberCandidate> = transaction(database) {
+        execQuery(
+            """
+            SELECT m.member_ref, a.display_name, a.role, a.state
+            FROM selfdev_assignee_members m
+            JOIN selfdev_assignees a ON a.assignee_id = m.assignee_id
+            WHERE m.owner_key NOT LIKE ?
+            ORDER BY a.display_name, a.assignee_id, m.member_ref
+            """.trimIndent(),
+            SYNTHETIC_LIKE,
+        ) { MemberCandidate(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+    }
+
+    /** The owner key behind a [memberRef] (the inverse of [memberRef]), or null when no assignee member has that ref. */
+    fun findOwnerKeyByMemberRef(memberRef: String): String? = transaction(database) {
+        execQuery("SELECT owner_key FROM selfdev_assignee_members WHERE member_ref = ?", memberRef) { it.getString(1) }.firstOrNull()
     }
 
     /** The access of an owner key, or null when it is bound to no assignee. A DISABLED assignee is returned with state DISABLED. */

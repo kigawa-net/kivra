@@ -146,6 +146,9 @@ interface BudgetReservationStore {
 
 interface CostEntryStore {
     fun byActivity(activityId: ActivityId): List<CostEntry>
+
+    /** Executor 単位のコスト記録 (Order / Task 単位の消費集計、2026-12-19)。 */
+    fun byExecutor(executor: EntityRef): List<CostEntry>
     fun put(entry: CostEntry)
 }
 
@@ -193,6 +196,8 @@ class InMemoryCostEntryStore : CostEntryStore {
     private val rows = mutableListOf<CostEntry>()
     @Synchronized override fun byActivity(activityId: ActivityId): List<CostEntry> =
         rows.filter { it.activityId == activityId }
+    @Synchronized override fun byExecutor(executor: EntityRef): List<CostEntry> =
+        rows.filter { it.executor == executor }
     @Synchronized override fun put(entry: CostEntry) { rows.add(entry) }
 }
 

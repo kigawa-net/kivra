@@ -69,6 +69,7 @@ data class PlanDefinitionJson(
     val name: String,
     val description: String = "",
     val parentProjectId: String? = null,
+    val parentActivityId: String? = null,
     val requirements: List<PlanRequirementJson> = emptyList(),
     val architecture: String = "",
     val scope: String = "",
@@ -117,6 +118,11 @@ data class PlanInvitationJson(
     val invitedBy: EntityRefJson,
     val status: String,
     val createdAt: String,
+    /**
+     * 招待対象者 (または Plan の参加者 / 特権) にだけ返す最小限のメタデータ (Plan 名)。
+     * まだ参加していない招待待ちの一覧で、Plan 本体 (説明や Definition) を読めなくても名前だけ表示するため。
+     */
+    val planName: String? = null,
 )
 
 @Serializable
@@ -134,6 +140,7 @@ data class PlanRevisionJson(
 data class PlanProjectJson(
     val id: String,
     val parentId: String? = null,
+    val parentActivityId: String? = null,
     val currentRevisionId: String? = null,
     val status: String,
     val createdAt: String,
@@ -215,10 +222,11 @@ data class PlanApplyResponse(
 @Serializable
 private data class PlanApiError(val error: String)
 
-private fun PlanDefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
+internal fun PlanDefinitionJson.toModel(): ProjectDefinition = ProjectDefinition(
     name = name,
     description = description,
     parentProjectId = parentProjectId?.let(::ProjectId),
+    parentActivityId = parentActivityId?.let { runCatching { ActivityId(it) }.getOrNull() },
     requirements = requirements.map { Requirement(it.title, it.detail) },
     architecture = architecture,
     scope = scope,
@@ -234,6 +242,7 @@ private fun ProjectDefinition.toJson(): PlanDefinitionJson = PlanDefinitionJson(
     name = name,
     description = description,
     parentProjectId = parentProjectId?.value,
+    parentActivityId = parentActivityId?.value,
     requirements = requirements.map { PlanRequirementJson(it.title, it.detail) },
     architecture = architecture,
     scope = scope,
@@ -271,7 +280,7 @@ private fun Planner.toJson(): PlanPlannerJson = PlanPlannerJson(
     leftAt = leftAt?.toString(),
 )
 
-private fun PlanInvitation.toJson(): PlanInvitationJson {
+private fun PlanInvitation.toJson(planName: String? = null): PlanInvitationJson {
     val inviter = invitedBy
     val inviterJson = when (inviter) {
         is EntityRef.Activity -> EntityRefJson("ACTIVITY", inviter.id.value)
@@ -285,6 +294,7 @@ private fun PlanInvitation.toJson(): PlanInvitationJson {
         invitedBy = inviterJson,
         status = status.name,
         createdAt = createdAt.toString(),
+        planName = planName,
     )
 }
 
@@ -310,6 +320,7 @@ private fun PlanRevision.toJson(): PlanRevisionJson = PlanRevisionJson(
 private fun Project.toJson(): PlanProjectJson = PlanProjectJson(
     id = id.value,
     parentId = parentId?.value,
+    parentActivityId = parentActivityId?.value,
     currentRevisionId = currentRevisionId?.value,
     status = status.name,
     createdAt = createdAt.toString(),
@@ -372,6 +383,7 @@ private suspend fun ApplicationCall.authorized(
     guard: PermissionGuard,
     permission: Permission,
     route: String,
+    operations: OperationContextService? = null,
 ): Boolean {
     val principal = identity.principal(request.headers)
     if (principal == null) {
@@ -380,6 +392,71 @@ private suspend fun ApplicationCall.authorized(
     }
     if (!guard.permits(principal, permission, route)) {
         respond(HttpStatusCode.Forbidden, PlanApiError("forbidden"))
+        return false
+    }
+    if (resolveOperation(principal, guard, operations) == null) return false
+    return true
+}
+
+/** 操作コンテキスト (V87)。LEGACY では従来の X-Acting-Activity 検査、NORMAL では選択中の User Activity と一致、PRIVILEGED は上書き。 */
+private suspend fun ApplicationCall.checkPlanActing(operation: OperationContext, expected: String?): Boolean {
+    if (expected == null) return true
+    return when (operation.mode) {
+        OperationMode.PRIVILEGED -> true
+        OperationMode.NORMAL -> {
+            if (operation.actingActivity?.id?.value == expected) true else {
+                respond(HttpStatusCode.Forbidden, PlanApiError(Refusal.ACTING_MISMATCH.name))
+                false
+            }
+        }
+        OperationMode.LEGACY -> checkActing(expected)
+    }
+}
+
+/** NORMAL では選択中の User Activity が Plan の作成者か Planner のときだけ操作・閲覧できる。 */
+private suspend fun ApplicationCall.planScopeAllows(
+    operation: OperationContext,
+    plans: PlanManager,
+    plan: net.kigawa.kivra.core.plan.Plan?,
+): Boolean {
+    if (operation.mode != OperationMode.NORMAL) return true
+    if (plan == null) return true
+    val acting = operation.actingActivity?.id ?: return false
+    val participant = plan.createdBy == acting || plans.plannersOf(plan.id).any { it.activityId == acting }
+    if (!participant) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+        return false
+    }
+    return true
+}
+
+private suspend fun ApplicationCall.requirePlanActing(operation: OperationContext, expected: String): Boolean {
+    if (operation.mode == OperationMode.PRIVILEGED) return true
+    if (operation.mode != OperationMode.NORMAL) return true
+    if (operation.actingActivity?.id?.value == expected) return true
+    respond(HttpStatusCode.Forbidden, PlanApiError(Refusal.ACTING_MISMATCH.name))
+    return false
+}
+
+/**
+ * 通常モードで Plan の定義が参照する親 Project / 親 Activity も選択中 User Activity の範囲内かを検査する。
+ * Plan は選択中 Activity のもの (participant) でも、その定義で範囲外の親へ Project を作る/付け替えることは許さない。
+ */
+private suspend fun ApplicationCall.planDefinitionScopeAllows(
+    operation: OperationContext,
+    operations: OperationContextService?,
+    definition: ProjectDefinition,
+): Boolean {
+    if (operation.mode != OperationMode.NORMAL || operations == null) return true
+    val scope = operations.scope(operation)
+    val parentActivity = definition.parentActivityId
+    if (parentActivity != null && !scope.allowsActivity(parentActivity)) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+        return false
+    }
+    val parentProject = definition.parentProjectId
+    if (parentProject != null && !scope.allowsProject(parentProject.value)) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
         return false
     }
     return true
@@ -407,9 +484,11 @@ internal fun Route.configurePlanRoutes(
     activities: ActivityStore,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    operations: OperationContextService? = null,
 ) {
     post("/api/plans") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_create")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_create", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val body = call.receive<CreatePlanRequest>()
         val type = runCatching { PlanType.valueOf(body.type.uppercase()) }.getOrNull()
         if (type == null) {
@@ -425,11 +504,13 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@post
         }
+        if (!call.requirePlanActing(operation, creatorId.value)) return@post
         val target = body.targetProjectId?.let { runCatching { ProjectId(it) }.getOrNull() }
         if (body.targetProjectId != null && target == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid targetProjectId"))
             return@post
         }
+        if (target != null && !call.requireProjectScope(operations, target.value)) return@post
         val base = body.baseProjectRevisionId?.let(::ProjectRevisionId)
         when (
             val result = plans.createPlan(
@@ -447,10 +528,20 @@ internal fun Route.configurePlanRoutes(
     }
 
     get("/api/plans") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_list")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_list", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val createdBy = call.request.queryParameters["createdBy"]
         // 参加中の一覧 (docs/design/21 §2.5)。createdBy と併用も可 (作成かつ参加)。
         val plannerActivityId = call.request.queryParameters["plannerActivityId"]
+        if (operation.mode == OperationMode.NORMAL) {
+            val acting = operation.actingActivity?.id
+            if ((!createdBy.isNullOrBlank() && createdBy != acting?.value) ||
+                (!plannerActivityId.isNullOrBlank() && plannerActivityId != acting?.value)
+            ) {
+                call.respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+                return@get
+            }
+        }
         val list = when {
             !createdBy.isNullOrBlank() -> plans.createdBy(ActivityId(createdBy))
             else -> plans.all()
@@ -458,33 +549,50 @@ internal fun Route.configurePlanRoutes(
             plannerActivityId.isNullOrBlank() ||
                 plans.plannersOf(plan.id).any { it.activityId.value == plannerActivityId }
         }
-        call.respond(list.map { it.toJson(projects) })
+        val scopedList = if (operation.mode == OperationMode.NORMAL) {
+            val acting = operation.actingActivity?.id
+            list.filter { p -> p.createdBy == acting || plans.plannersOf(p.id).any { it.activityId == acting } }
+        } else {
+            list
+        }
+        call.respond(scopedList.map { it.toJson(projects) })
     }
 
     /** ある Activity が受けた招待 (「招待待ち」)。`GET /api/invitations?activityId=&pending=`。 */
     get("/api/invitations") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_list")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_list", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val activityId = call.request.queryParameters["activityId"]
         if (activityId.isNullOrBlank()) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("activityId is required"))
             return@get
         }
+        if (!call.requirePlanActing(operation, activityId)) return@get
         val pendingOnly = call.request.queryParameters["pending"]?.lowercase() != "false"
-        call.respond(plans.invitationsFor(ActivityId(activityId), pendingOnly).map { it.toJson() })
+        call.respond(
+            plans.invitationsFor(ActivityId(activityId), pendingOnly).map { invitation ->
+                // 通常モードは requirePlanActing で activityId が選択中 User Activity と一致している。
+                // 特権 / LEGACY は全 Plan を読めるため、招待対象者への最小メタデータとして Plan 名だけを付ける。
+                invitation.toJson(plans.get(invitation.planId)?.name)
+            },
+        )
     }
 
     get("/api/plans/{id}") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_get")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_get", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val plan = plans.get(call.planId())
         if (plan == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
         call.respond(plan.toJson(projects))
     }
 
     post("/api/plans/{id}/invitations") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invite")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invite", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
         val plan = plans.get(planId)
         if (plan == null) {
@@ -501,49 +609,77 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@post
         }
+        // 通常モードで招待できるのは選択中 User Activity の配下の Activity だけ (通常の範囲検査)。
+        // 特権モードは全 Activity を管理操作として招待できる。範囲外への招待は UI だけでなくサーバでも拒否する。
+        if (operation.mode == OperationMode.NORMAL && operations != null) {
+            if (!operations.scope(operation).allowsActivity(activityId)) {
+                call.respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+                return@post
+            }
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
         val invitedBy = body.invitedByActivityId?.let { runCatching { ActivityId(it) }.getOrNull() }
-            ?: plan.createdBy
+            ?: if (operation.mode == OperationMode.NORMAL) operation.actingActivity?.id ?: plan.createdBy else plan.createdBy
+        if (!call.requirePlanActing(operation, invitedBy.value)) return@post
         when (val result = plans.invite(planId, activityId, EntityRef.Activity(invitedBy))) {
             is net.kigawa.kivra.core.plan.PlanInvitationResult.Created ->
-                call.respond(HttpStatusCode.Created, result.invitation.toJson())
+                call.respond(HttpStatusCode.Created, result.invitation.toJson(plan.name))
             is net.kigawa.kivra.core.plan.PlanInvitationResult.Refused -> call.refuse(result.reason)
         }
     }
 
     /** 招待を 1 件だけ読む (`#/invitations/<invitationId>` の入口)。planId を知らなくても開ける。 */
     get("/api/invitations/{invitationId}") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_get")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitation_get", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
         val invitation = plans.invitation(invitationId)
         if (invitation == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
-        call.respond(invitation.toJson())
+        if (operation.mode == OperationMode.NORMAL) {
+            val acting = operation.actingActivity?.id
+            val plan = plans.get(invitation.planId)
+            val participant = plan != null && (plan.createdBy == acting || plans.plannersOf(plan.id).any { it.activityId == acting })
+            if (invitation.activityId != acting && !participant) {
+                call.respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+                return@get
+            }
+        }
+        // ここに来る通常モードは招待対象者本人か Plan 参加者。Plan 名だけを最小メタデータとして返す。
+        call.respond(invitation.toJson(plans.get(invitation.planId)?.name))
     }
 
     get("/api/plans/{id}/invitations") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_invitations")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_invitations", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
-        if (plans.get(planId) == null) {
+        val plan = plans.get(planId)
+        if (plan == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
-        call.respond(plans.invitationsOf(planId).map { it.toJson() })
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        call.respond(plans.invitationsOf(planId).map { it.toJson(plan.name) })
     }
 
     get("/api/plans/{id}/planners") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_planners")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_planners", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
-        if (plans.get(planId) == null) {
+        val plan = plans.get(planId)
+        if (plan == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
         call.respond(plans.plannersOf(planId).map { it.toJson() })
     }
 
     post("/api/plans/{id}/invitations/{invitationId}/accept") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_accept")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_accept", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
         val invitation = plans.invitation(invitationId)
         if (invitation == null) {
@@ -551,32 +687,45 @@ internal fun Route.configurePlanRoutes(
             return@post
         }
         // 承諾は招待された Activity の意思 (docs/design/23)。
-        if (!call.checkActing(invitation.activityId.value)) return@post
+        if (!call.checkPlanActing(operation, invitation.activityId.value)) return@post
         val role = runCatching { call.receive<AcceptInvitationRequest>().role }.getOrNull()
         call.respondDecision(plans.acceptInvitation(invitationId, role))
     }
 
     post("/api/plans/{id}/invitations/{invitationId}/decline") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_decline")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_decline", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
         val invitation = plans.invitation(invitationId)
         if (invitation == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@post
         }
-        if (!call.checkActing(invitation.activityId.value)) return@post
+        if (!call.checkPlanActing(operation, invitation.activityId.value)) return@post
         call.respondDecision(plans.declineInvitation(invitationId))
     }
 
     /** 招待の取消 (docs/design/21 §2.5)。PENDING からのみ。承諾後は離脱で扱う。 */
     post("/api/plans/{id}/invitations/{invitationId}/revoke") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_revoke")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_invitation_revoke", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val invitationId = PlanInvitationId(call.pathParam("invitationId").orEmpty())
+        val scopedInvitation = plans.invitation(invitationId)
+        if (operation.mode == OperationMode.NORMAL) {
+            val plan = scopedInvitation?.let { plans.get(it.planId) }
+            if (plan != null) {
+                if (!call.planScopeAllows(operation, plans, plan)) return@post
+            } else if (operation.actingActivity == null) {
+                call.respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+                return@post
+            }
+        }
         call.respondDecision(plans.revokeInvitation(invitationId))
     }
 
     post("/api/plans/{id}/planners/{plannerId}/leave") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_leave")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_leave", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
         val planner = plans.planner(plannerId)
         if (planner == null) {
@@ -584,17 +733,23 @@ internal fun Route.configurePlanRoutes(
             return@post
         }
         // 離脱は本人 (対応する Activity) の操作 (docs/design/23)。参加解除 (remove) は運用者の操作なので不要。
-        if (!call.checkActing(planner.activityId.value)) return@post
+        if (!call.checkPlanActing(operation, planner.activityId.value)) return@post
+        if (!call.planScopeAllows(operation, plans, plans.get(planner.planId))) return@post
         call.respondDecision(plans.leave(plannerId))
     }
 
     post("/api/plans/{id}/planners/{plannerId}/remove") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_remove")) return@post
-        call.respondDecision(plans.remove(PlannerId(call.pathParam("plannerId").orEmpty())))
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_planner_remove", operations)) return@post
+        val operation = call.operationContextOrLegacy()
+        val plannerId = PlannerId(call.pathParam("plannerId").orEmpty())
+        val scopedPlanner = plans.planner(plannerId)
+        if (!call.planScopeAllows(operation, plans, scopedPlanner?.let { plans.get(it.planId) })) return@post
+        call.respondDecision(plans.remove(plannerId))
     }
 
     post("/api/plans/{id}/revisions") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_revision_add")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_revision_add", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
         val body = call.receive<AddPlanRevisionRequest>()
         val author = plans.planner(PlannerId(body.plannerId))
@@ -603,11 +758,17 @@ internal fun Route.configurePlanRoutes(
             return@post
         }
         // 提案は提案する Planner の意思 (docs/design/23)。
-        if (!call.checkActing(author.activityId.value)) return@post
+        if (!call.checkPlanActing(operation, author.activityId.value)) return@post
+        val plan = plans.get(planId)
+        val targetProject = plan?.targetProjectId
+        if (targetProject != null && !call.requireProjectScope(operations, targetProject.value)) return@post
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        val definition = body.definition.toModel()
+        if (!call.planDefinitionScopeAllows(operation, operations, definition)) return@post
         val result = plans.addRevision(
             planId,
             PlannerId(body.plannerId),
-            body.definition.toModel(),
+            definition,
             body.rationale,
         )
         when (result) {
@@ -618,18 +779,22 @@ internal fun Route.configurePlanRoutes(
 
     /** Plan 内の議論 (Discussion)。確定後も読める (履歴)。 */
     get("/api/plans/{id}/messages") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_messages")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_messages", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
-        if (plans.get(planId) == null) {
+        val plan = plans.get(planId)
+        if (plan == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
         call.respond(plans.messagesOf(planId).map { it.toJson() })
     }
 
     /** 議論への書き込み。送信者は書き込める状態の Planner で、確定後の計画には書けない (§11, docs/design/22)。 */
     post("/api/plans/{id}/messages") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_message_send")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_message_send", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
         val body = call.receive<SendPlanMessageRequest>()
         val sender = plans.planner(PlannerId(body.senderPlannerId))
@@ -638,7 +803,7 @@ internal fun Route.configurePlanRoutes(
             return@post
         }
         // 送信は送信する Planner の意思 (docs/design/23)。
-        if (!call.checkActing(sender.activityId.value)) return@post
+        if (!call.checkPlanActing(operation, sender.activityId.value)) return@post
         when (
             val result = plans.sendMessage(
                 planId = planId,
@@ -654,29 +819,48 @@ internal fun Route.configurePlanRoutes(
     }
 
     get("/api/plans/{id}/revisions") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_revisions")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_revisions", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
-        if (plans.get(planId) == null) {
+        val plan = plans.get(planId)
+        if (plan == null) {
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
         call.respond(plans.revisionsOf(planId).map { it.toJson() })
     }
 
     post("/api/plans/{id}/review") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_review")) return@post
-        call.respondDecision(plans.openReview(call.planId()))
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_review", operations)) return@post
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
+        call.respondDecision(plans.openReview(planId))
     }
 
     post("/api/plans/{id}/finalize") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_finalize")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_finalize", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val body = call.receive<FinalizePlanRequest>()
-        call.respondDecision(plans.finalize(call.planId(), PlanRevisionId(body.revisionId)))
+        val planId = call.planId()
+        if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
+        call.respondDecision(plans.finalize(planId, PlanRevisionId(body.revisionId)))
     }
 
     post("/api/plans/{id}/apply") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_apply")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_apply", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val planId = call.planId()
+        val plan = plans.get(planId)
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        if (plan != null) {
+            val targetProject = plan.targetProjectId
+            if (targetProject != null && !call.requireProjectScope(operations, targetProject.value)) return@post
+            val activeId = plan.activeRevisionId
+            val active = plans.revisionsOf(planId).firstOrNull { it.id == activeId }
+            if (active != null && !call.planDefinitionScopeAllows(operation, operations, active.definition)) return@post
+        }
         when (val result = plans.apply(planId)) {
             is PlanApplyResult.Applied -> call.respond(
                 if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
@@ -693,18 +877,22 @@ internal fun Route.configurePlanRoutes(
     }
 
     post("/api/plans/{id}/status") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_status")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_status", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val body = call.receive<PlanStatusRequest>()
         val status = runCatching { PlanStatus.valueOf(body.status.uppercase()) }.getOrNull()
         if (status == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown status"))
             return@post
         }
-        call.respondDecision(plans.changeStatus(call.planId(), status))
+        val planId = call.planId()
+        if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
+        call.respondDecision(plans.changeStatus(planId, status))
     }
 
     get("/api/plan-projects/{id}") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_project_get")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_get", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val projectId = call.projectIdOrNull()
         if (projectId == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
@@ -715,21 +903,29 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
         call.respond(project.toJson())
     }
 
     get("/api/plan-projects/{id}/children") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_project_children")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_children", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val projectId = call.projectIdOrNull()
         if (projectId == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
             return@get
         }
-        call.respond(projects.childrenOf(projectId).map { it.toJson() })
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
+        call.respond(
+            projects.childrenOf(projectId)
+                .filter { operations?.scope(call.operationContextOrLegacy())?.allowsProject(it.id.value) ?: true }
+                .map { it.toJson() },
+        )
     }
 
     get("/api/plan-projects/{id}/revisions") {
-        if (!call.authorized(identity, guard, Permission.READ, "plan_project_revisions")) return@get
+        if (!call.authorized(identity, guard, Permission.READ, "plan_project_revisions", operations)) return@get
+        val operation = call.operationContextOrLegacy()
         val projectId = call.projectIdOrNull()
         if (projectId == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
@@ -739,11 +935,13 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
         call.respond(projects.revisionsOf(projectId).map { it.toJson() })
     }
 
     post("/api/plan-projects/{id}/status") {
-        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_project_status")) return@post
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_project_status", operations)) return@post
+        val operation = call.operationContextOrLegacy()
         val projectId = call.projectIdOrNull()
         if (projectId == null) {
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
@@ -755,6 +953,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown status"))
             return@post
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@post
         call.respondDecision(projects.changeStatus(projectId, status))
     }
 }

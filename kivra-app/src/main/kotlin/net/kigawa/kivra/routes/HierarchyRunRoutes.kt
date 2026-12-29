@@ -16,6 +16,7 @@ import net.kigawa.kivra.core.hierarchy.TaskRunId
 import net.kigawa.kivra.core.hierarchy.TaskRunManager
 import net.kigawa.kivra.core.hierarchy.TaskRunStatus
 import net.kigawa.kivra.core.hierarchy.TaskStore
+import net.kigawa.kivra.hierarchy.HierarchyRunStopService
 
 /**
  * Hierarchy の Run / Artifact API (基本設計仕様 §1)。
@@ -41,6 +42,12 @@ internal fun Route.configureHierarchyRunRoutes(
     runs: TaskRunManager,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /**
+     * 停止要求の送信・再試行・通知 (exkes 連携の呼び出し側)。未配線 (既定) では
+     * 状態遷移 (CANCELLING) のみを行い、実行者への指示は行わない (連携は別途)。
+     */
+    stops: HierarchyRunStopService? = null,
+    operations: OperationContextService? = null,
 ) {
     post("/api/hierarchy/tasks/{id}/runs") {
         val principal = identity.principal(call.request.headers)
@@ -52,6 +59,8 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
@@ -75,6 +84,8 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsTaskRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
@@ -99,12 +110,17 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
             return@post
         }
-        when (val decision = runs.requestStop(TaskRunId(id))) {
+        val scopedRun = runs.get(TaskRunId(id))
+        if (!call.scopeAllows(operations, operation) { scopedRun == null || it.allowsRun(scopedRun) }) return@post
+        //状態遷移のあと、実行者へ停止要求を送る (再試行・通知つき。未配線なら遷移のみ)。
+        val decision = stops?.requestStop(TaskRunId(id)) ?: runs.requestStop(TaskRunId(id))
+        when (decision) {
             is Decision.Allowed -> call.respond(HttpStatusCode.OK, runs.get(TaskRunId(id))!!.toJson())
             is Decision.Refused -> call.respond(decision.httpStatus(), HierarchyRunError(decision.reason.name.lowercase()))
         }
@@ -120,11 +136,14 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
             return@post
         }
+        val scopedRun = runs.get(TaskRunId(id))
+        if (!call.scopeAllows(operations, operation) { scopedRun == null || it.allowsRun(scopedRun) }) return@post
         val body = runCatching { call.receive<HierarchyFinishRunRequest>() }.getOrNull()
         val status = try {
             TaskRunStatus.valueOf(body?.status ?: "")
@@ -155,11 +174,14 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@post
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
             return@post
         }
+        val scopedRun = runs.get(TaskRunId(id))
+        if (!call.scopeAllows(operations, operation) { scopedRun == null || it.allowsRun(scopedRun) }) return@post
         val body = runCatching { call.receive<HierarchyAttachArtifactRequest>() }.getOrNull()
         val name = body?.name?.let { validatedText(it, HIERARCHY_TEXT_MAX) }
         if (name == null) {
@@ -189,11 +211,14 @@ internal fun Route.configureHierarchyRunRoutes(
             call.respond(HttpStatusCode.Forbidden, HierarchyRunError("forbidden"))
             return@get
         }
+        val operation = call.resolveOperation(principal, guard, operations) ?: return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyRunError("invalid id"))
             return@get
         }
+        val scopedRun = runs.get(TaskRunId(id))
+        if (!call.scopeAllows(operations, operation) { scopedRun == null || it.allowsRun(scopedRun) }) return@get
         if (runs.get(TaskRunId(id)) == null) {
             call.respond(HttpStatusCode.NotFound, HierarchyRunError("run not found"))
             return@get

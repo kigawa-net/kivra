@@ -202,12 +202,14 @@ class ProjectScopedRouteTest {
         val sections = sidebarSections()
         assertEquals(1, sections.size)
         assertEquals(null, sections.single().title)
-        // 計画 (Plans) は親を持たない独立した計画空間なので、プロジェクト配下ではなく全体の項目 (docs/design/20 §1)。
+        // トップレベルは Root Operation (Activity の木) と独立した Plans のみ (docs/design/19 §3.0)。
+        // 計画 (Plans) は親を持たない独立した計画空間 (docs/design/20 §1)。Plan 以外はすべて Activity 配下。
         assertEquals(
-            listOf(NavDestination.Home, NavDestination.Projects, NavDestination.Activities, NavDestination.Plans),
+            listOf(NavDestination.Activities, NavDestination.Plans),
             sections.single().items.map { it.dest },
         )
         assertTrue(sections.single().items.all { it.target == Route.Page(it.dest) })
+        assertEquals("Root Operation", sections.single().items.first().label, "the Activity tree is the Root Operation")
     }
 
     @Test
@@ -215,5 +217,28 @@ class ProjectScopedRouteTest {
         val links = projectLinkTargets("p1")
         assertEquals(NavDestination.projectPages - NavDestination.Dashboard, links.map { it.dest })
         assertTrue(links.all { it.target == Route.ProjectPage("p1", it.dest) })
+    }
+
+    @Test
+    fun activityProjectLinksOpenExistingProjectPagesFromActivityContext() {
+        val links = activityProjectLinks("p1")
+        assertEquals(NavDestination.Dashboard, links.first().dest)
+        assertTrue(links.any { it.dest == NavDestination.Tasks })
+        assertTrue(links.any { it.dest == NavDestination.Revisions })
+        assertTrue(links.any { it.dest == NavDestination.ProjectBudget })
+        assertTrue(links.any { it.dest == NavDestination.ProjectSettings })
+        assertTrue(links.none { it.dest in retiredProjectPages })
+        assertTrue(links.all { it.target == Route.ProjectPage("p1", it.dest) })
+    }
+
+    @Test
+    fun projectLinksForOmitsRetiredScreens() {
+        assertEquals(setOf(NavDestination.Orders, NavDestination.Approvals), retiredProjectPages)
+        val links = projectLinksFor("p1")
+        assertTrue(links.none { it.dest in retiredProjectPages })
+        assertTrue(links.any { it.dest == NavDestination.Operations })
+        assertTrue(links.any { it.dest == NavDestination.Memory })
+        assertTrue(projectLinksFor("unassigned").none { it.dest in retiredProjectPages })
+        assertTrue(projectLinksFor("unassigned").any { it.dest == NavDestination.Tasks })
     }
 }

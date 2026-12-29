@@ -49,10 +49,9 @@ class NodeTest {
         val projectChild = operationRoute("child", projectParent)
         val operationChild = operationRoute("child", operationParent)
         assertNotEquals(projectChild.toHash(), operationChild.toHash())
-        // サイドナビはホーム・プロジェクト・Activity・計画の 4 項目だけ(親の Operation 一覧への節は出さない)。
+        // トップレベルは Root Operation (Activity の木) と独立した Plans のみ (docs/design/19 §3.0)。
+        // 親の Operation 一覧への節は出さない (Plan 以外はすべて Activity 配下)。
         val topItems = listOf(
-            NavDestination.Home,
-            NavDestination.Projects,
             NavDestination.Activities,
             NavDestination.Plans,
         )

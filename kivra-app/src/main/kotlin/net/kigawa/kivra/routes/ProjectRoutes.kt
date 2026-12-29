@@ -116,6 +116,8 @@ internal fun Route.configureProjectRoutes(
     chatTools: ChatToolDeps? = null,
     /** The named Claude accounts a project may choose: the ones an operator registered (V68) plus the environment seed. */
     claudeAccounts: ClaudeAccountCatalog = ClaudeAccountCatalog(),
+    /** 操作コンテキスト (V87)。通常モードは選択中 User Activity の部分木に属する Project だけを扱う。 */
+    operations: OperationContextService? = null,
 ) {
     /** The authenticated caller, or null after responding 401. */
     suspend fun ApplicationCall.principalOr401(): String? {
@@ -136,9 +138,11 @@ internal fun Route.configureProjectRoutes(
 
     /** True when [principal] holds [permission]; responds 403 otherwise. */
     suspend fun ApplicationCall.permitOr403(principal: String, permission: Permission, route: String): Boolean {
-        if (guard.permits(principal, permission, route)) return true
-        respond(HttpStatusCode.Forbidden, ProjectError("forbidden"))
-        return false
+        if (!guard.permits(principal, permission, route)) {
+            respond(HttpStatusCode.Forbidden, ProjectError("forbidden"))
+            return false
+        }
+        return resolveOperation(principal, guard, operations) != null
     }
 
     /**
@@ -155,16 +159,28 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.READ, "project_list")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             // The projects the caller may read (ADR 0022 PR-D3): every project unless ENFORCE; then its member projects only.
             val access = guard.resolve(principal, legacyAdmin = true)
             val scope = guard.readScope(access)
+            val operation = call.operationContextOrLegacy()
+            val opScope = operations?.scope(operation)
             val projects = projectRepo.listAll()
             guard.recordReadShadow(access, projects.map { it.projectId }, "project_list")
-            call.respond(projects.filter { scope.sees(it.projectId) }.map { it.toResponse() })
+            call.respond(
+                projects
+                    .filter { scope.sees(it.projectId) && (opScope?.allowsProject(it.projectId) ?: true) }
+                    .map { it.toResponse() },
+            )
         }
         post {
             val principal = call.principalOr401() ?: return@post
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_create")) return@post
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
+            // 新規 Project は選択中 User Activity に紐づかないため、通常モードでは作成を拒否する (fail-closed)。
+            if (!call.requireFullOperationScope(operations)) return@post
             if (!call.requireJsonSameOrigin()) return@post
             val input = call.receive<ProjectCreateRequest>()
             val project = projectRepo.create(input.name, input.description)
@@ -175,6 +191,9 @@ internal fun Route.configureProjectRoutes(
         post("backfill") {
             val principal = call.principalOr401() ?: return@post
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_backfill")) return@post
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
+            if (!call.requireFullOperationScope(operations)) return@post
             if (!call.requireJsonSameOrigin()) return@post
             val dryRun = when (call.request.queryParameters["dryRun"]) {
                 null, "true" -> true
@@ -197,6 +216,8 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.READ, "project_repos_list")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId")
                 ?: return@get call.respond(HttpStatusCode.NotFound)
             if (projectRepo.get(projectId) == null || !mayReadProject(principal, projectId, "project_repos_list")) {
@@ -207,6 +228,8 @@ internal fun Route.configureProjectRoutes(
         put {
             val principal = call.principalOr401() ?: return@put
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_repo_add")) return@put
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@put
             if (!call.requireJsonSameOrigin()) return@put
             val projectId = call.pathParam("projectId")
                 ?: return@put call.respond(HttpStatusCode.NotFound)
@@ -225,6 +248,8 @@ internal fun Route.configureProjectRoutes(
         delete {
             val principal = call.principalOr401() ?: return@delete
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_repo_remove")) return@delete
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@delete
             if (!call.requireJsonSameOrigin()) return@delete
             val projectId = call.pathParam("projectId")
                 ?: return@delete call.respond(HttpStatusCode.NotFound)
@@ -246,6 +271,8 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_members_list")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId")
                 ?: return@get call.respond(HttpStatusCode.NotFound)
             if (!members.projectExists(projectId) || !mayReadProject(principal, projectId, "project_members_list")) {
@@ -257,6 +284,8 @@ internal fun Route.configureProjectRoutes(
         post("import-all") {
             val principal = call.principalOr401() ?: return@post
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_members_import")) return@post
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
             if (!call.requireJsonSameOrigin()) return@post
             val dryRun = when (call.request.queryParameters["dryRun"]) {
                 null, "true" -> true
@@ -282,6 +311,8 @@ internal fun Route.configureProjectRoutes(
             put {
                 val principal = call.principalOr401() ?: return@put
                 if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_member_put")) return@put
+                val scopedProjectId = call.pathParam("projectId")
+                if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@put
                 if (!call.requireJsonSameOrigin()) return@put
                 val projectId = call.pathParam("projectId")
                     ?: return@put call.respond(HttpStatusCode.NotFound)
@@ -301,6 +332,8 @@ internal fun Route.configureProjectRoutes(
             delete {
                 val principal = call.principalOr401() ?: return@delete
                 if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_member_remove")) return@delete
+                val scopedProjectId = call.pathParam("projectId")
+                if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@delete
                 if (!call.requireJsonSameOrigin()) return@delete
                 val projectId = call.pathParam("projectId")
                     ?: return@delete call.respond(HttpStatusCode.NotFound)
@@ -321,6 +354,8 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_budget_get")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId")
                 ?: return@get call.respond(HttpStatusCode.NotFound)
             if (projectRepo.get(projectId) == null || !mayReadProject(principal, projectId, "project_budget_get")) {
@@ -332,6 +367,8 @@ internal fun Route.configureProjectRoutes(
         put {
             val principal = call.principalOr401() ?: return@put
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_budget_put")) return@put
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@put
             if (!call.requireJsonSameOrigin()) return@put
             val projectId = call.pathParam("projectId")
                 ?: return@put call.respond(HttpStatusCode.NotFound)
@@ -346,6 +383,8 @@ internal fun Route.configureProjectRoutes(
         delete {
             val principal = call.principalOr401() ?: return@delete
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_budget_delete")) return@delete
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@delete
             if (!call.requireJsonSameOrigin()) return@delete
             val projectId = call.pathParam("projectId")
                 ?: return@delete call.respond(HttpStatusCode.NotFound)
@@ -362,6 +401,8 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_claude_account_get")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId") ?: return@get call.respond(HttpStatusCode.NotFound)
             if (projectRepo.get(projectId) == null || !mayReadProject(principal, projectId, "project_claude_account_get")) {
                 return@get call.respond(HttpStatusCode.NotFound)
@@ -371,6 +412,8 @@ internal fun Route.configureProjectRoutes(
         put {
             val principal = call.principalOr401() ?: return@put
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_claude_account_put")) return@put
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@put
             if (!call.requireJsonSameOrigin()) return@put
             val projectId = call.pathParam("projectId") ?: return@put call.respond(HttpStatusCode.NotFound)
             if (projectRepo.get(projectId) == null) return@put call.respond(HttpStatusCode.NotFound)
@@ -386,6 +429,8 @@ internal fun Route.configureProjectRoutes(
         delete {
             val principal = call.principalOr401() ?: return@delete
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_claude_account_delete")) return@delete
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@delete
             if (!call.requireJsonSameOrigin()) return@delete
             val projectId = call.pathParam("projectId") ?: return@delete call.respond(HttpStatusCode.NotFound)
             if (!projectRepo.clearClaudeAccount(projectId)) return@delete call.respond(HttpStatusCode.NotFound)
@@ -398,6 +443,8 @@ internal fun Route.configureProjectRoutes(
         get("dashboard") {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.READ, "project_dashboard")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId")
                 ?: return@get call.respond(HttpStatusCode.NotFound)
             val project = projectRepo.get(projectId)
@@ -428,6 +475,8 @@ internal fun Route.configureProjectRoutes(
             get("chat") {
                 val principal = call.principalOr401() ?: return@get
                 if (!call.permitOr403(principal, Permission.READ, "project_chat_get")) return@get
+                val scopedProjectId = call.pathParam("projectId")
+                if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
                 val projectId = call.pathParam("projectId")
                     ?: return@get call.respond(HttpStatusCode.NotFound)
                 if (projectRepo.get(projectId) == null || !mayReadProject(principal, projectId, "project_chat_get")) {
@@ -446,6 +495,8 @@ internal fun Route.configureProjectRoutes(
             post("chat") {
                 val principal = call.principalOr401() ?: return@post
                 if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_chat_send")) return@post
+                val scopedProjectId = call.pathParam("projectId")
+                if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
                 if (!call.requireJsonSameOrigin()) return@post
                 val projectId = call.pathParam("projectId")
                     ?: return@post call.respond(HttpStatusCode.NotFound)
@@ -466,6 +517,8 @@ internal fun Route.configureProjectRoutes(
                 post("chat/stream") {
                     val principal = call.principalOr401() ?: return@post
                     if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_chat_stream")) return@post
+                    val scopedProjectId = call.pathParam("projectId")
+                    if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
                     if (!call.requireJsonSameOrigin()) return@post
                     val projectId = call.pathParam("projectId")
                         ?: return@post call.respond(HttpStatusCode.NotFound)
@@ -493,6 +546,8 @@ internal fun Route.configureProjectRoutes(
         get {
             val principal = call.principalOr401() ?: return@get
             if (!call.permitOr403(principal, Permission.READ, "project_get")) return@get
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@get
             val projectId = call.pathParam("projectId")
                 ?: return@get call.respond(HttpStatusCode.NotFound)
             val project = projectRepo.get(projectId)
@@ -505,6 +560,8 @@ internal fun Route.configureProjectRoutes(
         put {
             val principal = call.principalOr401() ?: return@put
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_update")) return@put
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@put
             if (!call.requireJsonSameOrigin()) return@put
             val projectId = call.pathParam("projectId")
                 ?: return@put call.respond(HttpStatusCode.NotFound)
@@ -521,6 +578,8 @@ internal fun Route.configureProjectRoutes(
         delete {
             val principal = call.principalOr401() ?: return@delete
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_delete")) return@delete
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@delete
             if (!call.requireJsonSameOrigin()) return@delete
             val projectId = call.pathParam("projectId")
                 ?: return@delete call.respond(HttpStatusCode.NotFound)
@@ -547,6 +606,8 @@ internal fun Route.configureProjectRoutes(
         post("drain") {
             val principal = call.principalOr401() ?: return@post
             if (!call.permitOr403(principal, Permission.ORDER_MANAGE, "project_drain")) return@post
+            val scopedProjectId = call.pathParam("projectId")
+            if (scopedProjectId != null && !call.requireProjectScope(operations, scopedProjectId)) return@post
             if (!call.requireJsonSameOrigin()) return@post
             val dryRun = when (call.request.queryParameters["dryRun"]) {
                 null, "true" -> true
@@ -567,6 +628,7 @@ internal fun Route.configureProjectRoutes(
                 is ProjectScope.Assigned -> Unit
             }
             if (targetId == projectId) return@post call.respond(HttpStatusCode.BadRequest, ProjectError("same_project"))
+            if (!call.requireProjectScope(operations, targetId)) return@post
             if (!mayReadProject(principal, targetId, "project_drain")) return@post call.respond(HttpStatusCode.NotFound)
             when (val result = drain.drain(projectId, targetId, dryRun)) {
                 ProjectDrainResult.NotFound -> {
@@ -601,6 +663,7 @@ internal fun Route.configureProjectRoutes(
     route("/api/runs/{runId}/project") {
         put {
             val principal = call.principalOr401() ?: return@put
+            if (call.resolveOperation(principal, guard, operations) == null) return@put
             val runId = call.pathParam("runId")
                 ?: return@put call.respond(HttpStatusCode.NotFound)
             val run = runs.getAnyTask(RunId(runId))
@@ -615,6 +678,8 @@ internal fun Route.configureProjectRoutes(
             }
             if (!call.requireJsonSameOrigin()) return@put
             val input = call.receive<ProjectAssignRequest>()
+            if (!call.requireProjectScope(operations, input.projectId)) return@put
+            if (run.projectId != null && !call.requireProjectScope(operations, run.projectId)) return@put
             val assigned = projectRepo.assignRunToProject(runId, input.projectId)
             if (!assigned) {
                 call.respond(HttpStatusCode.NotFound)
@@ -624,6 +689,7 @@ internal fun Route.configureProjectRoutes(
         }
         delete {
             val principal = call.principalOr401() ?: return@delete
+            if (call.resolveOperation(principal, guard, operations) == null) return@delete
             val runId = call.pathParam("runId")
                 ?: return@delete call.respond(HttpStatusCode.NotFound)
             val run = runs.getAnyTask(RunId(runId))
@@ -636,6 +702,7 @@ internal fun Route.configureProjectRoutes(
                 return@delete call.respond(HttpStatusCode.Forbidden, ProjectError("forbidden"))
             }
             if (!call.requireJsonSameOrigin()) return@delete
+            if (!call.requireProjectScope(operations, run.projectId)) return@delete
             val unassigned = projectRepo.unassignRun(runId)
             if (!unassigned) {
                 call.respond(HttpStatusCode.NotFound)

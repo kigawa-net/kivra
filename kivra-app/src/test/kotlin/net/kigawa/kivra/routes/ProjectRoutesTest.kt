@@ -56,6 +56,19 @@ import net.kigawa.kivra.db.SelfDevSubmitResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.migrateBeforeContract
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.InMemoryActivityStore
+import net.kigawa.kivra.core.hierarchy.InMemoryOrderStore
+import net.kigawa.kivra.core.hierarchy.InMemoryTaskStore
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
 import net.kigawa.kivra.db.execQuery
 import net.kigawa.kivra.db.newDbStore
 import net.kigawa.kivra.db.execUpdate
@@ -74,7 +87,11 @@ class ProjectRoutesTest {
         PermissionService(PermissionMode.ENFORCE, RolesDefault.NONE, "1:i:ai", "1:i:root", Lookup(roles)),
     )
 
-    private fun ApplicationTestBuilder.setUp(db: TestDb, guard: PermissionGuard = offPermissionGuard()) {
+    private fun ApplicationTestBuilder.setUp(
+        db: TestDb,
+        guard: PermissionGuard = offPermissionGuard(),
+        operations: OperationContextService? = null,
+    ) {
         val projects = ProjectRepository(db.database, Clock.systemUTC())
         application {
             install(ContentNegotiation) { json() }
@@ -85,6 +102,7 @@ class ProjectRoutesTest {
                     members = ProjectMemberRepository(db.database, Clock.systemUTC()),
                     budgets = newDbStore(db, Clock.systemUTC()),
                     drain = ProjectDrainRepository(db.database, newDbStore(db, Clock.systemUTC())),
+                    operations = operations,
                 )
             }
         }
@@ -595,4 +613,86 @@ class ProjectRoutesTest {
             assertNotNull(projects.get(busy))
         }
     }
+
+    @Test
+    fun `legacy project routes apply the user activity scope in normal mode`() = TestDb().use { db ->
+        val projects = ProjectRepository(db.database, Clock.systemUTC())
+        val visible = projects.create("Visible", null).projectId
+        val outside = projects.create("Outside", null).projectId
+        val root = "scope-root"
+        val userA = "01USERAAAAAAAAAAAAAAAAAAAA"
+        val activities = InMemoryActivityStore()
+        fun act(id: String, type: ActivityType, parent: String? = null) = Activity(
+            id = ActivityId(id),
+            parentId = parent?.let(::ActivityId),
+            type = type,
+            name = id,
+            description = "",
+            operation = OperationDefinition(kind = "noop"),
+            domainBindPerms = setOf(DomainBindPerm(emptySet())),
+            scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+            revision = 0,
+            status = ActivityStatus.ACTIVE,
+        )
+        activities.put(act(root, ActivityType.AI))
+        activities.put(act(userA, ActivityType.USER, root))
+        val members = InMemoryUserActivityMemberStore()
+        members.add(ActivityId(userA), "operator", Clock.systemUTC().instant())
+        val operations = OperationContextService(
+            activities = activities,
+            orders = InMemoryOrderStore(),
+            tasks = InMemoryTaskStore(),
+            userMembers = members,
+            grants = InMemoryOperationModeGrantStore(),
+            audit = InMemoryOperationAuditStore(),
+            planProjects = net.kigawa.kivra.db.DbProjectStore(db.database),
+        )
+        // Plan 由来 Project の親 Activity は選択中 User Activity。もう一方は範囲外で作られた扱い。
+        transaction(db.database) {
+            execUpdate("UPDATE projects SET parent_activity_id = ? WHERE project_id = ?", userA, visible)
+        }
+        val g = guard(mapOf("operator" to Role.ADMIN))
+        testApplication {
+            setUp(db, g, operations)
+            val normal = arrayOf(
+                "X-Test-Principal" to "operator",
+                "X-Kivra-Operation-Mode" to "normal",
+                "X-Acting-Activity" to userA,
+            )
+            suspend fun normalCall(method: HttpMethod, path: String, body: String? = null) = client.request(path) {
+                this.method = method
+                normal.forEach { (k, v) -> header(k, v) }
+                if (body != null || method in listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete)) {
+                    contentType(ContentType.Application.Json)
+                }
+                body?.let { setBody(it) }
+            }
+            val list = normalCall(HttpMethod.Get, "/api/projects")
+            assertEquals(HttpStatusCode.OK, list.status)
+            assertTrue(list.bodyAsText().contains(visible))
+            assertFalse(list.bodyAsText().contains(outside))
+            assertEquals(HttpStatusCode.OK, normalCall(HttpMethod.Get, "/api/projects/$visible").status)
+            val denied = normalCall(HttpMethod.Get, "/api/projects/$outside")
+            assertEquals(HttpStatusCode.Forbidden, denied.status)
+            assertTrue(denied.bodyAsText().contains("FORBIDDEN_SCOPE"))
+            assertEquals(HttpStatusCode.Forbidden, normalCall(HttpMethod.Get, "/api/projects/$outside/dashboard").status)
+            // 通常モードは選択中 User Activity の範囲に紐づかない新規 Project を作れない。
+            val create = normalCall(HttpMethod.Post, "/api/projects", """{"name":"Nope"}""")
+            assertEquals(HttpStatusCode.Forbidden, create.status)
+            assertTrue(create.bodyAsText().contains("FORBIDDEN_SCOPE"))
+
+            // 特権モードは全 Project を扱える。
+            val token = operations.issuePrivileged("operator").token
+            val privileged = client.request("/api/projects") {
+                method = HttpMethod.Get
+                header("X-Test-Principal", "operator")
+                header("X-Kivra-Operation-Mode", "privileged")
+                header("X-Kivra-Privileged-Token", token)
+            }
+            assertEquals(HttpStatusCode.OK, privileged.status)
+            assertTrue(privileged.bodyAsText().contains(visible))
+            assertTrue(privileged.bodyAsText().contains(outside))
+        }
+    }
+
 }

@@ -17,6 +17,8 @@ sealed class NavDestination(val route: String, val label: String) {
     object Activities : NavDestination("activities", "Activity")
     /** 計画の一覧 (`#/plans`)。Plan は親を持たない独立した計画空間 (docs/design/20) なので全体の項目。 */
     object Plans : NavDestination("plans", "計画")
+    /** Messages ワークスペース (`#/messages`、docs/design/19 §4.3)。サイドナビには出さず URL のみ。 */
+    object Messages : NavDestination("messages", "メッセージ")
     object Autopilot : NavDestination("autopilot", "自動化")
     object Assignees : NavDestination("assignees", "担当")
 
@@ -35,7 +37,7 @@ sealed class NavDestination(val route: String, val label: String) {
 
     companion object {
         /** 全体の項目(route が一意になる。`#/<route>` で開く)。 */
-        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Plans, Budget, Operations, Autopilot, Assignees) }
+        val globalPages: List<NavDestination> by lazy { listOf(Home, Projects, Activities, Plans, Messages, Budget, Operations, Autopilot, Assignees) }
 
         /** プロジェクト配下の項目(`#/projects/<id>/<route>` で開く)。サイドナビの並び順でもある。 */
         val projectPages: List<NavDestination> by lazy {
@@ -55,27 +57,32 @@ sealed class NavDestination(val route: String, val label: String) {
     }
 }
 
-/** サイドナビの 1 項目。[target] は押したときのルート。 */
-data class NavItem(val dest: NavDestination, val target: Route)
+/**
+ * P4c で退役したプロジェクト配下の画面 (order / 承認)。URL は解釈できるが、画面は案内だけを出し
+ * リンクには出さない (docs/design/21 §4.1)。
+ */
+val retiredProjectPages: Set<NavDestination> = setOf(NavDestination.Orders, NavDestination.Approvals)
+
+/** サイドナビの 1 項目。[target] は押したときのルート。[label] は表示名の上書き (null は [dest] の label)。 */
+data class NavItem(val dest: NavDestination, val target: Route, val label: String? = null)
 
 /** サイドナビの節。[title] が null の節は見出しを出さない。 */
 data class NavSection(val title: String?, val items: List<NavItem>)
 
 /**
- * サイドナビ(docs/design/16-site-structure.md §3 + docs/design/19 §3)。
- * ホーム、プロジェクト一覧、Activity の 3 項目を出す。
- * 他の項目([globalPages] など)の画面・route・権限はそのまま残す。
- * 権限や API の結果による出し分けは呼び出し側が行う([CallerPermissions.navVisible] など)。
+ * サイドナビ (docs/design/19 §3.0、2026-12-23 確定)。
+ * トップレベルは Root Operation (最上位 Activity の木 = Activities) と独立した Plans のみ。
+ * Plan 以外はすべて Activity 配下から辿る (Order / Task / Run は所属 Activity から開く)。
+ * 他の項目 ([globalPages] など) の画面・route・権限はそのまま残す。
+ * 権限や API の結果による出し分けは呼び出し側が行う ([CallerPermissions.navVisible] など)。
  */
 fun sidebarSections(current: Route? = null): List<NavSection> {
     val top = NavSection(
         title = null,
         items = listOf(
-            NavDestination.Home,
-            NavDestination.Projects,
-            NavDestination.Activities,
-            NavDestination.Plans,
-        ).map { NavItem(it, Route.Page(it)) },
+            NavItem(NavDestination.Activities, Route.Page(NavDestination.Activities), label = "Root Operation"),
+            NavItem(NavDestination.Plans, Route.Page(NavDestination.Plans)),
+        ),
     )
     return listOf(top)
 }
@@ -86,3 +93,15 @@ fun sidebarSections(current: Route? = null): List<NavSection> {
  */
 fun projectLinkTargets(projectId: String): List<NavItem> =
     pagesOf(projectId).filter { it != NavDestination.Dashboard }.map { NavItem(it, Route.ProjectPage(projectId, it)) }
+
+/** 画面に出すプロジェクトのリンク。退役した画面 ([retiredProjectPages]) を除く。 */
+fun projectLinksFor(projectId: String): List<NavItem> =
+    projectLinkTargets(projectId).filter { it.dest !in retiredProjectPages }
+
+/**
+ * Activity コンテキストから開く Project の画面 (確定 UI 仕様: 既存 Project ページの機能は Activity 配下へ移行する)。
+ * ダッシュボードを先頭に、退役した画面を除いた Project の各ページを並べる。
+ */
+fun activityProjectLinks(projectId: String): List<NavItem> =
+    listOf(NavItem(NavDestination.Dashboard, Route.ProjectPage(projectId, NavDestination.Dashboard))) +
+        projectLinksFor(projectId)

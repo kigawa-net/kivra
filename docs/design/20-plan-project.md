@@ -16,7 +16,7 @@
 | Plan の親 | 持たない。`plans` に parent 列は無い | 仕様 §5.1 (確定) |
 | Plan の作成主体 | Activity (`created_by_activity_id`)。所有関係ではない | 仕様 §5.3 |
 | Plan の可視範囲 | Plan 専用の API (`/api/plans`) のみ。Activity の子一覧や Project の子一覧には現れない | 独立した計画空間 |
-| Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1 | 仕様 §6.1 (案) |
+| Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1。既存の Task 分割 Planner (`selfdev/AutopilotPlanner`・`planner/PlannerPipeline`) とは別物で、共有しない (2026-12-23 確認) | 仕様 §6.1 (案) |
 | Creator の自動参加 | しない。`createdBy` と Planner は独立 | 仕様 §5.3 |
 | 合意形成 | 明示しない。確定は「Review 済みの Active Revision + 1 人以上の ACTIVE Planner」 | 仕様 §20 未確定の暫定 |
 | Planner の権限 | Plan の Revision を提案できるのは ACTIVE / THINKING / WAITING の Planner だけ。LEFT / REMOVED は履歴のみ | 仕様 §7.2 |
@@ -24,6 +24,8 @@
 | 確定と適用 | 別操作。確定 (`finalize`) の後に適用 (`apply`) が必要 | 仕様 §12, §19 |
 | Project の同一性 | 既存 `projects` 表の行をそのまま Project とする (ID 空間を共有) | §2 |
 | Project の親 | `projects.parent_id`。Plan 自体は親にならない | 仕様 §9.1 |
+| Project の親 Activity (確定 UI 仕様 2026-12-25) | `ProjectDefinition.parentActivityId` → 適用時に `projects.parent_activity_id` (V86) へ写す。存在しない Activity は `NOT_FOUND` で拒否。未指定は null | docs/design/19 §3.0 |
+| Project からの再計画 (確定 UI 仕様 2026-12-25) | UI は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 指定済みで開く。ドメイン/API は既存の REPLAN (`targetProjectId` + `baseProjectRevisionId`) のまま | docs/design/19 §3.0 |
 | Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
 
 ## 2. Project の同一性 (既存 `projects` との統合)
@@ -34,6 +36,8 @@ Kivra には既に V38 の `projects` 表があり、Run・Task・Memory・Chat�
 Project の正本とし、V84 で列を追加する**。
 
 - 追加列: `parent_id` (自己参照 FK)、`current_revision_id` (Project Revision への参照)、`status`。
+  V86 で `parent_activity_id` (nullable、`hierarchy_activities.id` への参照値。FK は張らない) を追加。
+  計画案の Project Definition で指定した親 Activity を適用時に写し、Activity コンテキストから作成先 Project へ辿れるようにする。
 - Plan を経ずに作られた既存行: `parent_id = NULL`、`current_revision_id = NULL`、`status = 'ACTIVE'`。
 - Plan が作った行: `status = 'CREATED'`、Revision 1 から始まる。
 - `name` / `description` は従来画面との互換のため、適用時に確定 Definition から写す。
@@ -60,9 +64,9 @@ Project の正本とし、V84 で列を追加する**。
 | `PlanInvitation` | PENDING → ACCEPTED / DECLINED / REVOKED |
 | `PlanRevision` | revision は 1 以上。`definition` と `rationale` を持つ |
 | `ProjectStatus` | CREATED / ACTIVE / SUSPENDED / COMPLETED / CANCELLED / ARCHIVED |
-| `Project` | `parentId`、`currentRevisionId`、`status`。`currentRevisionId = null` は Plan を経ない既存行 |
+| `Project` | `parentId`、`parentActivityId`、`currentRevisionId`、`status`。`currentRevisionId = null` は Plan を経ない既存行 |
 | `ProjectRevision` | `sourcePlanId` + `sourcePlanRevisionId`、`previousRevisionId`、revision、definition。revision 1 と previous の有無を init で対応付ける |
-| `ProjectDefinition` | name / description / parent / requirements / architecture / scope / strategy / participants / budget / milestones / completionCriteria / risks |
+| `ProjectDefinition` | name / description / parentProjectId / parentActivityId / requirements / architecture / scope / strategy / participants / budget / milestones / completionCriteria / risks |
 
 状態遷移は `PlanRules.kt` の純粋関数 (`checkPlanStatusTransition` など) で固定する。
 遷移表にない変更は `WRONG_STATUS` で拒否する。仕様 §14 の状態はすべて定義した。
@@ -225,7 +229,12 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   Identity Selector (ヘッダの「操作:」)・Project 状態変更の導線 (履歴ページの「状態」) は実装済み (2026-12-19)。
   招待の取消 API (`POST .../invitations/{invitationId}/revoke`、`GET /api/invitations/{invitationId}`) も実装済み。
   画面遷移は `docs/design/21-screen-transitions.md`。
-- **MCP**: Plan 操作用の `kivra_*` ツールは未提供。
+- **MCP**: Plan 操作用の `kivra_plan_*` ツールを提供 (`KIVRA_MCP_PLAN_ENABLED=true`、読みは `kivra.plan.read`、書きは
+  `KIVRA_MCP_WRITE_ENABLED=true` と `kivra.plan.write`)。読み: `kivra_plan_list` / `get` / `planners` / `invitations` / `revisions`。
+  書き: `kivra_plan_create` / `invite` / `invitation_accept` / `invitation_decline` / `invitation_revoke` / `planner_leave` /
+  `planner_remove` / `revision_add` / `review` / `finalize` / `apply` / `status`。名前・説明・理由・Definition は
+  `KIVRA_MCP_PLAN_TEXT_ENABLED=true` のとき運用者にだけ返し、AI principal には返さない。書きの権限は REST と同じ `ORDER_MANAGE`
+  (専用認可は未確定のまま)。REST の本人操作 (`X-Acting-Activity`) は MCP 入口にヘッダが無いため適用しない。
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
   Proposal / Review の独立した永続化はなく、確定は Plan Revision で表す (仕様 §8 の Review も
   確定の工程として実装)。
@@ -246,3 +255,29 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
 - **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
   出すかは未確定。
+
+## V87 追補 (2026-12-27): 操作主体と Plan
+
+- 認証ユーザーと操作主体 (User Activity) を分離する。通常モードは `GET /api/operation-context/user-activities` が返す
+  ACTIVE な `USER` Activity だけを候補とし、`X-Kivra-Operation-Mode: normal` + `X-Acting-Activity` で選択を送る。
+- Plan API は通常モードで、作成 (`createdBy`)・招待 (`invitedBy`)・招待応答/離脱/Revision/議論送信の対象 Activity が
+  選択中 User Activity と一致することを要求する (不一致は 403 `ACTING_MISMATCH`)。一覧・詳細・招待・議論・Revision の
+  読み取りは、その Activity が作成者または Planner の Plan に限る (参加していない Plan の直接参照は 403 `forbidden_scope`)。
+- 特権モード (`PRIVILEGED_MODE`、ENFORCE では ADMIN のみが短期トークンで開始) は全 Plan の閲覧・作成・管理を許し、
+  承認・参加範囲を管理操作として上書きできる。既存の状態遷移・Revision・Planner 状態・Project 参照整合性は維持し、
+  User Activity を偽装しない (監査の操作主体は null)。
+- UI の Plans 一覧は通常モードで選択中 User Activity の「招待待ち / 参加中 / 作成した」を表示し、作成フォームの
+  `createdBy` を選択中 User Activity に固定する。プラン参加・応答は `actingMatches` とサーバの主体一致で判定する。
+- Plan は Activity の子ではなく独立した計画空間のままで、Activities / Plans の 2 トップレベル構成は変えない。
+- (2026-12-28 追補) 通常モードの `POST /api/plans/{id}/invitations` は招待先 Activity も選択中 User Activity の配下に限る
+  (範囲外は 403 `forbidden_scope`、特権モードは全 Activity を招待できる)。Plan 一覧はまだ参加していない PENDING 招待を
+  `GET /api/invitations?activityId=` から補って表示し、Invitations タブの取消ボタンから `POST .../invitations/{id}/revoke` を呼べる。
+- (2026-12-29 追補) 招待 JSON (`GET /api/invitations?activityId=`、`GET /api/invitations/{id}`、招待作成応答) に任意の
+  `planName` を追加し、招待対象者 (通常モードは招待先本人または Plan 参加者のみが単体取得可) に Plan 名だけを最小メタデータとして
+  返す。Plan 本体の説明・Definition は返さない。通常モードで招待対象者でも Plan 参加者でもない Activity の `GET /api/invitations/{id}` は
+  403 `forbidden_scope`。`/api/plan-projects/{id}` 系も通常モードでは選択中 User Activity の Project 集合に従う (範囲外は 403)。
+  通常モードの Project 集合は、部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ
+  Plan 由来 Project の和 (特権 / LEGACY は全対象)。
+- (2026-12-29 追補) 通常モードの Revision 追加と apply は、Plan の `targetProjectId` と Definition の
+  `parentActivityId` / `parentProjectId` が選択中 User Activity の scope 内であることを検査し、範囲外は 403 `forbidden_scope`。
+  特権モードで範囲外の親を持つ Revision を作成してあっても、通常モードでは apply できない。

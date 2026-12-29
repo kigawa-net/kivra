@@ -62,6 +62,8 @@ class SelfDevAssigneeRouteDeps(
     val projects: ProjectRepository? = null,
     /** Worker lookup for `/me` (ADR 0033 stage 2 parallel naming). Null while the roles are off. */
     val workers: WorkerRepository? = null,
+    /** 操作コンテキスト (V87)。configure で遅れて配線する。通常モードは Project 配下だけ許可する。 */
+    var operationContext: OperationContextService? = null,
 ) {
     companion object {
         const val WRITES_PER_MINUTE = 5
@@ -139,7 +141,8 @@ private const val CODE_STALE_VERSION = "STALE_VERSION"
 
 private val assigneeLog = LoggerFactory.getLogger("net.kigawa.kivra.selfdev.assignee.admin")
 
-internal fun Route.configureSelfDevAssigneeRoutes(deps: SelfDevAssigneeRouteDeps) {
+internal fun Route.configureSelfDevAssigneeRoutes(deps: SelfDevAssigneeRouteDeps, operations: OperationContextService? = null) {
+    if (operations != null) deps.operationContext = operations
     // Every operator may ask what the UI should show. No admin right is needed, and it answers with the roles off (mode "off").
     get("/api/selfdev/me") {
         val caller = deps.caller(call) ?: return@get
@@ -363,6 +366,8 @@ private suspend fun SelfDevAssigneeRouteDeps.manageable(
     caller: AssigneeCaller,
     permission: Permission,
     write: Boolean = false,
+    /** Project 配下の一覧だけ通常モードでも許可し、呼び出し側で Project scope を検査する。それ以外の全体管理は特権のみ。 */
+    allowNormalProjectScope: Boolean = false,
 ): Boolean {
     if (!guard.managementEnabled || assignees == null || tokens == null) {
         call.refuse(HttpStatusCode.ServiceUnavailable, CODE_ROLES_DISABLED)
@@ -372,6 +377,8 @@ private suspend fun SelfDevAssigneeRouteDeps.manageable(
         call.refuse(HttpStatusCode.Forbidden, CODE_FORBIDDEN)
         return false
     }
+    if (call.resolveOperation(caller.principal, guard, operationContext) == null) return false
+    if (!allowNormalProjectScope && !call.requireFullOperationScope(operationContext)) return false
     if (write && !writeLimiter.allow(caller.principal)) {
         call.refuse(HttpStatusCode.TooManyRequests, CODE_RATE_LIMITED)
         return false
@@ -391,14 +398,15 @@ private suspend fun listAssignees(deps: SelfDevAssigneeRouteDeps, call: Applicat
         val exists = deps.projects?.projectExistsForPath(pinned) ?: false
         if (!exists) return call.refuse(HttpStatusCode.NotFound, CODE_NOT_FOUND)
     }
-    if (!deps.manageable(call, caller, Permission.ASSIGNEE_MANAGE)) return
+    if (!deps.manageable(call, caller, Permission.ASSIGNEE_MANAGE, allowNormalProjectScope = true)) return
     if (pinned != null && deps.guard.checkInProject(caller.access, pinned, Permission.ASSIGNEE_MANAGE, "assignee_list") is GuardResult.Deny) {
         return call.refuse(HttpStatusCode.Forbidden, CODE_FORBIDDEN)
     }
+    if (pinned != null && !call.requireProjectScope(deps.operationContext, pinned)) return
     // The project narrowing (ADR 0022 PR-D): the members of a project, or with `unassigned` the assignees of no project.
     val project = when (val scope = listScopeOf(pinned, call.request.queryParameters["projectId"])) {
         is ListScope.Refused -> return call.refuse(scope.status, CODE_INVALID_PROJECT)
-        is ListScope.Filtered -> scope.filter
+        is ListScope.Filtered -> scope.filter.intersect(deps.operationContext.projectFilterFor(call.operationContextOrLegacy()))
     }
     call.respond(deps.assignees().listSummaries(project).map { it.response() })
 }

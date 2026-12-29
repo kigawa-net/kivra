@@ -1,0 +1,247 @@
+package net.kigawa.kivra.routes
+
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.request.receive
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import kotlinx.serialization.Serializable
+import net.kigawa.kivra.auth.Permission
+import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.db.SelfDevAssigneeRepository
+
+/** `GET /api/operation-context/user-activities` の 1 行。通常モードで選べる User Activity。 */
+@Serializable
+data class OperationUserActivityJson(
+    val id: String,
+    val name: String,
+    val parentId: String? = null,
+    val status: String,
+)
+
+/** 特権モード開始の応答。トークンはこの応答でのみ返す (ログ・監査には残さない)。 */
+@Serializable
+data class PrivilegedGrantJson(val token: String, val expiresAt: String, val expiresInSeconds: Long) {
+    override fun toString(): String = "PrivilegedGrantJson(token=<redacted>, expiresAt=$expiresAt)"
+}
+
+@Serializable
+data class UserActivityMemberRequest(val principal: String)
+
+/** 対応付け 1 件。owner key は返さず、ハッシュ由来の memberRef だけを返す。 */
+@Serializable
+data class OperationUserActivityMemberJson(val memberRef: String)
+
+private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")
+private val OPERATION_MEMBER_REF_SHAPE = Regex("[0-9a-f]{16}")
+private val MAX_PRINCIPAL_CHARS = 256
+
+/**
+ * 操作コンテキスト (通常の User Activity 選択・特権モード開始/終了・User Activity の対応付け) の API (V87)。
+ *
+ * - 選択候補は認証ユーザーが対応付けられた ACTIVE な USER Activity だけ。
+ * - 特権モード開始はサーバ側で PRIVILEGED_MODE を持つ者 (ENFORCE では ADMIN) のみ。開始のたびに短期トークンを発行し、
+ *   終了・失効・ログアウトで無効になる。トークンはハッシュだけを保存する。
+ * - User Activity の対応付けは管理者 (ASSIGNEE_MANAGE) のみが行える。応答に owner key は返さない。
+ */
+internal fun Route.configureOperationContextRoutes(
+    operations: OperationContextService,
+    identity: TaskApiIdentity,
+    guard: PermissionGuard = offPermissionGuard(),
+) {
+    get("/api/operation-context/user-activities") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "operation_user_activities")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@get
+        }
+        call.respond(
+            HttpStatusCode.OK,
+            operations.selectableUserActivities(principal).map {
+                OperationUserActivityJson(it.id.value, it.name, it.parentId?.value, it.status.name)
+            },
+        )
+    }
+
+    get("/api/operation-context/activities/{id}/members") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_list")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@get
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@get
+        }
+        val members = operations.membersOf(ActivityId(id))
+        if (members == null) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("user activity not found"))
+            return@get
+        }
+        call.respond(
+            HttpStatusCode.OK,
+            members.map { OperationUserActivityMemberJson(SelfDevAssigneeRepository.memberRef(it)) },
+        )
+    }
+
+    post("/api/operation-context/activities/{id}/members") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_add")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@post
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@post
+        }
+        val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
+        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
+        if (target == null) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+            return@post
+        }
+        if (!operations.addUserMember(ActivityId(id), target)) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("user activity not found"))
+            return@post
+        }
+        operations.logAudit(
+            OperationContext(principal, OperationMode.NORMAL),
+            "USER_ACTIVITY_MEMBER_ADD",
+            "ACTIVITY/$id",
+            "CREATED",
+            SelfDevAssigneeRepository.memberRef(target),
+        )
+        call.respond(HttpStatusCode.Created, OperationErrorBody("ok"))
+    }
+
+    delete("/api/operation-context/activities/{id}/members") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@delete
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_remove")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@delete
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@delete
+        }
+        val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
+        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
+        if (target == null) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+            return@delete
+        }
+        val removed = operations.removeUserMember(ActivityId(id), target)
+        operations.logAudit(
+            OperationContext(principal, OperationMode.NORMAL),
+            "USER_ACTIVITY_MEMBER_REMOVE",
+            "ACTIVITY/$id",
+            if (removed) "REMOVED" else "NOT_FOUND",
+            SelfDevAssigneeRepository.memberRef(target),
+        )
+        if (!removed) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))
+            return@delete
+        }
+        call.respond(HttpStatusCode.NoContent)
+    }
+
+    delete("/api/operation-context/activities/{id}/members/{memberRef}") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@delete
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_remove_ref")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@delete
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@delete
+        }
+        val memberRef = call.pathParam("memberRef").orEmpty()
+        if (!OPERATION_MEMBER_REF_SHAPE.matches(memberRef)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid memberRef"))
+            return@delete
+        }
+        val removed = operations.removeUserMemberByRef(ActivityId(id), memberRef)
+        operations.logAudit(
+            OperationContext(principal, OperationMode.NORMAL),
+            "USER_ACTIVITY_MEMBER_REMOVE",
+            "ACTIVITY/$id",
+            if (removed) "REMOVED" else "NOT_FOUND",
+            "memberRef=$memberRef",
+        )
+        if (!removed) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))
+            return@delete
+        }
+        call.respond(HttpStatusCode.NoContent)
+    }
+
+    post("/api/operation-context/privileged/start") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@post
+        }
+        // 開始可否は利用時と同じ基準 (現在の実効権限 PRIVILEGED_MODE、AI は不可) で判定する。
+        // SHADOW でも legacy 権限で開始だけ通ってトークンが使えない、という食い違いを避ける。
+        if (!guard.permitsEffective(guard.resolve(principal, legacyAdmin = true), Permission.PRIVILEGED_MODE)) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@post
+        }
+        val issued = operations.issuePrivileged(principal)
+        operations.logAudit(
+            OperationContext(principal, OperationMode.PRIVILEGED),
+            "PRIVILEGED_MODE_START",
+            null,
+            "STARTED",
+        )
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        call.respond(HttpStatusCode.OK, PrivilegedGrantJson(issued.token, issued.expiresAt.toString(), issued.ttlSeconds))
+    }
+
+    post("/api/operation-context/privileged/stop") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@post
+        }
+        val token = call.request.headers[OPERATION_PRIVILEGED_TOKEN_HEADER]
+        val revoked = operations.stopPrivileged(principal, token)
+        operations.logAudit(
+            OperationContext(principal, OperationMode.PRIVILEGED),
+            "PRIVILEGED_MODE_STOP",
+            null,
+            if (revoked > 0) "STOPPED" else "NO_ACTIVE_GRANT",
+            "revoked=$revoked",
+        )
+        call.respond(HttpStatusCode.NoContent)
+    }
+}

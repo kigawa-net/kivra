@@ -42,8 +42,11 @@ internal class SelfDevRouteDeps(
     val projects: ProjectRepository,
     /** The permission entrance. The default is the roles off and no store: today's rules. */
     val guard: PermissionGuard = offPermissionGuard(),
+    /** 操作コンテキスト (V87)。通常モードは選択中 User Activity の Project に絞る。未配線は LEGACY (既存テスト)。 */
+    val operations: OperationContextService? = null,
 ) {
-    fun withGuard(guard: PermissionGuard) = SelfDevRouteDeps(runs, identity, repo, maxActiveRuns, github, projects, guard)
+    fun withGuard(guard: PermissionGuard, operations: OperationContextService? = this.operations) =
+        SelfDevRouteDeps(runs, identity, repo, maxActiveRuns, github, projects, guard, operations)
 }
 
 /**
@@ -108,6 +111,7 @@ internal fun Route.configureSelfDevRoutes(deps: SelfDevRouteDeps) {
             call.respond(HttpStatusCode.Forbidden, SelfDevError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, deps.guard, deps.operations) == null) return@get
         val id = call.pathParam("id")?.takeIf { RUN_ID_SHAPE.matches(it) }
         val run = id?.let { deps.runs.getTask(RunId(it), principal) }?.takeIf { it.taskId.startsWith(SELF_DEV_TASK_PREFIX) }
         // A run of a project the caller may not read is the same 404 as a missing one (ADR 0022 PR-D3).
@@ -118,6 +122,7 @@ internal fun Route.configureSelfDevRoutes(deps: SelfDevRouteDeps) {
             call.respond(HttpStatusCode.NotFound, SelfDevError("run not found"))
             return@get
         }
+        if (!call.requireProjectScope(deps.operations, run.projectId)) return@get
         val pullRequest = pullRequestOf(deps, run.runId.value)
         call.respond(
             run.toSelfDevResponse().copy(
@@ -150,6 +155,8 @@ private suspend fun listSelfDevRuns(deps: SelfDevRouteDeps, call: ApplicationCal
         call.respond(HttpStatusCode.Forbidden, SelfDevError("forbidden"))
         return
     }
+    if (call.resolveOperation(principal, deps.guard, deps.operations) == null) return
+    val operation = call.operationContextOrLegacy()
     val pinned = call.pathParam("projectId")
     if (pinned != null && !deps.projects.projectExistsForPath(pinned)) {
         call.respond(HttpStatusCode.NotFound, SelfDevError(PROJECT_NOT_FOUND))
@@ -162,9 +169,11 @@ private suspend fun listSelfDevRuns(deps: SelfDevRouteDeps, call: ApplicationCal
         call.respond(HttpStatusCode.NotFound, SelfDevError(PROJECT_NOT_FOUND))
         return
     }
+    if (pinned != null && !call.requireProjectScope(deps.operations, pinned)) return
+    val opFilter = deps.operations.projectFilterFor(operation)
     val project = when (val s = listScopeOf(pinned, call.request.queryParameters["projectId"])) {
         is ListScope.Refused -> return call.respond(HttpStatusCode.BadRequest, SelfDevError(s.error))
-        is ListScope.Filtered -> scope.narrow(s.filter)
+        is ListScope.Filtered -> scope.narrow(s.filter).intersect(opFilter)
     }
     val rows = deps.runs.listTasks(principal, limit = LIST_LIMIT, selfDev = true, project = project)
     deps.guard.recordReadShadow(access, rows.map { it.projectId }, "selfdev_run_list")
@@ -184,6 +193,7 @@ private suspend fun submitSelfDevRun(deps: SelfDevRouteDeps, call: ApplicationCa
         call.respond(HttpStatusCode.Forbidden, SelfDevError("forbidden"))
         return
     }
+    if (call.resolveOperation(principal, deps.guard, deps.operations) == null) return
     if (!call.requireJsonSameOrigin()) return
     val request = try {
         strictJson.decodeFromString(SubmitSelfDevTaskRequest.serializer(), call.receiveText())
@@ -217,6 +227,7 @@ private suspend fun submitSelfDevRun(deps: SelfDevRouteDeps, call: ApplicationCa
         }
         is ProjectScope.Assigned -> scope.projectId
     }
+    if (!call.requireProjectScope(deps.operations, projectId)) return
     // The project check (ADR 0022 PR-D): under the project mode off or shadow this is the same answer as before.
     if (deps.guard.checkInProject(access, projectId, Permission.SPEND_START, "selfdev_submit") is GuardResult.Deny) {
         call.respond(HttpStatusCode.Forbidden, SelfDevError("forbidden"))

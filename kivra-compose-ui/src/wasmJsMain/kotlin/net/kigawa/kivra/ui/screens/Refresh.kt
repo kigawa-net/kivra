@@ -65,9 +65,18 @@ internal fun <T> rememberLoad(identity: Any?, reload: Int = 0, load: suspend () 
     return current
 }
 
-/** 一覧の表示。失敗の文言は上に出し、前に読めていた一覧は残す。読み込み中だけスピナー。 */
+/**
+ * 一覧の表示。失敗の文言は上に出し、前に読めていた一覧は残す。読み込み中だけスピナー。
+ * [header] は一覧が空・読み込み中でも常に出す (作成・送信・実行開始などの操作を空状態でも使えるようにする)。
+ */
 @Composable
-internal fun <T> ColumnScope.LoadedList(state: Loaded<List<T>>, emptyText: String, content: @Composable ColumnScope.(List<T>) -> Unit) {
+internal fun <T> ColumnScope.LoadedList(
+    state: Loaded<List<T>>,
+    emptyText: String,
+    header: @Composable ColumnScope.() -> Unit = {},
+    content: @Composable ColumnScope.(List<T>) -> Unit,
+) {
+    header()
     state.error?.let {
         SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(8.dp))

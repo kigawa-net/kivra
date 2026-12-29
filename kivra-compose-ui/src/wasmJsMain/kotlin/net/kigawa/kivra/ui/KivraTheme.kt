@@ -5,8 +5,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,11 +50,21 @@ fun KivraTheme(content: @Composable () -> Unit) {
     val state by produceState<FontState>(FontState.Loading, resolver) {
         value = loadKivraFont(resolver)
     }
+    // ライト / ダークはブラウザの設定に追従する (確定 UI 仕様)。取得できなければライト。
+    var dark by remember { mutableStateOf(prefersDarkScheme()) }
+    LaunchedEffect(Unit) {
+        addDarkSchemeListener { dark = it }
+    }
     when (val s = state) {
-        is FontState.Loading -> Box(modifier = Modifier.fillMaxSize().background(Color.White))
+        is FontState.Loading -> Box(
+            modifier = Modifier.fillMaxSize().background(if (dark) Color(0xFF121212) else Color.White),
+        )
         is FontState.Ready -> {
             val typography = s.family?.let { Typography().withFontFamily(it) } ?: Typography()
-            MaterialTheme(typography = typography) { content() }
+            MaterialTheme(
+                typography = typography,
+                colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
+            ) { content() }
         }
     }
 }

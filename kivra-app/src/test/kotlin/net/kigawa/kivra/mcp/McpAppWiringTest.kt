@@ -26,6 +26,7 @@ class McpAppWiringTest {
             val allowedWhileOff = setOf(
                 McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_TASK_READ_ENABLED, McpSettings.ENV_TASK_STOP_ENABLED, McpSettings.ENV_TASK_SUBMIT_ENABLED, McpSettings.ENV_TASK_TEXT_ENABLED,
                 McpSettings.ENV_HIERARCHY_ENABLED, McpSettings.ENV_HIERARCHY_TEXT_ENABLED,
+                McpSettings.ENV_PLAN_ENABLED, McpSettings.ENV_PLAN_TEXT_ENABLED,
             )
             if ((key.startsWith("KIVRA_MCP_") || key == McpSettings.ENV_AGENT_ROLE) && key !in allowedWhileOff) {
                 throw AssertionError("an MCP variable was read while the endpoint is off")

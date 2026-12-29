@@ -73,8 +73,15 @@ import net.kigawa.kivra.routes.configureTaskRequestRoutes
 import net.kigawa.kivra.routes.configureHierarchyBudgetRoutes
 import net.kigawa.kivra.routes.configureHierarchyCommsRoutes
 import net.kigawa.kivra.routes.configureHierarchyRoutes
+import net.kigawa.kivra.routes.configureHierarchyEventRoutes
 import net.kigawa.kivra.routes.configureHierarchyRunRoutes
 import net.kigawa.kivra.routes.configurePlanRoutes
+import net.kigawa.kivra.routes.OperationContextService
+import net.kigawa.kivra.routes.configureOperationContextRoutes
+import net.kigawa.kivra.routes.OperationAuditPlugin
+import net.kigawa.kivra.db.DbUserActivityMemberStore
+import net.kigawa.kivra.db.DbOperationModeGrantStore
+import net.kigawa.kivra.db.DbOperationAuditStore
 import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
 import net.kigawa.kivra.routes.configureUiRoutes
@@ -112,6 +119,7 @@ import net.kigawa.kivra.selfdev.memory.SuppressShadowSettings
 import net.kigawa.kivra.mcp.McpSettings
 // McpGoalDeps and McpGoalSubmitDeps removed in V40
 import net.kigawa.kivra.mcp.McpHierarchyDeps
+import net.kigawa.kivra.mcp.McpPlanDeps
 import net.kigawa.kivra.mcp.McpTokenAuth
 import net.kigawa.kivra.mcp.buildMcpRouteDeps
 import net.kigawa.kivra.mcp.registerMcpRoutes
@@ -398,7 +406,28 @@ internal fun Application.appModule(env: Map<String, String>) {
         net.kigawa.kivra.db.DbTaskRunStore(database, java.time.Clock.systemUTC()),
         net.kigawa.kivra.db.DbArtifactStore(database),
     )
-    // 失効で権限を失った Task の実行中 Run は CANCELLED で閉じる (§19 権限失効の実行中 Run への反映)。
+    // exkes 停止連携の呼び出し側 (仕様判断 #6)。KIVRA_EXKES_BASE_URL があるときは実アダプタで
+    // 実行者へ停止要求・停止確認を行う。未設定は RunStopPort.None (未連携): 状態遷移 (CANCELLING) のみ。
+    val hierarchyExkesUrl = env["KIVRA_EXKES_BASE_URL"]?.trim()?.takeIf { it.isNotEmpty() }
+    val hierarchyRunStopPort: net.kigawa.kivra.core.hierarchy.RunStopPort = if (hierarchyExkesUrl != null) {
+        net.kigawa.kivra.hierarchy.ExkesRunStopPort(
+            net.kigawa.kivra.exkes.ExkesAdapter(
+                client = io.ktor.client.HttpClient(),
+                config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = hierarchyExkesUrl),
+            ),
+        )
+    } else {
+        net.kigawa.kivra.core.hierarchy.RunStopPort.None
+    }
+    // 停止失敗は warn ログに加えて hierarchy Message (Task から親 Task / 所属 Order へ NOTIFY) で通知する。
+    val hierarchyRunStops = net.kigawa.kivra.hierarchy.HierarchyRunStopService(
+        hierarchyRunManager,
+        port = hierarchyRunStopPort,
+        notifier = net.kigawa.kivra.hierarchy.HierarchyMessageStopNotifier(
+            hierarchyMessages, hierarchyActivities, hierarchyOrders, hierarchyTasks,
+        ),
+    )
+    // 失効で権限を失った Task の実行中 Run は停止要求で CANCELLED にせず CANCELLING にする (§19 権限失効の実行中 Run への反映)。
     val hierarchyRevocations = net.kigawa.kivra.core.hierarchy.RevocationService(
         hierarchyPermissions, hierarchyActivities, hierarchyOrders, hierarchyTasks, hierarchyRunManager,
     )
@@ -425,6 +454,7 @@ internal fun Application.appModule(env: Map<String, String>) {
         projects = planProjects,
         newProjectId = { net.kigawa.kivra.db.Ulid.generate(java.time.Clock.systemUTC()) },
         messages = net.kigawa.kivra.db.DbPlanMessageStore(database),
+        activities = hierarchyActivities,
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
@@ -453,12 +483,19 @@ internal fun Application.appModule(env: Map<String, String>) {
             hierarchyPermissions,
             hierarchyRevocations,
             hierarchyGrants,
+            runStops = hierarchyRunStops,
             textEnabled = mcpSettings.hierarchyTextEnabled,
             projectExists = { projectRepo.get(it) != null },
             controller = hierarchyOperationController,
         ) else null,
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
+        plans = if (mcpSettings.planEnabled) McpPlanDeps(
+            planManager,
+            planProjects,
+            hierarchyActivities,
+            textEnabled = mcpSettings.planTextEnabled,
+        ) else null,
     )
     // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
     val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(
@@ -853,6 +890,17 @@ internal fun Application.appModule(env: Map<String, String>) {
         }
     }
 
+    // V87: 操作コンテキスト (通常は User Activity として、特権は短期付与で) と監査記録。
+    val operationContextService = net.kigawa.kivra.routes.OperationContextService(
+        hierarchyActivities,
+        hierarchyOrders,
+        hierarchyTasks,
+        DbUserActivityMemberStore(database),
+        DbOperationModeGrantStore(database),
+        DbOperationAuditStore(database),
+        planProjects = planProjects,
+    )
+
     val agentParts = agentApiSettings.auth?.let { auth ->
         AgentApiDeps(
             checkNotNull(codingService),
@@ -875,6 +923,7 @@ internal fun Application.appModule(env: Map<String, String>) {
     }
 
     install(ContentNegotiation) { json() }
+    install(OperationAuditPlugin)
     install(SSE)
     install(Authentication)
 
@@ -895,9 +944,9 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureDevTaskSubmitRoutes()
         }
         if (taskApiIdentityWithSession != null) {
-            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo, prReviews = prReviewStore)
-            configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo)
-            configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard)
+            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo, operationContextService, prReviews = prReviewStore)
+            configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo, operationContextService)
+            configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard, operationContextService)
             configureHierarchyRoutes(
                 hierarchyActivityManager,
                 hierarchyOrderManager,
@@ -911,12 +960,20 @@ internal fun Application.appModule(env: Map<String, String>) {
                 grants = hierarchyGrants,
                 taskRuns = hierarchyRunManager,
                 controller = hierarchyOperationController,
+                stops = hierarchyRunStops,
+                operations = operationContextService,
+            )
+            configureHierarchyEventRoutes(
+                taskApiIdentityWithSession,
+                permissionGuard,
             )
             configureHierarchyRunRoutes(
                 hierarchyTasks,
                 hierarchyRunManager,
                 taskApiIdentityWithSession,
                 permissionGuard,
+                hierarchyRunStops,
+                operations = operationContextService,
             )
             configurePlanRoutes(
                 planManager,
@@ -924,11 +981,15 @@ internal fun Application.appModule(env: Map<String, String>) {
                 hierarchyActivities,
                 taskApiIdentityWithSession,
                 permissionGuard,
+                operations = operationContextService,
             )
             configureHierarchyBudgetRoutes(
                 hierarchyBudgets,
                 taskApiIdentityWithSession,
                 permissionGuard,
+                orders = hierarchyOrders,
+                tasks = hierarchyTasks,
+                operations = operationContextService,
             )
             configureHierarchyCommsRoutes(
                 hierarchyActivities,
@@ -940,7 +1001,9 @@ internal fun Application.appModule(env: Map<String, String>) {
                 taskApiIdentityWithSession,
                 permissionGuard,
                 controller = hierarchyOperationController,
+                operations = operationContextService,
             )
+            configureOperationContextRoutes(operationContextService, taskApiIdentityWithSession, permissionGuard)
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,
                 backfill = ProjectBackfillRepository(database),
@@ -952,25 +1015,28 @@ internal fun Application.appModule(env: Map<String, String>) {
                 chatReply = projectChatReply,
                 chatTools = projectChatTools,
                 claudeAccounts = claudeAccountCatalog,
+                operations = operationContextService,
             )
             configureClaudeAccountRoutes(claudeAccountRepo, claudeAccountCatalog, taskApiIdentityWithSession, permissionGuard)
             // The UI calls the Task API, so it is served only when the Task API is enabled.
             configureUiRoutes()
             configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
-            configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
-            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo, prReviews = prReviewStore)
-            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes)
-            if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes)
-            if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes)
-            executionDeps?.let { configureRunExecutionRoutes(it.withGuard(permissionGuard)) }
+            configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard, operationContextService)
+            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo, operationContextService, prReviews = prReviewStore)
+            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes, operationContextService)
+            if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes, operationContextService)
+            if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes, operationContextService)
+            executionDeps?.let { configureRunExecutionRoutes(it.withGuard(permissionGuard, operationContextService)) }
         }
-        if (selfDevParts != null) configureSelfDevRoutes(selfDevParts.routes.withGuard(permissionGuard))
+        if (selfDevParts != null) configureSelfDevRoutes(selfDevParts.routes.withGuard(permissionGuard, operationContextService))
         registerMcpRoutes(mcpDeps)
         if (agentParts != null) configureAgentApiRoutes(agentParts)
         configureObservabilityRoutes(metrics, config.metrics)
         // OIDC login session routes (login/logout/callback)
         if (oidcSessionSettings != null && sessionStore != null) {
-            configureOidcSessionRoutes(oidcSessionSettings, sessionStore)
+            configureOidcSessionRoutes(oidcSessionSettings, sessionStore) { principal ->
+                operationContextService.revokeAllPrivileged(principal)
+            }
         }
     }
 }

@@ -9,8 +9,15 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import net.kigawa.kivra.core.hierarchy.Activity
 import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
 import net.kigawa.kivra.core.hierarchy.Decision
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.InMemoryActivityStore
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Refusal
 
@@ -22,6 +29,7 @@ class PlanManagerTest {
     private val revisions = InMemoryPlanRevisionStore()
     private val projects = InMemoryProjectStore()
     private var seq = 0
+    private val activities = InMemoryActivityStore()
     private val manager = PlanManager(
         plans, planners, invitations, revisions, projects, clock,
         newPlanId = { "plan-${++seq}" },
@@ -30,6 +38,7 @@ class PlanManagerTest {
         newRevisionId = { "rev-${++seq}" },
         newProjectRevisionId = { "prev-${++seq}" },
         newProjectId = { newUlid(clock.instant()) },
+        activities = activities,
     )
 
     private val creator = ActivityId("act-creator")
@@ -50,13 +59,47 @@ class PlanManagerTest {
         return manager.plannersOf(planId).first { it.activityId == activity }
     }
 
-    private fun definition(name: String = "SSO Platform", parent: ProjectId? = null) = ProjectDefinition(
+    private fun definition(
+        name: String = "SSO Platform",
+        parent: ProjectId? = null,
+        parentActivity: ActivityId? = null,
+    ) = ProjectDefinition(
         name = name,
         description = "統合認証",
         parentProjectId = parent,
+        parentActivityId = parentActivity,
         requirements = listOf(Requirement("OIDC")),
         completionCriteria = listOf("ログインできる"),
     )
+
+    @Test
+    fun `parent activity is validated and carried to the created project`() {
+        activities.put(
+            Activity(
+                id = creator, parentId = null, type = ActivityType.AI, name = "creator", description = "",
+                operation = OperationDefinition(kind = "noop"),
+                domainBindPerms = setOf(DomainBindPerm(emptySet())),
+                scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+                revision = 0, status = ActivityStatus.ACTIVE,
+            ),
+        )
+        val plan = createPlan()
+        val planner = inviteAndJoin(plan.id, backend)
+        // 存在しない親 Activity は拒否する (fail-closed)。
+        assertEquals(
+            PlanRevisionResult.Refused(Refusal.NOT_FOUND),
+            manager.addRevision(plan.id, planner.id, definition(parentActivity = ActivityId("no-such")), "x"),
+        )
+        assertIs<PlanRevisionResult.Created>(
+            manager.addRevision(plan.id, planner.id, definition(parentActivity = creator), "初版"),
+        )
+        assertEquals(Decision.Allowed, manager.openReview(plan.id))
+        val active = assertNotNull(manager.get(plan.id)?.activeRevisionId)
+        assertEquals(Decision.Allowed, manager.finalize(plan.id, active))
+        val applied = assertIs<PlanApplyResult.Applied>(manager.apply(plan.id))
+        assertEquals(creator, applied.project.parentActivityId)
+        assertEquals(creator, projects.get(applied.project.id)?.parentActivityId)
+    }
 
     @Test
     fun `create plan has no parent and starts CREATED`() {

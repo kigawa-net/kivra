@@ -27,6 +27,9 @@ interface BindingStore {
 class PermissionManager(private val bindings: BindingStore) {
     fun bindingsFor(target: EntityRef): List<PermissionBinding> = bindings.byTarget(target)
 
+    /** このエンティティが付与元になっている割り当て (委譲先の確認用、docs/design/19 §4.4)。 */
+    fun bindingsGrantedBy(granter: EntityRef): List<PermissionBinding> = bindings.grantedBy(granter)
+
     /**
      * §7.3 の範囲検証を通過した割り当てを記録する。範囲超過は拒否し、何も記録しない。
      */
@@ -72,6 +75,29 @@ class PermissionManager(private val bindings: BindingStore) {
             }
         }
         return removed
+    }
+
+    /**
+     * [revokeDetailed] と同じ走査で、消される割り当ての一覧を変更せずに返す (失効影響のプレビュー)。
+     * 呼び出し側の表示用。実際の失効は [revokeDetailed] / [RevocationService.revoke] が行う。
+     */
+    fun revokeImpact(granterRef: EntityRef, targetRef: EntityRef): List<PermissionBinding> {
+        val matched = mutableListOf<PermissionBinding>()
+        val queue = ArrayDeque<Pair<EntityRef, EntityRef>>()
+        queue.add(granterRef to targetRef)
+        val visited = mutableSetOf<Pair<EntityRef, EntityRef>>()
+        while (queue.isNotEmpty()) {
+            val (g, t) = queue.removeFirst()
+            if (!visited.add(g to t)) continue
+            for (b in bindings.byTarget(t).filter { it.granter == g }) {
+                if (b.id == null) continue
+                matched.add(b)
+            }
+            for (b in bindings.grantedBy(t)) {
+                queue.add(t to b.target)
+            }
+        }
+        return matched
     }
 
     /**

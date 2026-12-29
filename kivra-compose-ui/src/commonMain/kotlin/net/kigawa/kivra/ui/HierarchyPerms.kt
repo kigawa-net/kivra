@@ -42,3 +42,10 @@ fun parsePermLines(text: String): Pair<List<ApiHierarchyPerm>, String?> {
     }
     return Pair(perms, null)
 }
+
+/** 権限集合の表示 (resource:actions [constraints])。割当記録の対象リソースと制約の確認用。 */
+fun bindingPermsText(perms: List<ApiHierarchyPerm>): String =
+    perms.joinToString(" / ") { p ->
+        "${p.resource}:${p.actions.joinToString("+")}" +
+            (if (p.constraints.isNotEmpty()) " [${p.constraints.joinToString(",")}]" else "")
+    }

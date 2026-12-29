@@ -129,6 +129,7 @@ class RolesCoverageArchitectureTest {
         "POST /api/projects/{projectId}/requests/{id}/reject" to Permission.REQUEST_DECIDE,
         "POST /api/projects/{projectId}/requests/{id}/cancel" to Permission.REQUEST_SUBMIT,
         // The hierarchy (Activity / Order / Task) reads and creations: reads are READ, creations are operator-only (ORDER_MANAGE).
+        "GET /api/hierarchy/events" to Permission.READ,
         "GET /api/hierarchy/activities" to Permission.READ,
         "POST /api/hierarchy/activities" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/activities/{id}" to Permission.READ,
@@ -151,6 +152,7 @@ class RolesCoverageArchitectureTest {
         "GET /api/hierarchy/activities/{id}/bindings" to Permission.READ,
         "GET /api/hierarchy/orders/{id}/bindings" to Permission.READ,
         "GET /api/hierarchy/tasks/{id}/bindings" to Permission.READ,
+        "GET /api/hierarchy/bindings/impact" to Permission.READ,
         "DELETE /api/hierarchy/bindings" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/activities/{id}/budgets" to Permission.READ,
         "POST /api/hierarchy/activities/{id}/budgets" to Permission.ORDER_MANAGE,
@@ -162,6 +164,8 @@ class RolesCoverageArchitectureTest {
         "DELETE /api/hierarchy/reservations/{id}" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/reservations/{id}/settle" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/activities/{id}/costs" to Permission.READ,
+        "GET /api/hierarchy/orders/{id}/costs" to Permission.READ,
+        "GET /api/hierarchy/tasks/{id}/costs" to Permission.READ,
         "GET /api/hierarchy/activities/{id}/budget-requests" to Permission.READ,
         "POST /api/hierarchy/activities/{id}/budget-requests" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/budget-requests/{id}/decide" to Permission.ORDER_MANAGE,
@@ -191,6 +195,13 @@ class RolesCoverageArchitectureTest {
         "POST /api/hierarchy/runs/{id}/finish" to Permission.ORDER_MANAGE,
         "POST /api/hierarchy/runs/{id}/artifacts" to Permission.ORDER_MANAGE,
         "GET /api/hierarchy/runs/{id}/artifacts" to Permission.READ,
+        // 操作コンテキスト (V87): 通常モードの User Activity 選択、特権モードの開始、User Activity への対応付け。
+        "GET /api/operation-context/user-activities" to Permission.READ,
+        "GET /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "POST /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "DELETE /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "DELETE /api/operation-context/activities/{id}/members/{memberRef}" to Permission.ASSIGNEE_MANAGE,
+        "POST /api/operation-context/privileged/start" to Permission.PRIVILEGED_MODE,
         // Plan / Planner / Project (V84, docs/design/20-plan-project.md). Plan の確定と適用は別の操作 (§12)。
         "POST /api/plans" to Permission.ORDER_MANAGE,
         "GET /api/plans" to Permission.READ,
@@ -240,6 +251,8 @@ class RolesCoverageArchitectureTest {
         )) put(r, "AGENT")
         // /me tells every authenticated operator what the UI may show (role and permissions, no identifier). It must answer with no role too.
         put("GET /api/selfdev/me", "ME")
+        // 特権モードの終了は本人の認証だけで行える (権限を失った後でも自分の付与を失効できる)。
+        put("POST /api/operation-context/privileged/stop", "OPERATION CONTEXT STOP")
         // OIDC session routes (login, callback, logout, and /me) are handled by cookie-based session auth, not role permissions.
         for (r in listOf("GET /api/auth/login", "GET /api/auth/callback", "POST /api/auth/logout", "GET /api/auth/me")) put(r, "OIDC SESSION")
         // The ai-scheduler callback authenticates with its own shared secret, not member auth (no auth in ai-scheduler Phase 1).
@@ -384,6 +397,23 @@ class RolesCoverageArchitectureTest {
         "kivra_hierarchy_message_pending" to Permission.READ,
         "kivra_hierarchy_message_redeliver" to Permission.ORDER_MANAGE,
         "kivra_hierarchy_activity_execute" to Permission.ORDER_MANAGE,
+        "kivra_plan_list" to Permission.READ,
+        "kivra_plan_get" to Permission.READ,
+        "kivra_plan_planners" to Permission.READ,
+        "kivra_plan_invitations" to Permission.READ,
+        "kivra_plan_revisions" to Permission.READ,
+        "kivra_plan_create" to Permission.ORDER_MANAGE,
+        "kivra_plan_invite" to Permission.ORDER_MANAGE,
+        "kivra_plan_invitation_accept" to Permission.ORDER_MANAGE,
+        "kivra_plan_invitation_decline" to Permission.ORDER_MANAGE,
+        "kivra_plan_invitation_revoke" to Permission.ORDER_MANAGE,
+        "kivra_plan_planner_leave" to Permission.ORDER_MANAGE,
+        "kivra_plan_planner_remove" to Permission.ORDER_MANAGE,
+        "kivra_plan_revision_add" to Permission.ORDER_MANAGE,
+        "kivra_plan_review" to Permission.ORDER_MANAGE,
+        "kivra_plan_finalize" to Permission.ORDER_MANAGE,
+        "kivra_plan_apply" to Permission.ORDER_MANAGE,
+        "kivra_plan_status" to Permission.ORDER_MANAGE,
         // "kivra_goal_stop" to Permission.GOAL_STOP,
         // "kivra_goal_submit" to Permission.GOAL_WRITE,
     )
@@ -439,12 +469,16 @@ class RolesCoverageArchitectureTest {
         "routes/TaskRequestRoutes.kt" to 6,
         // The eleven hierarchy communication handlers each resolve the Task API identity once.
         "routes/HierarchyCommsRoutes.kt" to 11,
-        // The thirty-one hierarchy handlers each resolve the Task API identity once.
-        "routes/HierarchyRoutes.kt" to 31,
+        // The thirty-two hierarchy handlers each resolve the Task API identity once.
+        "routes/HierarchyRoutes.kt" to 32,
+        // Hierarchy の変更通知 (SSE) は接続時に 1 回だけ認証する。
+        "routes/HierarchyEventRoutes.kt" to 1,
+        // Operation context (V87): seven handlers each resolve the Task API identity once (members list/remove by ref added).
+        "routes/OperationContextRoutes.kt" to 7,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.
-        "routes/HierarchyBudgetRoutes.kt" to 14,
+        "routes/HierarchyBudgetRoutes.kt" to 16,
         "routes/OperationApiRoutes.kt" to 1,
         // Issue #387: the Project API now resolves the caller's Task API identity once per handler.
         "routes/ProjectRoutes.kt" to 1,

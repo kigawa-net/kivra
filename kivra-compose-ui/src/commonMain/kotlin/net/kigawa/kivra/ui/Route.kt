@@ -105,8 +105,29 @@ sealed interface Route {
         override val nav: NavDestination? get() = NavDestination.Activities
     }
 
+    /**
+     * Hierarchy Run の詳細。`#/activities/<activityId>/orders/<orderId>/tasks/<taskId>/runs/<runId>`。
+     * 状態 (CANCELLING を含む)・成果物・停止/終了の操作をこの画面に集める。
+     */
+    data class HierarchyRunDetail(
+        val activityId: String,
+        val orderId: String,
+        val taskId: String,
+        val runId: String,
+    ) : Route {
+        override val nav: NavDestination? get() = NavDestination.Activities
+    }
+
     /** 計画の作成 (`#/plans/new`)。Plan は Project の下に置かない (docs/design/20 §1)。 */
     data object PlanNew : Route {
+        override val nav: NavDestination? get() = NavDestination.Plans
+    }
+
+    /**
+     * 既存 Project からの再計画 (`#/plans/replan/<projectId>`)。
+     * 作成フォームを REPLAN で開き、対象 Project を選んだ状態にする (確定 UI 仕様)。
+     */
+    data class PlanReplan(val projectId: String) : Route {
         override val nav: NavDestination? get() = NavDestination.Plans
     }
 
@@ -183,6 +204,11 @@ fun parseRoute(hash: String): Route {
             if (planId.isNullOrBlank() || revisionId.isNullOrBlank()) return Route.Invalid(hash)
             return Route.PlanRevision(planId, revisionId)
         }
+        if (segments.size == 3 && segments[1] == "replan") {
+            val projectId = percentDecode(segments[2])
+            if (projectId.isNullOrBlank()) return Route.Invalid(hash)
+            return Route.PlanReplan(projectId)
+        }
         return Route.Invalid(hash)
     }
     // 招待の応答 (`#/invitations/<invitationId>`)。
@@ -238,6 +264,13 @@ private fun globalDetailRoute(kind: String, id: String, rest: List<String>): Rou
         percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { orderId ->
             percentDecode(rest[3])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyTaskDetail(id, orderId, it) }
         }
+    // Hierarchy Run 詳細: `#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>`。
+    rest.size == 6 && rest[0] == "orders" && rest[2] == "tasks" && rest[4] == "runs" && kind == "activities" ->
+        percentDecode(rest[1])?.takeIf { it.isNotEmpty() }?.let { orderId ->
+            percentDecode(rest[3])?.takeIf { it.isNotEmpty() }?.let { taskId ->
+                percentDecode(rest[5])?.takeIf { it.isNotEmpty() }?.let { Route.HierarchyRunDetail(id, orderId, taskId, it) }
+            }
+        }
     else -> null
 }
 
@@ -275,7 +308,10 @@ fun Route.toHash(): String = when (this) {
     is Route.HierarchyOrderDetail -> "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}"
     is Route.HierarchyTaskDetail ->
         "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}"
+    is Route.HierarchyRunDetail ->
+        "#/activities/${percentEncode(activityId)}/orders/${percentEncode(orderId)}/tasks/${percentEncode(taskId)}/runs/${percentEncode(runId)}"
     is Route.PlanNew -> "#/plans/new"
+    is Route.PlanReplan -> "#/plans/replan/${percentEncode(projectId)}"
     is Route.PlanDetail -> "#/plans/${percentEncode(planId)}"
     is Route.PlanRevision ->
         "#/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}"
@@ -393,6 +429,14 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
             Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
             Crumb(taskId, null),
         )
+        is Route.HierarchyRunDetail -> listOf(
+            Crumb("全体", null),
+            Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
+            Crumb(activityId, Route.ActivityDetail(activityId)),
+            Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
+            Crumb(taskId, Route.HierarchyTaskDetail(activityId, orderId, taskId)),
+            Crumb(runId, null),
+        )
         is Route.HierarchyModificationDetail -> listOf(
             Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
@@ -401,6 +445,10 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
         is Route.PlanNew -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
             Crumb("作成", null),
+        )
+        is Route.PlanReplan -> listOf(
+            Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
+            Crumb("再計画", null),
         )
         is Route.PlanDetail -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),

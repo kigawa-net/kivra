@@ -80,11 +80,13 @@ import net.kigawa.kivra.core.hierarchy.TaskRunStatus
 import net.kigawa.kivra.core.hierarchy.TaskRunStore
 import net.kigawa.kivra.core.hierarchy.TaskStatus
 import net.kigawa.kivra.core.hierarchy.TaskStore
+import net.kigawa.kivra.hierarchy.HierarchyChangeHub
 import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
@@ -107,6 +109,16 @@ private data class ExecPermJson(
 )
 
 private val hierarchyJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * 書き込みの後で変更を通知する (docs/design/19 §6.4 の SSE 更新通知)。
+ * 読み取りは [transaction] のまま。UI は通知を受けると該当画面を読み直し、ポーリングは予備として残る。
+ */
+private fun <T> writeTransaction(database: Database, body: Transaction.() -> T): T {
+    val result = transaction(database) { body() }
+    HierarchyChangeHub.publish()
+    return result
+}
 
 private fun ExecPerm.toJson() = ExecPermJson(resource.value, actions, constraints)
 private fun ExecPermJson.toModel() = ExecPerm(ResourceRef(resource), actions, constraints)
@@ -265,7 +277,7 @@ class DbActivityStore(private val database: Database, private val clock: Clock) 
             .map { it.toActivity() }
     }
 
-    override fun put(activity: Activity): Unit = transaction(database) {
+    override fun put(activity: Activity): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyActivitiesTable.update({ HierarchyActivitiesTable.id eq activity.id.value }) {
             it[parentId] = activity.parentId?.value
@@ -303,7 +315,7 @@ class DbActivityStore(private val database: Database, private val clock: Clock) 
         }
     }
 
-    override fun remove(id: ActivityId): Boolean = transaction(database) {
+    override fun remove(id: ActivityId): Boolean = writeTransaction(database) {
         HierarchyActivitiesTable.deleteWhere { HierarchyActivitiesTable.id eq id.value } > 0
     }
 }
@@ -334,7 +346,7 @@ class DbOrderStore(private val database: Database, private val clock: Clock) : O
             .map { it.toOrder() }
     }
 
-    override fun put(order: Order): Unit = transaction(database) {
+    override fun put(order: Order): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyOrdersTable.update({ HierarchyOrdersTable.id eq order.id.value }) {
             it[activityId] = order.activityId.value
@@ -366,7 +378,7 @@ class DbOrderStore(private val database: Database, private val clock: Clock) : O
         }
     }
 
-    override fun remove(id: OrderId): Boolean = transaction(database) {
+    override fun remove(id: OrderId): Boolean = writeTransaction(database) {
         HierarchyOrdersTable.deleteWhere { HierarchyOrdersTable.id eq id.value } > 0
     }
 }
@@ -391,7 +403,7 @@ class DbTaskStore(private val database: Database, private val clock: Clock) : Ta
         HierarchyTasksTable.selectAll().map { it.toTask() }
     }
 
-    override fun put(task: Task): Unit = transaction(database) {
+    override fun put(task: Task): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyTasksTable.update({ HierarchyTasksTable.id eq task.id.value }) {
             it[orderId] = task.orderId.value
@@ -419,7 +431,7 @@ class DbTaskStore(private val database: Database, private val clock: Clock) : Ta
         }
     }
 
-    override fun remove(id: TaskId): Boolean = transaction(database) {
+    override fun remove(id: TaskId): Boolean = writeTransaction(database) {
         HierarchyTasksTable.deleteWhere { HierarchyTasksTable.id eq id.value } > 0
     }
 }
@@ -431,7 +443,7 @@ class DbMessageStore(private val database: Database, private val clock: Clock) :
             .firstOrNull()?.toMessage()
     }
 
-    override fun put(message: Message): Unit = transaction(database) {
+    override fun put(message: Message): Unit = writeTransaction(database) {
         HierarchyMessagesTable.insert {
             it[id] = message.id.value
             it[senderKind] = entityKind(message.sender)
@@ -489,7 +501,7 @@ class DbModificationStore(private val database: Database, private val clock: Clo
         HierarchyModificationRequestsTable.selectAll().map { it.toModificationRequest() }
     }
 
-    override fun put(request: ModificationRequest): Unit = transaction(database) {
+    override fun put(request: ModificationRequest): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyModificationRequestsTable.update({ HierarchyModificationRequestsTable.id eq request.id.value }) {
             it[status] = request.status.name
@@ -525,7 +537,7 @@ private fun ResultRow.toPermissionBinding() = PermissionBinding(
     perms = execPermsFromJson(this[HierarchyPermissionBindingsTable.execPerms]),
 )
 
-class DbBindingStore(private val database: Database, private val clock: Clock) : BindingStore {    override fun record(binding: PermissionBinding): PermissionBinding = transaction(database) {
+class DbBindingStore(private val database: Database, private val clock: Clock) : BindingStore {    override fun record(binding: PermissionBinding): PermissionBinding = writeTransaction(database) {
         val id = HierarchyPermissionBindingsTable.insert {
             it[granterKind] = entityKind(binding.granter)
             it[granterId] = entityId(binding.granter)
@@ -538,7 +550,7 @@ class DbBindingStore(private val database: Database, private val clock: Clock) :
         binding.copy(id = BindingId(id))
     }
 
-    override fun remove(id: BindingId): Boolean = transaction(database) {
+    override fun remove(id: BindingId): Boolean = writeTransaction(database) {
         HierarchyPermissionBindingsTable.deleteWhere { HierarchyPermissionBindingsTable.id eq id.value } > 0
     }
 
@@ -578,7 +590,7 @@ class DbTaskRunStore(private val database: Database, private val clock: Clock) :
             .map { it.toTaskRun() }
     }
 
-    override fun put(run: TaskRun): Unit = transaction(database) {
+    override fun put(run: TaskRun): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyTaskRunsTable.update({ HierarchyTaskRunsTable.id eq run.id.value }) {
             it[status] = run.status.name
@@ -607,7 +619,7 @@ class DbArtifactStore(private val database: Database) : ArtifactStore {
             .map { it.toArtifact() }
     }
 
-    override fun put(artifact: Artifact): Unit = transaction(database) {
+    override fun put(artifact: Artifact): Unit = writeTransaction(database) {
         val updated = HierarchyArtifactsTable.update({ HierarchyArtifactsTable.id eq artifact.id.value }) {
             it[name] = artifact.name
         }
@@ -623,7 +635,7 @@ class DbArtifactStore(private val database: Database) : ArtifactStore {
 }
 
 class DbOrderDependencyStore(private val database: Database, private val clock: Clock) : OrderDependencyStore {
-    override fun add(dependency: OrderDependency): Boolean = transaction(database) {
+    override fun add(dependency: OrderDependency): Boolean = writeTransaction(database) {
         try {
             HierarchyOrderDependenciesTable.insert {
                 it[orderId] = dependency.orderId.value
@@ -636,7 +648,7 @@ class DbOrderDependencyStore(private val database: Database, private val clock: 
         }
     }
 
-    override fun remove(orderId: OrderId, dependsOnId: OrderId): Boolean = transaction(database) {
+    override fun remove(orderId: OrderId, dependsOnId: OrderId): Boolean = writeTransaction(database) {
         HierarchyOrderDependenciesTable.deleteWhere {
             (HierarchyOrderDependenciesTable.orderId eq orderId.value) and
                 (HierarchyOrderDependenciesTable.dependsOnId eq dependsOnId.value)
@@ -657,7 +669,7 @@ class DbOrderDependencyStore(private val database: Database, private val clock: 
 }
 
 class DbTaskDependencyStore(private val database: Database, private val clock: Clock) : TaskDependencyStore {
-    override fun add(dependency: TaskDependency): Boolean = transaction(database) {
+    override fun add(dependency: TaskDependency): Boolean = writeTransaction(database) {
         try {
             HierarchyTaskDependenciesTable.insert {
                 it[taskId] = dependency.taskId.value
@@ -670,7 +682,7 @@ class DbTaskDependencyStore(private val database: Database, private val clock: C
         }
     }
 
-    override fun remove(taskId: TaskId, dependsOnId: TaskId): Boolean = transaction(database) {
+    override fun remove(taskId: TaskId, dependsOnId: TaskId): Boolean = writeTransaction(database) {
         HierarchyTaskDependenciesTable.deleteWhere {
             (HierarchyTaskDependenciesTable.taskId eq taskId.value) and
                 (HierarchyTaskDependenciesTable.dependsOnId eq dependsOnId.value)
@@ -706,7 +718,7 @@ class DbMessageDeliveryStore(private val database: Database, private val clock: 
             .map { it.toMessageDelivery() }
     }
 
-    override fun put(delivery: MessageDelivery): Unit = transaction(database) {
+    override fun put(delivery: MessageDelivery): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyMessageDeliveriesTable.update({ HierarchyMessageDeliveriesTable.messageId eq delivery.messageId.value }) {
             it[recipientKind] = entityKind(delivery.recipient)
@@ -755,7 +767,7 @@ class DbModificationRevisionStore(private val database: Database, private val cl
         fromStatus: ModificationStatus,
         toStatus: ModificationStatus,
         at: Instant,
-    ): ModificationRevision = transaction(database) {
+    ): ModificationRevision = writeTransaction(database) {
         val seq = (HierarchyModificationRevisionsTable.selectAll()
             .where { HierarchyModificationRevisionsTable.requestId eq requestId.value }
             .maxOfOrNull { it[HierarchyModificationRevisionsTable.seq] } ?: -1) + 1
@@ -778,7 +790,7 @@ class DbCycleTaskLinkStore(private val database: Database) : CycleTaskLinkStore 
             .firstOrNull()?.get(HierarchyCycleTaskLinkTable.taskId)
     }
 
-    override fun put(currentOrderId: String, taskId: String): Unit = transaction(database) {
+    override fun put(currentOrderId: String, taskId: String): Unit = writeTransaction(database) {
         val updated = HierarchyCycleTaskLinkTable.update({ HierarchyCycleTaskLinkTable.currentOrderId eq currentOrderId }) {
             it[HierarchyCycleTaskLinkTable.taskId] = taskId
         }
@@ -806,7 +818,7 @@ class DbHierarchyBudgetStore(private val database: Database, private val clock: 
             .map { it.toBudget() }
     }
 
-    override fun put(budget: Budget): Unit = transaction(database) {
+    override fun put(budget: Budget): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyBudgetsTable.update({ HierarchyBudgetsTable.id eq budget.id.value }) {
             it[activityId] = budget.activityId.value
@@ -832,7 +844,7 @@ class DbHierarchyBudgetStore(private val database: Database, private val clock: 
         }
     }
 
-    override fun remove(id: BudgetId): Boolean = transaction(database) {
+    override fun remove(id: BudgetId): Boolean = writeTransaction(database) {
         HierarchyBudgetsTable.deleteWhere { HierarchyBudgetsTable.id eq id.value } > 0
     }
 
@@ -860,7 +872,7 @@ class DbHierarchyBudgetAllocationStore(private val database: Database, private v
             .map { it.toAllocation() }
     }
 
-    override fun put(allocation: BudgetAllocation): Unit = transaction(database) {
+    override fun put(allocation: BudgetAllocation): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyBudgetAllocationsTable.update({ HierarchyBudgetAllocationsTable.id eq allocation.id.value }) {
             it[parentActivityId] = allocation.parentActivityId.value
@@ -882,7 +894,7 @@ class DbHierarchyBudgetAllocationStore(private val database: Database, private v
         }
     }
 
-    override fun remove(id: AllocationId): Boolean = transaction(database) {
+    override fun remove(id: AllocationId): Boolean = writeTransaction(database) {
         HierarchyBudgetAllocationsTable.deleteWhere { HierarchyBudgetAllocationsTable.id eq id.value } > 0
     }
 
@@ -913,7 +925,7 @@ class DbHierarchyBudgetReservationStore(private val database: Database, private 
             .map { it.toReservation() }
     }
 
-    override fun put(reservation: BudgetReservation): Unit = transaction(database) {
+    override fun put(reservation: BudgetReservation): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyBudgetReservationsTable.update({ HierarchyBudgetReservationsTable.id eq reservation.id.value }) {
             it[activityId] = reservation.activityId.value
@@ -937,7 +949,7 @@ class DbHierarchyBudgetReservationStore(private val database: Database, private 
         }
     }
 
-    override fun remove(id: ReservationId): Boolean = transaction(database) {
+    override fun remove(id: ReservationId): Boolean = writeTransaction(database) {
         HierarchyBudgetReservationsTable.deleteWhere { HierarchyBudgetReservationsTable.id eq id.value } > 0
     }
 
@@ -958,7 +970,16 @@ class DbHierarchyCostEntryStore(private val database: Database, private val cloc
             .map { it.toEntry() }
     }
 
-    override fun put(entry: CostEntry): Unit = transaction(database) {
+    override fun byExecutor(executor: EntityRef): List<CostEntry> = transaction(database) {
+        HierarchyCostEntriesTable.selectAll()
+            .where {
+                (HierarchyCostEntriesTable.executorKind eq entityKind(executor)) and
+                    (HierarchyCostEntriesTable.executorId eq entityId(executor))
+            }
+            .map { it.toEntry() }
+    }
+
+    override fun put(entry: CostEntry): Unit = writeTransaction(database) {
         HierarchyCostEntriesTable.insert {
             it[id] = entry.id.value
             it[activityId] = entry.activityId.value
@@ -995,7 +1016,7 @@ class DbHierarchyBudgetRequestStore(private val database: Database, private val 
             .map { it.toRequest() }
     }
 
-    override fun put(request: BudgetRequest): Unit = transaction(database) {
+    override fun put(request: BudgetRequest): Unit = writeTransaction(database) {
         val now = utcNow(clock)
         val updated = HierarchyBudgetRequestsTable.update({ HierarchyBudgetRequestsTable.id eq request.id.value }) {
             it[activityId] = request.activityId.value
@@ -1047,7 +1068,7 @@ class DbHierarchyBudgetRevisionStore(private val database: Database, private val
             }
     }
 
-    override fun append(budgetId: BudgetId, summary: String, at: java.time.Instant): BudgetRevision = transaction(database) {
+    override fun append(budgetId: BudgetId, summary: String, at: java.time.Instant): BudgetRevision = writeTransaction(database) {
         val seq = (HierarchyBudgetRevisionsTable.selectAll()
             .where { HierarchyBudgetRevisionsTable.budgetId eq budgetId.value }
             .maxOfOrNull { it[HierarchyBudgetRevisionsTable.seq] } ?: -1) + 1

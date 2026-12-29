@@ -54,6 +54,8 @@ internal data class OidcTokenResponse(
 internal fun Route.configureOidcSessionRoutes(
     settings: OidcSessionSettings,
     sessionStore: DbSessionStore,
+    /** ログアウト時の後始末 (V87 の特権モード失効など)。 */
+    onLogout: (String) -> Unit = {},
 ) {
     val authorizationEndpoint = "${settings.issuer.trimEnd('/')}/protocol/openid-connect/auth"
     val tokenEndpoint = "${settings.issuer.trimEnd('/')}/protocol/openid-connect/token"
@@ -116,7 +118,9 @@ internal fun Route.configureOidcSessionRoutes(
     post("/api/auth/logout") {
         val sessionId = call.request.cookies[settings.sessionCookieName]
         if (sessionId != null) {
+            val session = sessionStore.get(sessionId)
             sessionStore.delete(sessionId)
+            if (session != null) runCatching { onLogout(session.principal) }
         }
         val secureAttr = if (settings.cookieSecure) "Secure; " else ""
         call.response.header(HttpHeaders.SetCookie, "${settings.sessionCookieName}=; Path=/; Max-Age=0; HttpOnly; $secureAttr SameSite=Lax")

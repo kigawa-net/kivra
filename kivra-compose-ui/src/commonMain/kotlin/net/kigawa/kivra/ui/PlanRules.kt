@@ -1,5 +1,8 @@
 package net.kigawa.kivra.ui
 
+import net.kigawa.kivra.ui.api.ApiPlan
+import net.kigawa.kivra.ui.api.ApiPlanInvitation
+
 /**
  * Plan の画面の出し分け (docs/design/21 §2.3)。
  *
@@ -159,4 +162,16 @@ fun projectStatusLabel(status: String): String = when (status) {
     "CANCELLED" -> "中止"
     "ARCHIVED" -> "アーカイブ"
     else -> status
+}
+
+/**
+ * 計画一覧に Plan 行としてまだ出ていない PENDING 招待 (招待されただけで、まだ作成者でも Planner でもない Plan)。
+ * 通常モードの `GET /api/plans` は作成者/Planner の Plan だけを返すため、招待待ちは invitations 側から補って表示する
+ * (docs/design/21 §2.5)。同じ Plan への重複招待は 1 件にまとめる。
+ */
+fun unlistedPendingInvitations(invitations: List<ApiPlanInvitation>, plans: List<ApiPlan>): List<ApiPlanInvitation> {
+    val listed = plans.mapTo(HashSet()) { it.id }
+    return invitations
+        .filter { it.status == "PENDING" && it.planId !in listed }
+        .distinctBy { it.planId }
 }

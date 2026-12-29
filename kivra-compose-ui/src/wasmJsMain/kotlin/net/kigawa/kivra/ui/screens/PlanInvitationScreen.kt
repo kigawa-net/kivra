@@ -123,7 +123,7 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
         LoadedView(invitation) { inv ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    overviewRow("Plan", inv.planId)
+                    overviewRow("Plan", inv.planName?.takeIf { it.isNotBlank() }?.let { "$it (${inv.planId})" } ?: inv.planId)
                     overviewRow("招待された Activity", inv.activityId)
                     overviewRow("招待者", inv.invitedBy?.let { "${it.kind} ${it.id}" } ?: "—")
                     overviewRow("状態", invitationStatusLabel(inv.status))

@@ -62,6 +62,7 @@ class PlanRoutesTest {
             projects = projects,
             clock = clock,
             newProjectId = { Ulid.generate(clock) },
+            activities = activities,
         )
         for (id in listOf("act-creator", "act-backend", "act-security")) {
             activities.put(
@@ -133,7 +134,8 @@ class PlanRoutesTest {
                 setBody(
                     """
                     {"plannerId":"$plannerId","rationale":"初版","definition":{
-                      "name":"SSO Platform","description":"統合認証","requirements":[{"title":"OIDC"}],
+                      "name":"SSO Platform","description":"統合認証","parentActivityId":"act-creator",
+                      "requirements":[{"title":"OIDC"}],
                       "strategy":"段階移行","completionCriteria":["ログインできる"],"budgetMinor":4000000000
                     }}
                     """.trimIndent(),
@@ -190,6 +192,13 @@ class PlanRoutesTest {
             assertEquals("APPLIED", appliedPlanJson["status"]!!.jsonPrimitive.content)
             // 適用済みの Plan は、作られた Project を返す (UI の「作られた Project を開く」がこれを使う)。
             assertEquals(projectId, appliedPlanJson["appliedProjectId"]!!.jsonPrimitive.content)
+            val appliedProject = client.get("/api/plan-projects/$projectId") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(
+                "act-creator",
+                json.parseToJsonElement(appliedProject.bodyAsText()).jsonObject["parentActivityId"]!!.jsonPrimitive.content,
+            )
         }
     }
 

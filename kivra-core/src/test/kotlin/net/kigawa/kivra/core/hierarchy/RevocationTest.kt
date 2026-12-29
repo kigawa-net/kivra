@@ -84,5 +84,51 @@ class RevocationTest {
         val result = service.revoke(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b")))
         assertTrue(result.revoked.isEmpty())
         assertTrue(result.stripped.isEmpty())
+        assertTrue(service.preview(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b"))).revoked.isEmpty())
+    }
+
+    @Test
+    fun `preview reports cascade and running runs without mutating anything`() {
+        val activities = InMemoryActivityStore()
+        val orders = InMemoryOrderStore()
+        val tasks = InMemoryTaskStore()
+        activities.put(activity("a"))
+        activities.put(activity("b", parent = "a"))
+        val task = Task(
+            id = TaskId("t1"),
+            orderId = OrderId("o1"),
+            parentId = null,
+            title = "T",
+            description = "",
+            execPerms = setOf(read),
+            revision = 0,
+            status = TaskStatus.PENDING,
+        )
+        tasks.put(task)
+        val permissions = PermissionManager(InMemoryBindingStore())
+        val runMgr = TaskRunManager(tasks, InMemoryTaskRunStore(), InMemoryArtifactStore())
+        val service = RevocationService(permissions, activities, orders, tasks, runMgr)
+        val granter = holder(setOf(read, write, delete), setOf(read, write))
+        assertEquals(allowed(), permissions.grant(granter, EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b")), BindAssignment.ACTIVITY_TO_CHILD_DOMAIN, setOf(read, write)))
+        assertEquals(allowed(), permissions.grant(holder(setOf(read), setOf(read)), EntityRef.Activity(ActivityId("b")), EntityRef.Activity(ActivityId("missing")), BindAssignment.ACTIVITY_TO_CHILD_DOMAIN, setOf(read)))
+        assertEquals(allowed(), permissions.grant(holder(setOf(read), setOf(read)), EntityRef.Order(OrderId("o1")), EntityRef.Task(TaskId("t1")), BindAssignment.ORDER_TO_OWN_TASK_EXEC, setOf(read)))
+        val run = runMgr.start(TaskId("t1"))!!
+
+        val preview = service.preview(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b")))
+        assertEquals(2, preview.revoked.size, "a->b and the derived b->missing")
+        assertEquals(listOf(EntityRef.Activity(ActivityId("b"))), preview.stripped)
+        assertTrue(preview.stoppedRuns.isEmpty())
+        assertEquals(setOf(DomainBindPerm(setOf(read, write, delete))), activities.get(ActivityId("b"))!!.domainBindPerms, "preview leaves the entity untouched")
+
+        val taskPreview = service.preview(EntityRef.Order(OrderId("o1")), EntityRef.Task(TaskId("t1")))
+        assertEquals(1, taskPreview.revoked.size)
+        assertEquals(listOf(EntityRef.Task(TaskId("t1"))), taskPreview.stripped)
+        assertEquals(listOf(run.id), taskPreview.stoppedRuns)
+        assertEquals(setOf(read), tasks.get(TaskId("t1"))!!.execPerms, "preview does not strip")
+        assertEquals(TaskRunStatus.RUNNING, runMgr.get(run.id)!!.status, "preview does not move the run")
+
+        val actual = service.revoke(EntityRef.Activity(ActivityId("a")), EntityRef.Activity(ActivityId("b")))
+        assertEquals(preview.revoked.size, actual.revoked.size)
+        assertEquals(preview.stripped, actual.stripped)
     }
 }

@@ -1,5 +1,8 @@
 package net.kigawa.kivra.ui
 
+import net.kigawa.kivra.ui.api.ApiPlan
+import net.kigawa.kivra.ui.api.ApiPlanInvitation
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -115,5 +118,20 @@ class PlanRulesTest {
         for (status in listOf("CREATED", "ACTIVE", "SUSPENDED", "COMPLETED", "CANCELLED", "ARCHIVED")) {
             assertTrue(projectStatusLabel(status) != status, "no label for $status")
         }
+    }
+
+    @Test
+    fun pendingInvitationsForUnlistedPlansAreShownIndependently() {
+        fun plan(id: String) = ApiPlan(id = id, createdBy = "a1", type = "CREATE", name = id, status = "INVITING")
+        fun inv(id: String, planId: String, status: String = "PENDING") =
+            ApiPlanInvitation(id = id, planId = planId, activityId = "a1", status = status)
+        val plans = listOf(plan("p1"))
+        val invitations = listOf(
+            inv("i1", "p1"), // 既に Plan 行があるので重複表示しない。
+            inv("i2", "p2"),
+            inv("i3", "p2"), // 同じ Plan への重複は 1 件。
+            inv("i4", "p3", status = "ACCEPTED"),
+        )
+        assertEquals(listOf("i2"), unlistedPendingInvitations(invitations, plans).map { it.id })
     }
 }

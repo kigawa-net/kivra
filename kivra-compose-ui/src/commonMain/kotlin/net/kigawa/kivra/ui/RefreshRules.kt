@@ -38,3 +38,14 @@ fun connectionLabel(health: HealthState, clock: (Long) -> String): String = when
         "接続: 失敗（確認 ${clock(health.checkedAt)}$last）"
     }
 }
+
+/**
+ * SSE (`GET /api/hierarchy/events`) の接続状態の表示 (docs/design/19 §6.4)。
+ * 生の状態は BrowserBridge から渡される (`open` / `error` / それ以外)。
+ * 接続できなくても既存のポーリングで更新するため、エラーは「再接続中」と示す。
+ */
+fun realtimeStatusLabel(state: String): String = when (state) {
+    "open" -> "SSE 接続中"
+    "error" -> "SSE 再接続中 (ポーリング継続)"
+    else -> "SSE 未接続 (ポーリング継続)"
+}

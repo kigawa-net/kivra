@@ -76,6 +76,22 @@ object ApiClient {
     /** 本人操作の主体 (docs/design/23)。Plan の本人操作 (応答・離脱・提案・送信) で必須。 */
     private const val ACTING_ACTIVITY_HEADER = "X-Acting-Activity"
 
+    /** 操作コンテキスト (V87)。通常モードは選択した User Activity、特権モードは短期トークンで判定される。 */
+    private const val OPERATION_MODE_HEADER = "X-Kivra-Operation-Mode"
+    private const val PRIVILEGED_TOKEN_HEADER = "X-Kivra-Privileged-Token"
+
+    /** すべての API 要求に操作コンテキストを付ける。特権中は User Activity を偽装しないため X-Acting-Activity を送らない。 */
+    private fun HttpRequestBuilder.applyOperationContext(actingActivityId: String? = null) {
+        if (ApiOperationContext.isPrivileged) {
+            header(OPERATION_MODE_HEADER, "privileged")
+            header(PRIVILEGED_TOKEN_HEADER, ApiOperationContext.privilegedToken.orEmpty())
+        } else {
+            header(OPERATION_MODE_HEADER, "normal")
+            val acting = actingActivityId ?: ApiOperationContext.selectedActivityId
+            if (acting != null) header(ACTING_ACTIVITY_HEADER, acting)
+        }
+    }
+
     /** null は親なしの一覧。親 ID を指定すると、その Project / Operation の子を取得する。 */
     suspend fun getOperations(parentId: String? = null): List<ApiOperation> =
         getJson(net.kigawa.kivra.ui.operationsPath(parentId))
@@ -95,7 +111,7 @@ object ApiClient {
     /** GET [path] and decode the body as [T]. Throws [ApiException] for a non-2xx answer or a body that does not decode. */
     private suspend inline fun <reified T> getJson(path: String, quiet: Boolean = false): T {
         checkSession()
-        val response = client.get(path)
+        val response = client.get(path) { applyOperationContext() }
         if (!response.status.isSuccess()) {
             throw failureOf(response, quiet)
         }
@@ -693,8 +709,24 @@ private class HierarchyCreateTaskBody(
         getJson("/api/hierarchy/modifications/${percentEncode(requestId)}")
 
     /** 対象の割当記録 (付与元・種別・権限)。kind は "activities" / "orders" / "tasks"。 */
-    suspend fun getHierarchyBindings(kind: String, id: String): List<ApiHierarchyBinding> =
-        getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings")
+    suspend fun getHierarchyBindings(kind: String, id: String, role: String? = null): List<ApiHierarchyBinding> =
+        getJson("/api/hierarchy/$kind/${percentEncode(id)}/bindings" + (role?.let { "?role=$it" } ?: ""))
+
+    /** 割当の失効影響 (変更しないプレビュー)。DELETE と同じ形で件数・巻き戻し・停止対象 Run を返す。 */
+    suspend fun previewHierarchyRevoke(
+        granterKind: String,
+        granterId: String,
+        targetKind: String,
+        targetId: String,
+    ): ApiHierarchyRevokeResult {
+        val query = listOf(
+            "granterKind=${percentEncode(granterKind)}",
+            "granterId=${percentEncode(granterId)}",
+            "targetKind=${percentEncode(targetKind)}",
+            "targetId=${percentEncode(targetId)}",
+        ).joinToString("&")
+        return getJson("/api/hierarchy/bindings/impact?$query")
+    }
 
     /** 割当の失効 (カスケード)。応答は失効件数と巻き戻したエンティティ。 */
     suspend fun revokeHierarchyBinding(
@@ -842,6 +874,14 @@ private class HierarchyCreateTaskBody(
     /** コスト記録の一覧。追記のみで UI からの作成は無い。 */
     suspend fun getHierarchyCosts(activityId: String): List<ApiHierarchyCostEntry> =
         getJson("/api/hierarchy/activities/${percentEncode(activityId)}/costs")
+
+    /** Order 単位の消費集計 (S3b)。上限は無く、通貨別の totals と明細を返す。 */
+    suspend fun getHierarchyOrderCosts(orderId: String): ApiHierarchyExecutorCosts =
+        getJson("/api/hierarchy/orders/${percentEncode(orderId)}/costs")
+
+    /** Task 単位の消費集計 (S3b)。上限は無く、通貨別の totals と明細を返す。 */
+    suspend fun getHierarchyTaskCosts(taskId: String): ApiHierarchyExecutorCosts =
+        getJson("/api/hierarchy/tasks/${percentEncode(taskId)}/costs")
 
     /** 追加予算申請の一覧。 */
     suspend fun getHierarchyBudgetRequests(activityId: String): List<ApiHierarchyBudgetRequest> =
@@ -1130,7 +1170,7 @@ private class HierarchyCreateTaskBody(
                 client.request(path) {
                     method = verb
                     contentType(ContentType.Application.Json)
-                    if (actingActivityId != null) header(ACTING_ACTIVITY_HEADER, actingActivityId)
+                    applyOperationContext(actingActivityId)
                     setBody(body)
                 }
             } catch (e: CancellationException) {
@@ -1171,11 +1211,13 @@ private class HierarchyCreateTaskBody(
         } catch (e: Exception) {
             ""
         }
+        val error = ERROR_FIELD.find(text)?.groupValues?.get(1) ?: response.status.description
+        val code = CODE_FIELD.find(text)?.groupValues?.get(1)
+        if (ApiOperationContext.isPrivilegeErrorCode(code)) ApiOperationContext.leavePrivileged()
         if (response.status.value == 401 && !quiet) {
             ApiSession.markExpired()
         }
-        val error = ERROR_FIELD.find(text)?.groupValues?.get(1) ?: response.status.description
-        return ApiException(response.status.value, error, CODE_FIELD.find(text)?.groupValues?.get(1))
+        return ApiException(response.status.value, error, code)
     }
 
     /** セッションが切れた時の例外。quiet でなければ [ApiSession] を切れた状態にする。 */
@@ -1527,6 +1569,13 @@ private class HierarchyCreateTaskBody(
             actingActivityId,
         )
 
+    /** 招待の取消 (作成者/Planner の管理操作)。`POST .../invitations/{invitationId}/revoke`。PENDING からのみ。 */
+    suspend fun revokePlanInvitation(planId: String, invitationId: String) =
+        postWrite(
+            "/api/plans/${percentEncode(planId)}/invitations/${percentEncode(invitationId)}/revoke",
+            EmptyJsonBody(),
+        )
+
     /** Planner の離脱 (自発)。`POST /api/plans/{id}/planners/{plannerId}/leave`。履歴は残る。 */
     suspend fun leavePlanPlanner(planId: String, plannerId: String, actingActivityId: String? = null) =
         postWrite(
@@ -1587,6 +1636,50 @@ private class HierarchyCreateTaskBody(
     suspend fun changePlanProjectStatus(projectId: String, status: String) =
         postWrite("/api/plan-projects/${percentEncode(projectId)}/status", PlanStatusBody(status))
 
+    // ---- 操作コンテキスト (V87: 通常は User Activity、特権は短期付与) ----
+
+    /** 通常モードで選択できる User Activity。対応付けられた ACTIVE な USER だけ。無ければ空。 */
+    suspend fun getOperationUserActivities(): List<ApiOperationUserActivity> =
+        getJson("/api/operation-context/user-activities", quiet = true)
+
+    /** User Activity の対応付け一覧 (ASSIGNEE_MANAGE、特権モードの Activity Permissions から使う)。 */
+    suspend fun getOperationUserActivityMembers(activityId: String): List<ApiOperationUserActivityMember> =
+        getJson("/api/operation-context/activities/${percentEncode(activityId)}/members")
+
+    /** 認証ユーザーの principal を User Activity に対応付ける。 */
+    suspend fun addOperationUserActivityMember(activityId: String, principal: String) =
+        postWrite(
+            "/api/operation-context/activities/${percentEncode(activityId)}/members",
+            OperationUserActivityMemberBody(principal),
+        )
+
+    /** memberRef で対応付けを解除する。 */
+    suspend fun removeOperationUserActivityMember(activityId: String, memberRef: String) =
+        writeWith(
+            HttpMethod.Delete,
+            "/api/operation-context/activities/${percentEncode(activityId)}/members/${percentEncode(memberRef)}",
+            EmptyJsonBody(),
+        )
+
+    /** 特権モードの開始 (サーバ側で許可された利用者のみ)。短期トークンを保存し、以降の要求に付ける。 */
+    suspend fun startPrivilegedMode(): ApiPrivilegedGrant {
+        val grant = replyJson.decodeFromString(
+            ApiPrivilegedGrant.serializer(),
+            postWriteText("/api/operation-context/privileged/start", EmptyJsonBody()),
+        )
+        ApiOperationContext.enterPrivileged(grant.token, grant.expiresInSeconds)
+        return grant
+    }
+
+    /** 特権モードの終了。サーバの付与を失効させ、ローカルのトークンも破棄する。 */
+    suspend fun stopPrivilegedMode() {
+        try {
+            postWrite("/api/operation-context/privileged/stop", EmptyJsonBody())
+        } finally {
+            ApiOperationContext.leavePrivileged()
+        }
+    }
+
     private val replyJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val ERROR_FIELD = Regex("\"error\"\\s*:\\s*\"([^\"]{0,200})\"")
@@ -1595,6 +1688,8 @@ private class HierarchyCreateTaskBody(
     private const val NETWORK_FAILURE = "network"
     private const val SESSION_DETAIL = "session expired"
 }
+
+@Serializable private class OperationUserActivityMemberBody(val principal: String)
 
 @Serializable private class DigestRequest(val digest: String)
 

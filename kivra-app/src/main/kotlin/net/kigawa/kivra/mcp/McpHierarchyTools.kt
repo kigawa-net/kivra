@@ -63,6 +63,7 @@ import net.kigawa.kivra.core.hierarchy.TaskStore
 import net.kigawa.kivra.core.hierarchy.parseEntityRef
 import net.kigawa.kivra.core.hierarchy.resolveRequestApprover
 import net.kigawa.kivra.hierarchy.HierarchyReactiveTrigger
+import net.kigawa.kivra.hierarchy.HierarchyRunStopService
 import net.kigawa.kivra.routes.validatedText
 import org.slf4j.LoggerFactory
 
@@ -113,6 +114,11 @@ class McpHierarchyDeps(
     val permissionManager: PermissionManager,
     val revocations: RevocationService,
     val grants: GrantService,
+    /**
+     * 停止要求の送信・再試行・通知 (exkes 連携の呼び出し側)。未配線 (既定) では
+     * 状態遷移 (CANCELLING) のみ (連携は別途)。
+     */
+    val runStops: HierarchyRunStopService? = null,
     val textEnabled: Boolean = false,
     /**
      * プロジェクトの存在確認。Application が ProjectRepository で配線する。
@@ -1253,7 +1259,9 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { _, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
-        when (val decision = deps.runManager.requestStop(TaskRunId(id))) {
+        // 状態遷移のあと、実行者へ停止要求を送る (再試行・通知つき。未配線なら遷移のみ)。
+        val decision = deps.runStops?.requestStop(TaskRunId(id)) ?: deps.runManager.requestStop(TaskRunId(id))
+        when (decision) {
             is Decision.Allowed -> ToolOutcome(false, "stop requested", buildJsonObject { put("id", id) }, "OK")
             is Decision.Refused -> ToolOutcome(true, "stop request refused", reasonCode(decision.reason.name), decision.reason.name)
         }
@@ -1940,7 +1948,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     }
 }
 
-private fun reasonCode(code: String): JsonObject = buildJsonObject { put("reason_code", code) }
+internal fun reasonCode(code: String): JsonObject = buildJsonObject { put("reason_code", code) }
 
 private fun entitySchema(): JsonObject = buildJsonObject {
     put("type", "object")

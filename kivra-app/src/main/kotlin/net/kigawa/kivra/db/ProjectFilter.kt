@@ -31,6 +31,18 @@ sealed interface ProjectFilter {
      */
     data class Within(val projectIds: Set<String>) : ProjectFilter
 
+    /** The rows that both this filter and [other] include. Unassigned (null project) is kept distinct from an empty project set. */
+    fun intersect(other: ProjectFilter): ProjectFilter = when {
+        this == All -> other
+        other == All -> this
+        this == Unassigned && other == Unassigned -> Unassigned
+        this is Only && other is Only -> if (this.projectId == other.projectId) this else Within(emptySet())
+        this is Only -> if (other is Within && this.projectId in other.projectIds) this else Within(emptySet())
+        other is Only -> if (this is Within && other.projectId in this.projectIds) other else Within(emptySet())
+        this is Within && other is Within -> Within(this.projectIds intersect other.projectIds)
+        else -> Within(emptySet())
+    }
+
     /** The Exposed condition on [column] (a nullable project id column), or null for [All]. */
     fun condition(column: Column<String?>): Op<Boolean>? = when (this) {
         All -> null

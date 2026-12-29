@@ -110,6 +110,8 @@ data class ApiHierarchyBinding(
     val granter: ApiHierarchyEntityRef,
     val assignment: String,
     val execPerms: List<ApiHierarchyPerm> = emptyList(),
+    /** 付与先 (role=granter で引いたときや新サーバーの応答に入る)。 */
+    val target: ApiHierarchyEntityRef? = null,
 )
 
 /** Hierarchy 失効結果 (server `HierarchyRevokeResponse`)。 */
@@ -172,6 +174,26 @@ data class ApiHierarchyCostEntry(
     val createdAt: String,
 )
 
+/** Hierarchy の通貨別集計 (server `HierarchyCostTotalJson`)。金額は最小通貨単位の整数。 */
+@Serializable
+data class ApiHierarchyCostTotal(
+    val currency: String,
+    val amountMinor: Long,
+    val entries: Int,
+)
+
+/**
+ * Hierarchy の実行者単位の消費集計 (server `HierarchyExecutorCostsJson`)。
+ * Order / Task は上限を持たず、消費の集計のみ (docs/design/18 S3b)。
+ */
+@Serializable
+data class ApiHierarchyExecutorCosts(
+    val executorKind: String,
+    val executorId: String,
+    val totals: List<ApiHierarchyCostTotal> = emptyList(),
+    val costs: List<ApiHierarchyCostEntry> = emptyList(),
+)
+
 /** Hierarchy 追加予算申請 (server `HierarchyBudgetRequestJson`)。 */
 @Serializable
 data class ApiHierarchyBudgetRequest(
@@ -220,3 +242,24 @@ data class ApiHierarchyMessage(
 
 @Serializable
 data class ApiHierarchyEntityRef(val kind: String, val id: String)
+
+/** 通常モードで選択できる User Activity (`GET /api/operation-context/user-activities`)。対応付けられた ACTIVE な USER だけ。 */
+@Serializable
+data class ApiOperationUserActivity(
+    val id: String,
+    val name: String,
+    val parentId: String? = null,
+    val status: String = "ACTIVE",
+)
+
+/** User Activity の対応付け 1 件 (`GET /api/operation-context/activities/{id}/members`)。owner key は返らず memberRef だけ。 */
+@Serializable
+data class ApiOperationUserActivityMember(val memberRef: String)
+
+/** 特権モード開始の応答。トークンはこの応答でのみ返る。 */
+@Serializable
+data class ApiPrivilegedGrant(
+    val token: String,
+    val expiresAt: String,
+    val expiresInSeconds: Long = 1800,
+)

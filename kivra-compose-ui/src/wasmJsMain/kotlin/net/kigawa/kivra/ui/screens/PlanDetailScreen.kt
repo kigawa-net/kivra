@@ -60,7 +60,7 @@ import net.kigawa.kivra.ui.planTypeLabel
 import net.kigawa.kivra.ui.plannerStatusLabel
 import net.kigawa.kivra.ui.projectStatusLabel
 
-private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Revisions", "Review", "Apply")
+private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Proposal", "Decision", "History", "Apply")
 
 /**
  * Plan ワークスペース (`#/plans/<planId>`, docs/design/21 §2.2)。
@@ -117,9 +117,10 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         LoadedView(plan) { p ->
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
                 SelectableText(p.name, style = MaterialTheme.typography.headlineSmall)
                 SelectableText(
@@ -128,7 +129,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     color = planStatusColor(p.status),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SelectableText(
                     "PLAN ${p.id.take(12)}",
                     style = MaterialTheme.typography.bodySmall,
@@ -265,6 +266,9 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     onDecline = { invitation ->
                         write("辞退") { ApiClient.declinePlanInvitation(planId, invitation.id, invitation.activityId) }
                     },
+                    onRevoke = { invitation ->
+                        write("招待の取り消し") { ApiClient.revokePlanInvitation(planId, invitation.id) }
+                    },
                 )
                 "Discussion" -> PlanDiscussionTab(
                     plan = p,
@@ -279,7 +283,7 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         }
                     },
                 )
-                "Revisions" -> PlanRevisionsTab(
+                "Proposal" -> PlanRevisionsTab(
                     plan = p,
                     revisions = revisions,
                     planners = planners.value,
@@ -294,7 +298,8 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         }
                     },
                 )
-                "Review" -> PlanReviewTab(plan = p, revisions = revisions.value)
+                "Decision" -> PlanReviewTab(plan = p, revisions = revisions.value)
+                "History" -> PlanHistoryTab(plan = p, revisions = revisions, onNavigate = onNavigate)
                 "Apply" -> PlanApplyTab(plan = p, onNavigate = onNavigate)
             }
         }
@@ -439,7 +444,11 @@ private fun PlanOverviewTab(plan: ApiPlan, planners: List<ApiPlanPlanner>?, revi
 
 @Composable
 internal fun overviewRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // 狭い幅ではラベルと値を折り返して縦に近い形にする (横に溢れない)。
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         SelectableText(
             label,
             style = MaterialTheme.typography.bodySmall,
@@ -504,9 +513,9 @@ private fun PlanPlannersTab(
             rows.forEach { planner ->
                 Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectableText(planner.activityId, style = MaterialTheme.typography.bodyMedium)
                             SelectableText(
@@ -519,7 +528,7 @@ private fun PlanPlannersTab(
                                 },
                             )
                         }
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -559,21 +568,22 @@ private fun PlanInvitationsTab(
     canActAs: (String?) -> Boolean,
     onAccept: (ApiPlanInvitation) -> Unit,
     onDecline: (ApiPlanInvitation) -> Unit,
+    onRevoke: (ApiPlanInvitation) -> Unit,
 ) = Column {
     LoadedList(invitations, emptyText = "招待はありません。") { rows ->
         rows.forEach { invitation ->
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(modifier = Modifier.padding(8.dp)) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SelectableText(invitation.activityId, style = MaterialTheme.typography.bodyMedium)
                         SelectableText(invitationStatusLabel(invitation.status), style = MaterialTheme.typography.labelMedium)
                     }
                     if (canManage && invitation.status == "PENDING") {
                         val allowed = canActAs(invitation.activityId)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onAccept(invitation) },
                                 enabled = allowed,
@@ -590,6 +600,8 @@ private fun PlanInvitationsTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        // 招待の取消は計画の作成者/Planner の管理操作 (通常は範囲、特権は上書き)。
+                        TextButton(onClick = { onRevoke(invitation) }) { SelectableText("招待を取り消す") }
                     }
                 }
             }
@@ -633,6 +645,7 @@ private fun PlanRevisionsTab(
                     var name by remember(plan.id) { mutableStateOf(latest?.definition?.name ?: plan.name) }
                     var description by remember(plan.id) { mutableStateOf(latest?.definition?.description ?: plan.description) }
                     var parent by remember(plan.id) { mutableStateOf(latest?.definition?.parentProjectId ?: "") }
+                    var parentActivity by remember(plan.id) { mutableStateOf(latest?.definition?.parentActivityId ?: "") }
                     var strategy by remember(plan.id) { mutableStateOf(latest?.definition?.strategy ?: "") }
                     var criteria by remember(plan.id) {
                         mutableStateOf((latest?.definition?.completionCriteria ?: emptyList()).joinToString("\n"))
@@ -656,6 +669,12 @@ private fun PlanRevisionsTab(
                         value = description,
                         onValueChange = { description = it },
                         label = { SelectableText("説明") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    OutlinedTextField(
+                        value = parentActivity,
+                        onValueChange = { parentActivity = it },
+                        label = { SelectableText("親 Activity id (空なら指定なし)") },
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
                     OutlinedTextField(
@@ -692,6 +711,7 @@ private fun PlanRevisionsTab(
                                 name = name.trim(),
                                 description = description.trim(),
                                 parentProjectId = parent.trim().ifBlank { null },
+                                parentActivityId = parentActivity.trim().ifBlank { null },
                                 strategy = strategy.trim(),
                                 completionCriteria = criteria.lines().map { it.trim() }.filter { it.isNotEmpty() },
                             )
@@ -730,9 +750,9 @@ private fun PlanRevisionsTab(
                         .clickable { onNavigate(Route.PlanRevision(plan.id, revision.id)) },
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SelectableText(
                                 "Revision ${revision.revision}" +
@@ -810,6 +830,33 @@ internal fun DefinitionView(d: ApiPlanDefinition) {
     }
 }
 
+/** History: 確定・提案の履歴 (Revision 一覧)。内容は読み取り専用で、詳細 URL へ開く。 */
+@Composable
+private fun PlanHistoryTab(plan: ApiPlan, revisions: Loaded<List<ApiPlanRevision>>, onNavigate: (Route) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SelectableText("Revision 履歴", style = MaterialTheme.typography.titleSmall)
+        LoadedList(revisions, emptyText = "Revision はまだありません。") { rows ->
+            rows.sortedByDescending { it.revision }.forEach { revision ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onNavigate(Route.PlanRevision(plan.id, revision.id)) },
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SelectableText("Revision ${revision.revision} · ${revision.definition.name}", style = MaterialTheme.typography.titleSmall)
+                        SelectableText(
+                            "提案者 ${revision.createdBy} · ${revision.createdAt}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (revision.rationale.isNotBlank()) {
+                            SelectableText(revision.rationale, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Apply: 適用の結果と、作られた Project への入口 (§9, §19)。 */
 @Composable
 private fun PlanApplyTab(plan: ApiPlan, onNavigate: (Route) -> Unit) {
@@ -843,16 +890,27 @@ private fun PlanApplyTab(plan: ApiPlan, onNavigate: (Route) -> Unit) {
 
 @Composable
 private fun AppliedProjectView(projectId: String, updatedAt: String, onNavigate: (Route) -> Unit) {
+    val projectActivities = rememberLoad<List<ApiHierarchyActivity>>(projectId to updatedAt) {
+        ApiClient.getHierarchyActivities(projectId = projectId)
+    }
+    val project = rememberLoad<ApiPlanProject>(projectId to updatedAt) { ApiClient.getPlanProject(projectId) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 計画案で指定した親 Activity へ遷移する (確定 UI 仕様)。無ければ Project に属する Activity を探す。
+        val parentActivityId = project.value?.parentActivityId ?: projectActivities.value?.firstOrNull()?.id
+        if (parentActivityId != null) {
+            Button(onClick = { onNavigate(Route.ActivityDetail(parentActivityId)) }) {
+                SelectableText("作成先 Activity を開く")
+            }
+        }
         Button(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.Dashboard)) }) {
             SelectableText("作られた Project を開く")
         }
-        val project = rememberLoad<ApiPlanProject>(projectId to updatedAt) { ApiClient.getPlanProject(projectId) }
         LoadedView(project) { p ->
             overviewRow("Project", p.id)
             overviewRow("状態", projectStatusLabel(p.status))
             overviewRow("現在 Revision", p.currentRevisionId ?: "—")
             overviewRow("親", p.parentId ?: "(Root)")
+            overviewRow("親 Activity", p.parentActivityId ?: "—")
         }
         val projectRevisions = rememberLoad<List<ApiPlanProjectRevision>>(projectId to updatedAt) {
             ApiClient.getPlanProjectRevisions(projectId)

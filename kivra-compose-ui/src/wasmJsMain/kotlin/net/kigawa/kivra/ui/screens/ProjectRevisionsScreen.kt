@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +49,7 @@ fun ProjectRevisionsScreen(projectId: String, onNavigate: (Route) -> Unit) {
     val loaded = rememberLoad<List<ApiPlanProjectRevision>>(projectId to reload) {
         ApiClient.getPlanProjectRevisions(projectId)
     }
+    val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ORDER)
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SelectableText("履歴", style = MaterialTheme.typography.headlineSmall)
         SelectableText(
@@ -55,6 +57,14 @@ fun ProjectRevisionsScreen(projectId: String, onNavigate: (Route) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (canManage) {
+            OutlinedButton(
+                onClick = { onNavigate(Route.PlanReplan(projectId)) },
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                SelectableText("この Project を再計画 (REPLAN)")
+            }
+        }
         ProjectStatusSection(projectId, reload = { reload += 1 })
         LoadedList(loaded, emptyText = "Revision がありません。計画 (Plan) の適用で作られます。") { rows ->
             RevisionRows(projectId, rows, onNavigate)

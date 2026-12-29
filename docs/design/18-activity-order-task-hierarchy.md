@@ -14,7 +14,7 @@
 | 3 | Domain / Scoped Bind | 独立した権限集合。Scoped ⊆ Domain の制約なし。自身の Domain と Scoped の相互変換も不可。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する |
 | 4 | Task への Bind Perm | 付与しない (Exec のみ) |
 | 5 | 予算上限 | Activity 単位のみ。Order・Task は消費額の集計のみ可、上限は持たない |
-| 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。連携実装は別途 |
+| 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。exkes アダプタは実装済み (`KIVRA_EXKES_BASE_URL` 設定時。未設定は未連携) |
 | 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
 
 - `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
@@ -27,6 +27,10 @@
   - `TaskRunStatus` に `CANCELLING` を追加し、`TaskRunManager` に停止要求 (`RUNNING → CANCELLING`) と停止確認 (`CANCELLING → CANCELLED`) を追加。
     `finish(CANCELLED)` を RUNNING から直接不可にし、`RevocationService` は停止要求を出して `CANCELLING` にする。停止確認は exkes 連携 (別途) のポートを待つ。
   - `ModificationApplier` の `CREATE_CHILD` 適用 (JSON payload、サーバー側 ID 導出、通常作成との検証共通化)。
+  - exkes 停止連携の port (`RunStop.kt`: `RunStopPort` / `StopDispatch` / `StopConfirm` / `StopDispatchPolicy` / `RunStopNotifier`)
+    と呼び出し側 (`HierarchyRunStopService`)。REST・MCP・revoke の3経路に配線 (2026-12-19)。
+    exkes アダプタ (`ExkesRunStopPort`、`kivra-run-<runId>` の Workspace / Runtime を停止・観測) を 2026-12-25 に追加
+    (`KIVRA_EXKES_BASE_URL` 設定時のみ接続。未設定は既定の `RunStopPort.None`)。
 
 ## 実装場所
 
@@ -97,6 +101,11 @@
   `ROOT_BOOTSTRAP` の自己辺として記録する (発行元は最初のブートストラップ操作。2026-12-09 に確定)。
 - 読み出し: 記録した割り当ては `GET /api/hierarchy/activities|orders|tasks/{id}/bindings` (REST) /
   `kivra_hierarchy_activity|order|task_binding_list` (MCP) で列挙する (READ)。由来監査用。exec 権限は機械値として常時返す。
+  応答には付与元 (`granter`)・付与先 (`target`)・割当種別・exec 権限 (resource/actions/constraints) を含める。
+  REST は `?role=granter` でそのエンティティが付与元の割当 (委譲先) を返す (2026-12-25、UI Permissions タブ用)。
+- 失効影響のプレビュー (2026-12-27): `GET /api/hierarchy/bindings/impact?granterKind=&granterId=&targetKind=&targetId=` (READ) が
+  `RevocationService.preview` を返す。`PermissionManager.revokeImpact` は `revokeDetailed` と同じ走査を変更なしで行い、
+  失効件数・巻き戻し対象 (`stripped`)・停止対象の RUNNING Run (`stoppedRuns`) を返す。UI の Permissions タブが各行に表示する。
 - 失効: `DELETE /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_revoke` (MCP、ORDER_MANAGE + write) が
   granter -> target の割り当てを消し、派生を連鎖失効させ、対象エンティティの権限集合を巻き戻す (`RevocationService`)。
   巻き戻しで権限を失った Task の実行中 (RUNNING) の Run には停止要求を出し `CANCELLING` にする (2026-12-19)。
@@ -116,9 +125,93 @@
 - `RevocationService` (core): 失効カスケードで消した割り当てごとに、対象エンティティの権限集合から該当 Exec Perm を除去して書き戻す。
   空になった Bind 項目は除去する。revision を進める。巻き戻しで権限を失った Task について、`TaskRunManager` 配線時は
   実行中の Run に停止要求を出して `CANCELLING` に遷移させる (2026-12-19。exkes の停止確認を経てから CANCELLED にする。
-  停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する。
-  Control Plane の安全動作であり対象の自己改変ではないため、
+  停止確認前は CANCELLED にしない。停止失敗は再試行と通知)。終端済みは不変。権限失効後は新規の権限利用を拒否する
+  (2026-12-19: 利用可否は `checkExecPermUse(holder, requested)` が保持集合の `covers` で判定し、覆わなければ `EXCEEDS_HELD_PERMS` で
+  fail-closed 拒否。巻き戻しが保持集合をその場で消すため失効直後から拒否される)。Control Plane の安全動作であり対象の自己改変ではないため、
   親の承認は要さない (設計判断。§8.1 の自己改変とは別経路)。
+
+## 操作コンテキストと特権モード (V87, 2026-12-27)
+
+- **通常モード (既定)**: 認証ユーザーと実際の操作主体 (User Activity) を分離する。`GET /api/operation-context/user-activities` は
+  `hierarchy_user_activity_members` で対応付けられた ACTIVE な `USER` Activity だけを返す。REST 要求は
+  `X-Kivra-Operation-Mode: normal` と `X-Acting-Activity` を送る。ヘッダ無し (ENFORCE)・未対応付け・不一致・非 USER・非 ACTIVE は
+  fail-closed (403 `ACTING_REQUIRED` / `ACTING_FORBIDDEN`、または `FORBIDDEN_SCOPE`)。
+- **通常モードの範囲と権限**: 選択中 User Activity の配下 (subtree) だけを閲覧・操作できる。認証ユーザーが Root や ADMIN でも
+  それだけで全対象を操作できない。一覧は配下に絞り、範囲外の直接参照・作成・変更・削除は 403 `FORBIDDEN_SCOPE`。自己改変・承認・
+  Message 送信権限・Domain/Scoped Bind・Budget・Plan 参加などは既存のドメイン規則をそのまま適用する。Plan は通常モードで
+  選択中 User Activity に対応する Planner としてのみ動作する。
+- **特権モード**: `POST /api/operation-context/privileged/start` (`PRIVILEGED_MODE`、ENFORCE では ADMIN のみ) で 30 分の
+  不透明トークンを発行する。DB (`operation_mode_grants`) には SHA-256 ハッシュだけを保存し、応答は `Cache-Control: no-store`。
+  利用は `X-Kivra-Operation-Mode: privileged` + `X-Kivra-Privileged-Token`。開始・明示終了 (`POST .../privileged/stop`)・期限切れ・
+  ログアウト (本人の全付与失効)・権限剥奪で無効。サーバは利用のたびに現在も `PRIVILEGED_MODE` を持つか再確認する。
+- **特権の意味**: 全対象・全管理操作を許し、通常の承認者一致・Message 通信制限・Plan 参加範囲を管理操作として上書きできる。
+  ただし参照整合性・循環禁止・Revision の CAS などのドメイン不変条件は維持し、User Activity を偽装しない (操作コンテキストの
+  `actingActivity` は null、監査の `actingActivityId` も null)。MCP の認可は変更しない。
+- **監査**: `operation_audit_events` に認証ユーザーのハッシュ `actor_ref` (12 hex)・モード (`NORMAL`/`PRIVILEGED`)・操作主体 ID
+  (通常のみ)・操作 (`method + path` または `PRIVILEGED_MODE_START`/`STOP`)・対象・結果を追記専用で記録する。owner key やトークンは
+  記録しない。
+- **通常モードの承認・招待範囲 (2026-12-28 補強)**: Modification の `decide` と Budget 追加申請の `decide` は、通常モードでは対象だけでなく
+  承認者 (親 Activity / Order / Task 等) も選択中 User Activity の配下に限る。境界の User Activity 自身の自己改変を、範囲外の親を名乗って
+  承認することを防ぐ。Plan の招待は通常モードで選択中 User Activity の配下の Activity だけを招待先にできる。特権モードだけがこれらを
+  管理操作として上書きする。特権開始の可否も、トークン利用時と同じ実効権限 `PRIVILEGED_MODE` で判定する (SHADOW の legacy 権限で開始だけ通らない)。
+- **対応付け管理 (2026-12-29 補強)**: USER Activity を作成すると作成者は自動対応付けされる。管理者 (`ASSIGNEE_MANAGE`) は
+  `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
+  `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
+  `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
+  管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
+  「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
+- **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、
+  `/api/runs*`、`/api/tasks`、`/api/admin/runs*`、`/api/selfdev/*`、Project 配下の Run/Task/Request/Memory/Assignee 画面向け API も
+  通常モードでは選択中 User Activity の範囲に従う。通常モードで見える Project 集合は、選択中 User Activity の部分木に属する
+  Activity の `Activity.projectId` と、その部分木の Activity を `parentActivityId` に持つ Plan 由来 Project の和。
+  一覧は `ProjectFilter.Within` と既存 ReadScope の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE`
+  (既存の隠蔽方針を通る経路は従来どおり 404)、選択中 User Activity の Project に紐づけられない全対象操作
+  (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理など) は
+  通常モードで拒否する (fail-closed)。特権 / LEGACY は従来どおり全対象。MCP の認可と既存 API の互換は変えない。
+- **互換**: 権限モード OFF の開発用で、明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE では
+  ヘッダ無しも既定の通常モードとして扱う。
+
+## exkes 停止連携 (port)
+
+状態機械は `RUNNING → CANCELLING → (exkes の停止確認) → CANCELLED` (2026-12-19 確定)。停止要求と停止完了を区別し、
+確認前に CANCELLED にしない。契約 (port) と失敗の扱いをここで固定し、exkes アダプタ (`ExkesRunStopPort`) を 2026-12-25 に接続した。
+
+- `RunStopPort` (core、`RunStop.kt`): 実行者への停止要求と停止確認の2つの口。
+  - `requestStop(run) → StopDispatch`: `Accepted` (受付) / `Absent` (権威的な 404) / `Refused` (確定的な拒否) /
+    `Retry` (未送信の失敗) / `Unknown` (送信済み・結果不明) / `Unsupported` (capability なし) / `NotLinked` (未連携・既定)。
+  - `confirmStop(run) → StopConfirm`: `Confirmed` (停止確認) / `Running` (まだ動いている) / `Unknown` (観測不能)。
+    `Confirmed` のときだけ呼び出し側は `CANCELLING → CANCELLED` にする。
+  - 既定の `RunStopPort.None` は未連携を表す (送信 `NotLinked`・観測 `Unknown`)。状態遷移のみを行い、
+    CANCELLED は実行者自身の `finish(CANCELLED)` を待つ。
+- `StopDispatchPolicy` (core): 失敗の扱いを決める純粋関数 (再試行の上限は既定 3)。
+  `Retry` (未送信) は上限まで再送し超えたら `Notify`、`Unknown` (送信済み) は ADR 0005 に従い自動再送せず `Observe`、
+  `Refused` / `Unsupported` は即時 `Notify`、`Absent` は `Confirm`、`NotLinked` は `Ignore`。
+  `StopDispatch.kindCode()` は journal・通知用の機械値 (メッセージ本文は含めない)。
+- `HierarchyRunStopService` (kivra-app): port の呼び出しと再試行・通知だけを持つ呼び出し側 (状態遷移は `TaskRunManager`)。
+  - `requestStop(runId)`: 状態遷移のあと port へ送る。REST `POST /api/hierarchy/runs/{id}/stop` と
+    MCP `kivra_hierarchy_run_stop` がこれを使う。
+  - `dispatchStop(runId)`: 既に `CANCELLING` の Run へ送る (失効の巻き戻し = `RevocationService` の停止要求のあと、
+    REST の revoke 応答前)。
+  - `confirmStop(runId)`: `Confirmed` のときだけ `finish(CANCELLED)`。それ以外は CANCELLING のまま。
+  - 失敗の通知は `RunStopNotifier`。`HierarchyMessageStopNotifier` が warn ログに加えて
+    hierarchy Message (sender = 対象 Task、recipient = 親 Task または所属 Order、type = NOTIFY) を
+    送る (§6.2 の関係が解決できないときは Message を残さずログのみ。2026-12-25)。
+  - 再試行の待機は既定で 1 秒後・5 秒後 (呼び出し側の待機。ポーリングループは持たない)。
+- `ExkesRunStopPort` (kivra-app、`hierarchy/ExkesRunStopPort.kt`): exkes の実アダプタ。
+  Run の実行者側の資源は `KivraNaming.workspaceName` (`kivra-run-<runId>`) の Workspace と Runtime で表す。
+  - `requestStop`: `findWorkspaceByName` で Workspace を引き、生きている Runtime (RUNNING/STOPPING/CREATING/STARTING/DELETING/
+    観測不能な UNRECOGNIZED) を `stopRuntime` する。Workspace なしは `Absent`、全部止まっていれば `Accepted`。
+    未送信 (`Transient`/`Retryable`) は `Retry`、送信済みで結果不明 (`Unknown`/`IdentityMismatch`) は `Unknown` で再送しない。
+    `Unsupported`/`Rejected` はそのまま写像する。
+  - `confirmStop`: Workspace なし / DELETED・ARCHIVED / Runtime が 1 つも生きていないとき `Confirmed`。
+    STOPPING 等が残っていれば `Running`、読めなければ `Unknown`。
+  - Workspace の状態が削除中・削除済み・アーカイブ済みなら、新たな停止は送らず確認経路に進む (`Accepted`)。
+- 配線: `Application` が `HierarchyRunStopService(hierarchyRunManager, port)` を作り、REST / MCP / revoke の3経路に渡す。
+  `KIVRA_EXKES_BASE_URL` があるときは `ExkesAdapter` を包んだ `ExkesRunStopPort`、未設定は `RunStopPort.None` (未連携)。
+- 受入: `RunStopTest` (core、失敗区分と再試行・通知の判定・未連携の既定)、
+  `HierarchyRunStopServiceTest` (再試行の上限・未送信のみ再送・結果不明は再送しない・確認でのみ CANCELLED)、
+  `ExkesRunStopPortTest` (停止要求・停止確認・失敗写像・service との結合)、
+  `HierarchyRunRoutesTest` (stop 経路が service を通る)。
 
 ## Operation の種類
 
@@ -356,6 +449,10 @@
       (`HierarchyBudgetRoutes`: Budget 一覧・作成、割当一覧・作成・回収、予約作成・取消・精算、
       コスト一覧、申請一覧・作成・決定。読み取り READ、書き込み ORDER_MANAGE。上限の直接変更 API は無し)。
       受入は `BudgetManagerTest` + `HierarchyBudgetRoutesTest`。
+    - S3b (済、2026-12-23): Order / Task 単位の消費額の集計 (上限は持たない)。`CostEntryStore.byExecutor` /
+      `BudgetManager.costsOfExecutor` / `costTotalsOfExecutor` / `sumCostsByCurrency` (通貨別、上限なし) と
+      REST `GET /api/hierarchy/orders|tasks/{id}/costs` (READ。通貨別 totals と entries を返す)。
+      受入は `BudgetManagerTest` (集計と通貨別) + `HierarchyBudgetRoutesTest`。
     - S4a (済): UI の Budget タブ (予算一覧・作成、割当 in/out・割当・回収、予約・精算・取消、
       コスト一覧、申請・承認却下。Activity 詳細のタブに接続)。固定デモ数値は置かない。
     - S4b (済): Budget Graph レイヤー (`GET /api/hierarchy/budget-overview` の
@@ -454,7 +551,8 @@
   自己辺の失効はカスケード均一適用により全体に及ぶ。`grant` 経路での付与は不可。
 - 権限失効の実行中 Run への反映: 状態遷移は 2026-12-19 に確定。RUNNING は停止要求で `CANCELLING` に遷移し、
   exkes の停止確認を経てから `CANCELLED` にする (停止確認前に CANCELLED にしない)。停止失敗は再試行と通知。
-  権限失効後は新規の権限利用を拒否する。exkes との連携実装は別途 (hierarchy Run は状態遷移のみで、外部プロセスの kill は行わない)。
+  権限失効後は新規の権限利用を拒否する。exkes とは `ExkesRunStopPort` で連携する (`KIVRA_EXKES_BASE_URL` 設定時。
+  階層 Run の実行側の資源は `kivra-run-<runId>` の Workspace / Runtime を前提とする)。
 - 技術スタック: 全体仕様案の Spring Boot / React / NATS JetStream に対し、実装は Ktor / Compose Multiplatform Wasm / ai-scheduler 駆動。
   MariaDB + Flyway・OIDC・Kubernetes・OpenBao/Qorynth 方針は一致。テーブル名は `hierarchy_*` prefix 付きで §15 案を具体化 (V73・V74・V78)。
 - UI: 全体仕様 §13 の Control Center 構想に対し、現状は最小 UI + API 先行。対応付け・差分は `19-control-center-ui.md` に維持し、本書では重複させない。

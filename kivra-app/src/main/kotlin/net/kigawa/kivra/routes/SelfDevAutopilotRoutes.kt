@@ -71,6 +71,8 @@ class SelfDevAutopilotRouteDeps(
     val waitingTasks: (() -> List<net.kigawa.kivra.selfdev.AutopilotDispatcher.WaitingTask>)? = null,
     /** The citation totals of the last 7 days, or null when memory is off. */
     val citations: (() -> net.kigawa.kivra.db.CitationTotals)? = null,
+    /** 操作コンテキスト (V87)。configure で遅れて配線する。通常モードは Project 単位に絞る。 */
+    var operationContext: OperationContextService? = null,
 )
 
 @Serializable
@@ -253,11 +255,13 @@ internal fun SelfDevOperatorRepository.requeueAsOperator(taskId: String, expecte
     return result
 }
 
-internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDeps) {
+internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDeps, operations: OperationContextService? = null) {
+    if (operations != null) deps.operationContext = operations
     get("/api/selfdev/autopilot") {
         val caller = deps.requireOperator(call) ?: return@get
         if (!deps.requireEnabled(call)) return@get
         if (!deps.permit(call, caller, Permission.READ, "task.read", "READ")) return@get
+        if (!call.requireFullOperationScope(deps.operationContext)) return@get
         val config = checkNotNull(deps.autopilot.config)
         val control = deps.control.read()
         call.respond(
@@ -291,6 +295,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val caller = deps.requireOperator(call) ?: return@get
         if (!deps.requireEnabled(call)) return@get
         if (!deps.permit(call, caller, Permission.READ, "task.read", "READ")) return@get
+        if (!call.requireFullOperationScope(deps.operationContext)) return@get
         val readout = stage1ToStage2Readout(deps.operations.promotionCounts())
         call.respond(
             PromotionReadoutResponse(
@@ -306,6 +311,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val principal = caller.principal
         if (!call.requireJsonSameOrigin() || !deps.requireEnabled(call)) return@post
         if (!deps.permit(call, caller, Permission.ORDER_MANAGE, "autopilot.pause", "AUTOPILOT_PAUSE")) return@post
+        if (!call.requireFullOperationScope(deps.operationContext)) return@post
         if (!call.readEmptyBody()) return@post
         deps.control.setPaused(true, principal)
         operatorLog.info("autopilot operator action: action=PAUSE actor={} result=PAUSED", operatorTag(principal))
@@ -317,6 +323,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val principal = caller.principal
         if (!call.requireJsonSameOrigin() || !deps.requireEnabled(call)) return@post
         if (!deps.permit(call, caller, Permission.ORDER_MANAGE, "autopilot.resume", "AUTOPILOT_RESUME")) return@post
+        if (!call.requireFullOperationScope(deps.operationContext)) return@post
         if (!call.readEmptyBody()) return@post
         deps.control.setPaused(false, principal)
         operatorLog.info("autopilot operator action: action=RESUME actor={} result=RESUMED", operatorTag(principal))
@@ -328,6 +335,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val principal = caller.principal
         if (!call.requireJsonSameOrigin() || !deps.requireEnabled(call)) return@post
         if (!deps.permit(call, caller, Permission.ORDER_MANAGE, "autopilot.auto_merge_pause", "AUTO_MERGE_PAUSE")) return@post
+        if (!call.requireFullOperationScope(deps.operationContext)) return@post
         if (!call.readEmptyBody()) return@post
         deps.control.setAutoMergePaused(true)
         operatorLog.info("autopilot operator action: action=AUTO_MERGE_PAUSE actor={} result=PAUSED", operatorTag(principal))
@@ -339,6 +347,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val principal = caller.principal
         if (!call.requireJsonSameOrigin() || !deps.requireEnabled(call)) return@post
         if (!deps.permit(call, caller, Permission.ORDER_MANAGE, "autopilot.auto_merge_resume", "AUTO_MERGE_RESUME")) return@post
+        if (!call.requireFullOperationScope(deps.operationContext)) return@post
         if (!call.readEmptyBody()) return@post
         deps.control.setAutoMergePaused(false)
         operatorLog.info("autopilot operator action: action=AUTO_MERGE_RESUME actor={} result=RESUMED", operatorTag(principal))
@@ -350,6 +359,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
         val principal = caller.principal
         if (!call.requireJsonSameOrigin() || !deps.requireEnabled(call)) return@post
         if (!deps.permit(call, caller, Permission.ORDER_MANAGE, "autopilot.reset_breaker", "AUTOPILOT_RESET_BREAKER")) return@post
+        if (!call.requireFullOperationScope(deps.operationContext)) return@post
         if (!call.readEmptyBody()) return@post
         deps.control.resetBreaker()
         operatorLog.info("autopilot operator action: action=RESET_BREAKER actor={} reason={}", operatorTag(principal), AutopilotReason.OPERATOR_RESUMED)
@@ -372,6 +382,7 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
             call.respond(HttpStatusCode.NotFound, AutopilotError(TASK_NOT_FOUND))
             return@get
         }
+        if (!call.requireProjectScope(deps.operationContext, task.projectId)) return@get
         call.respond(TaskDetailResponse(task = task.summary(), body = task.body))
     }
 
@@ -386,6 +397,8 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
             call.respond(HttpStatusCode.NotFound, AutopilotError(TASK_NOT_FOUND))
             return@post
         }
+        val targetTask = if (deps.operationContext != null) deps.operations.task(taskId) else null
+        if (targetTask != null && !call.requireProjectScope(deps.operationContext, targetTask.projectId)) return@post
         when (val r = deps.operations.approveAsOperator(taskId, version, principal)) {
             is TaskTransition.Moved -> call.respond(HttpStatusCode.OK, r.row.summary())
             else -> call.respondTransition(r)
@@ -403,6 +416,8 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
             call.respond(HttpStatusCode.NotFound, AutopilotError(TASK_NOT_FOUND))
             return@post
         }
+        val targetTask = if (deps.operationContext != null) deps.operations.task(taskId) else null
+        if (targetTask != null && !call.requireProjectScope(deps.operationContext, targetTask.projectId)) return@post
         when (val r = deps.operations.requeueAsOperator(taskId, version, principal)) {
             is TaskTransition.Moved -> call.respond(HttpStatusCode.OK, r.row.summary())
             else -> call.respondTransition(r)
@@ -420,6 +435,8 @@ internal fun Route.configureSelfDevAutopilotRoutes(deps: SelfDevAutopilotRouteDe
             call.respond(HttpStatusCode.NotFound, AutopilotError(TASK_NOT_FOUND))
             return@post
         }
+        val targetTask = if (deps.operationContext != null) deps.operations.task(taskId) else null
+        if (targetTask != null && !call.requireProjectScope(deps.operationContext, targetTask.projectId)) return@post
         when (val r = deps.operations.rejectAsOperator(taskId, version, principal)) {
             is TaskTransition.Moved -> call.respond(HttpStatusCode.OK, r.row.summary())
             else -> call.respondTransition(r)
@@ -472,6 +489,7 @@ private suspend fun submitTask(deps: SelfDevAutopilotRouteDeps, call: Applicatio
         is ProjectScope.Assigned -> scope.projectId
     }
     if (!deps.permit(call, caller, Permission.GOAL_WRITE, "task.submit", "TASK_SUBMIT", projectId)) return
+    if (!call.requireProjectScope(deps.operationContext, projectId)) return
     when (val result = deps.operations.submitTask(principal, key, title, body, repo, projectId)) {
         is SelfDevSubmitResult.Created -> {
             operatorLog.info("autopilot operator action: action=TASK_SUBMITTED actor={} taskId={} result=TASK_SUBMITTED", operatorTag(principal), result.task.taskId)
@@ -501,9 +519,11 @@ private suspend fun listTasks(deps: SelfDevAutopilotRouteDeps, call: Application
     // so the membership is the whole check here.
     val scope = deps.guard.readScope(caller.access)
     if (pinned != null && !scope.sees(pinned)) return call.respond(HttpStatusCode.NotFound, AutopilotError(PROJECT_NOT_FOUND))
+    if (pinned != null && !call.requireProjectScope(deps.operationContext, pinned)) return
+    val opFilter = deps.operationContext.projectFilterFor(call.operationContextOrLegacy())
     val project = when (val s = listScopeOf(pinned, call.request.queryParameters["projectId"])) {
         is ListScope.Refused -> return call.respond(s.status, AutopilotError(s.error))
-        is ListScope.Filtered -> scope.narrow(s.filter)
+        is ListScope.Filtered -> scope.narrow(s.filter).intersect(opFilter)
     }
     val rows = deps.operations.listTasks(LIST_LIMIT, project)
     deps.guard.recordReadShadow(caller.access, rows.map { it.projectId }, "task.list")
@@ -560,7 +580,9 @@ private suspend fun SelfDevAutopilotRouteDeps.permit(
     projectId: String? = null,
 ): Boolean {
     val result = guard.checkInProject(caller.access, projectId, permission, route)
-    if (result is GuardResult.Allow) return true
+    if (result is GuardResult.Allow) {
+        return call.resolveOperation(caller.principal, guard, operationContext) != null
+    }
     val code = (result as GuardResult.Deny).code
     operatorLog.info("autopilot operator refused: action={} actor={} result={}", action, if (caller.access.isAi) "AI" else "OPERATOR", if (caller.access.isAi) FORBIDDEN else code)
     call.respond(HttpStatusCode.Forbidden, AutopilotError(FORBIDDEN))

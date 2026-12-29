@@ -20,6 +20,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.readUTF8Line
 import java.math.BigDecimal
+import java.time.Clock
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.time.Duration
@@ -44,7 +45,18 @@ import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.coding.MonitorEvent
 import net.kigawa.kivra.coding.MonitorKind
 import net.kigawa.kivra.core.DevelopmentRunState
+import net.kigawa.kivra.core.hierarchy.Activity
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.ActivityStatus
+import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DomainBindPerm
+import net.kigawa.kivra.core.hierarchy.InMemoryActivityStore
+import net.kigawa.kivra.core.hierarchy.InMemoryOrderStore
+import net.kigawa.kivra.core.hierarchy.InMemoryTaskStore
+import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
 import net.kigawa.kivra.db.CodingAttemptRepository
+import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.CodingAttemptResult
 import net.kigawa.kivra.db.CodingAttemptUsageRepository
 import net.kigawa.kivra.db.CodingMonitorEventRepository
@@ -53,6 +65,9 @@ import net.kigawa.kivra.db.EnqueueResult
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.db.execUpdate
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
 import net.kigawa.kivra.auth.TaskApiIdentity
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.AfterAll
@@ -290,6 +305,70 @@ class RunExecutionRoutesTest {
             assertEquals(HttpStatusCode.OK, status("dev-creator"))
             assertEquals(HttpStatusCode.NotFound, status("someone-else"))
             assertEquals(HttpStatusCode.Unauthorized, status(null))
+        }
+    }
+
+    @Test
+    fun `normal mode restricts run execution to the selected user activity project`() = sharedDb.let { db ->
+        val projects = ProjectRepository(db.database, Clock.systemUTC())
+        val visible = projects.create("Execution visible", null).projectId
+        val outside = projects.create("Execution outside", null).projectId
+        val principal = ownerKey(OPERATOR_SUB)
+        val visibleRun = (db.runs.submitTask(principal, "exec-vis-${System.nanoTime()}", TITLE_MARKER, projectId = visible) as TaskSubmitResult.Created).run.runId.value
+        val outsideRun = (db.runs.submitTask(principal, "exec-out-${System.nanoTime()}", TITLE_MARKER, projectId = outside) as TaskSubmitResult.Created).run.runId.value
+        db.claimed(visibleRun)
+        db.claimed(outsideRun)
+        val activities = InMemoryActivityStore()
+        activities.put(
+            Activity(
+                id = ActivityId("root"),
+                parentId = null,
+                type = ActivityType.AI,
+                name = "root",
+                description = "",
+                operation = OperationDefinition(kind = "noop"),
+                domainBindPerms = setOf(DomainBindPerm(emptySet())),
+                scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+                revision = 0,
+                status = ActivityStatus.ACTIVE,
+            ),
+        )
+        activities.put(
+            Activity(
+                id = ActivityId("user-a"),
+                parentId = ActivityId("root"),
+                type = ActivityType.USER,
+                name = "user-a",
+                description = "",
+                operation = OperationDefinition(kind = "noop"),
+                domainBindPerms = setOf(DomainBindPerm(emptySet())),
+                scopedBindPerms = setOf(ScopedBindPerm(emptySet())),
+                revision = 0,
+                status = ActivityStatus.ACTIVE,
+                projectId = visible,
+            ),
+        )
+        val members = InMemoryUserActivityMemberStore()
+        members.add(ActivityId("user-a"), principal, Clock.systemUTC().instant())
+        val operations = OperationContextService(
+            activities = activities,
+            orders = InMemoryOrderStore(),
+            tasks = InMemoryTaskStore(),
+            userMembers = members,
+            grants = InMemoryOperationModeGrantStore(),
+            audit = InMemoryOperationAuditStore(),
+        )
+        testApplication {
+            setUp(deps(db).withGuard(offPermissionGuard(), operations))
+            suspend fun call(path: String): HttpResponse = client.get(path) {
+                header(HttpHeaders.Authorization, operator())
+                header("X-Kivra-Operation-Mode", "normal")
+                header("X-Acting-Activity", "user-a")
+            }
+            assertEquals(HttpStatusCode.OK, call(snapshotPath(visibleRun)).status)
+            val refused = call(snapshotPath(outsideRun))
+            assertEquals(HttpStatusCode.Forbidden, refused.status)
+            assertTrue(refused.bodyAsText().contains("FORBIDDEN_SCOPE"), refused.bodyAsText())
         }
     }
 

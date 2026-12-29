@@ -46,6 +46,8 @@ data class ApiPlanInvitation(
     val invitedBy: ApiHierarchyEntityRef? = null,
     val status: String,
     val createdAt: String = "",
+    /** 招待対象者に認可された最小メタデータ (Plan 名)。未設定なら非表示。 */
+    val planName: String? = null,
 )
 
 /** Project Definition (server `PlanDefinitionJson`)。計画段階で決まる Project の定義。 */
@@ -66,6 +68,7 @@ data class ApiPlanDefinition(
     val name: String,
     val description: String = "",
     val parentProjectId: String? = null,
+    val parentActivityId: String? = null,
     val requirements: List<ApiPlanRequirement> = emptyList(),
     val architecture: String = "",
     val scope: String = "",
@@ -95,6 +98,7 @@ data class ApiPlanRevision(
 data class ApiPlanProject(
     val id: String,
     val parentId: String? = null,
+    val parentActivityId: String? = null,
     val currentRevisionId: String? = null,
     val status: String,
     val createdAt: String = "",

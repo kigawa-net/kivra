@@ -75,3 +75,12 @@ fun covers(granted: Set<ExecPerm>, requested: Set<ExecPerm>): Boolean =
                 g.constraints.all { it in req.constraints }
         }
     }
+
+/**
+ * 保持している Exec Perm を「利用」してよいかの判定 (§19 権限失効: 失効後は新規の権限利用を拒否する、2026-12-19 確定)。
+ * [holder].execPerms が [requested] を覆っているときだけ許可し、そうでなければ [Refusal.EXCEEDS_HELD_PERMS] で拒否する (fail-closed)。
+ * 失効の巻き戻し ([RevocationService]) は保持集合から該当の Exec Perm をその場で取り除くため、
+ * 失効直後から新しい利用は即座に拒否される (実行中の Run は [TaskRunStatus.CANCELLING] へ移す)。
+ */
+fun checkExecPermUse(holder: ExecPermHolder, requested: Set<ExecPerm>): Decision =
+    if (covers(holder.execPerms, requested)) allowed() else refused(Refusal.EXCEEDS_HELD_PERMS)

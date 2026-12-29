@@ -111,6 +111,18 @@ data class BudgetSummary(
     val availableMinor: Long,
 )
 
+/** 通貨別の消費額の合計 (Order / Task 単位の集計、2026-12-19)。通貨コードの昇順。 */
+data class CostTotal(val currency: String, val amountMinor: Long, val entries: Int)
+
+/**
+ * コスト記録を通貨別に合計する。上限は持たない (上限は Activity の Budget のみ)。
+ * Order / Task 単位の消費額の集計に使う (2026-12-19 確定)。
+ */
+fun sumCostsByCurrency(entries: List<CostEntry>): List<CostTotal> =
+    entries.groupBy { it.amount.currency }
+        .map { (currency, rows) -> CostTotal(currency, rows.sumOf { it.amount.amountMinor }, rows.size) }
+        .sortedBy { it.currency }
+
 /** 通貨の一致を強制する加算。 */
 fun Money.plus(other: Money): Money {
     require(currency == other.currency) { "currency mismatch" }

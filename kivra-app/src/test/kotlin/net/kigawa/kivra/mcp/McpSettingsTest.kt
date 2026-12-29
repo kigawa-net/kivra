@@ -17,6 +17,7 @@ class McpSettingsTest {
             val allowedWhileOff = setOf(
                 McpSettings.ENV_ENABLED, McpSettings.ENV_WRITE_ENABLED, McpSettings.ENV_TASK_READ_ENABLED, McpSettings.ENV_TASK_STOP_ENABLED, McpSettings.ENV_TASK_SUBMIT_ENABLED, McpSettings.ENV_TASK_TEXT_ENABLED,
                 McpSettings.ENV_HIERARCHY_ENABLED, McpSettings.ENV_HIERARCHY_TEXT_ENABLED,
+                McpSettings.ENV_PLAN_ENABLED, McpSettings.ENV_PLAN_TEXT_ENABLED,
             )
             if ((key.startsWith("KIVRA_MCP_") || key == McpSettings.ENV_AGENT_ROLE) && key !in allowedWhileOff) {
                 throw AssertionError("an MCP variable was read while the endpoint is off")
@@ -165,5 +166,17 @@ class McpSettingsTest {
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_TEXT_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_HIERARCHY_ENABLED to "true")) }
         assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_HIERARCHY_ENABLED to "yes")) }
+    }
+
+    @Test
+    fun `the plan switch defaults to off, and the text switch needs it`() {
+        assertFalse(McpSettings.fromEnv(enabledEnv).planEnabled)
+        assertFalse(McpSettings.fromEnv(enabledEnv).planTextEnabled)
+        val on = McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_PLAN_ENABLED to "true") + (McpSettings.ENV_PLAN_TEXT_ENABLED to "true"))
+        assertTrue(on.planEnabled)
+        assertTrue(on.planTextEnabled)
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_PLAN_TEXT_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(mapOf(McpSettings.ENV_PLAN_ENABLED to "true")) }
+        assertFailsWith<IllegalStateException> { McpSettings.fromEnv(enabledEnv + (McpSettings.ENV_PLAN_ENABLED to "yes")) }
     }
 }

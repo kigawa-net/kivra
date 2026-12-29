@@ -25,6 +25,7 @@ enum class SelfDevPermission {
     ASSIGNEE_MANAGE,
     REQUEST_SUBMIT,
     REQUEST_DECIDE,
+    PRIVILEGED_MODE,
 }
 
 /**
@@ -91,6 +92,9 @@ enum class GatedOperation(val permission: SelfDevPermission) {
      * 送信可否・承認者の一致はサーバーが判定する (fail-closed)。UI の出し分けは UX のため。
      */
     MANAGE_HIERARCHY(SelfDevPermission.ORDER_MANAGE),
+
+    /** 特権モードの開始 (V87)。サーバは ADMIN にだけ与え、開始時にも再確認する。 */
+    START_PRIVILEGED_MODE(SelfDevPermission.PRIVILEGED_MODE),
 }
 
 private val ROLE_NAME = Regex("[A-Z_]{1,32}")

@@ -159,6 +159,38 @@ object HierarchyModificationRevisionsTable : Table("hierarchy_modification_revis
     override val primaryKey = PrimaryKey(requestId, seq)
 }
 
+/** V87: 認証ユーザー (owner key) と User Activity の対応。 */
+object HierarchyUserActivityMembersTable : Table("hierarchy_user_activity_members") {
+    val activityId = varchar("activity_id", 64)
+    val ownerKey = varchar("owner_key", 255)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(activityId, ownerKey)
+}
+
+/** V87: 特権モードの短期付与 (token hash のみ)。 */
+object OperationModeGrantsTable : Table("operation_mode_grants") {
+    val tokenHash = char("token_hash", 64)
+    val principalKey = varchar("principal_key", 255)
+    val issuedAt = datetime("issued_at")
+    val expiresAt = datetime("expires_at")
+    val revokedAt = datetime("revoked_at").nullable()
+    override val primaryKey = PrimaryKey(tokenHash)
+}
+
+/** V87: 操作コンテキスト・変更操作の追記専用監査記録。 */
+object OperationAuditEventsTable : Table("operation_audit_events") {
+    val id = long("id").autoIncrement()
+    val occurredAt = datetime("occurred_at")
+    val actorRef = char("actor_ref", 12)
+    val operationMode = varchar("operation_mode", 16)
+    val actingActivityId = varchar("acting_activity_id", 64).nullable()
+    val action = varchar("action", 128)
+    val target = varchar("target", 255).nullable()
+    val result = varchar("result", 32)
+    val detail = varchar("detail", 255).nullable()
+    override val primaryKey = PrimaryKey(id)
+}
+
 /** P2: 現行 order と集約 cycle Task の対応 (V72)。追記のみで、行の付け替えはしない。 */
 object HierarchyCycleTaskLinkTable : Table("hierarchy_cycle_task_links") {
     val currentOrderId = varchar("current_order_id", 64)

@@ -365,6 +365,17 @@ class HierarchyRoutesTest {
             assertEquals(1, orderRows.size)
             assertEquals("ACTIVITY_TO_OWN_ORDER_DOMAIN", orderRows[0].jsonObject.getValue("assignment").jsonPrimitive.content)
             assertEquals(activityId, orderRows[0].jsonObject.getValue("granter").jsonObject.getValue("id").jsonPrimitive.content)
+            // 付与先 (target) も返す。
+            assertEquals("ORDER", orderRows[0].jsonObject.getValue("target").jsonObject.getValue("kind").jsonPrimitive.content)
+            assertEquals(orderId, orderRows[0].jsonObject.getValue("target").jsonObject.getValue("id").jsonPrimitive.content)
+
+            // 付与元としての割当 (委譲先の確認、?role=granter)。
+            val delegated = bindings("/api/hierarchy/activities/$activityId/bindings?role=granter")
+            assertEquals(HttpStatusCode.OK, delegated.status)
+            val delegatedRows = Json.parseToJsonElement(delegated.bodyAsText()).jsonArray
+            assertEquals(1, delegatedRows.size)
+            assertEquals("ORDER", delegatedRows[0].jsonObject.getValue("target").jsonObject.getValue("kind").jsonPrimitive.content)
+            assertEquals(orderId, delegatedRows[0].jsonObject.getValue("target").jsonObject.getValue("id").jsonPrimitive.content)
 
             val taskBinds = bindings("/api/hierarchy/tasks/$taskId/bindings")
             assertEquals(HttpStatusCode.OK, taskBinds.status)
@@ -452,6 +463,71 @@ class HierarchyRoutesTest {
                 setBody("""{"granter":{"kind":"BOGUS","id":"x"},"target":{"kind":"TASK","id":"$taskId"}}""")
             }
             assertEquals(HttpStatusCode.BadRequest, badKind.status)
+        }
+    }
+
+    @Test
+    fun `bindings impact previews cascade without changing anything`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val a = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"A","type":"AI"}""")
+            }
+            val activityId = a.json().getValue("id").jsonPrimitive.content
+            val o = client.post("/api/hierarchy/orders") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"O","activityId":"$activityId","domainBinds":[{"resource":"repo","actions":["read"]}]}""")
+            }
+            val orderId = o.json().getValue("id").jsonPrimitive.content
+            val t = client.post("/api/hierarchy/tasks") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"T","orderId":"$orderId","execPerms":[{"resource":"repo","actions":["read"]}]}""")
+            }
+            val taskId = t.json().getValue("id").jsonPrimitive.content
+
+            val unauthorized = client.get("/api/hierarchy/bindings/impact")
+            assertEquals(HttpStatusCode.Unauthorized, unauthorized.status)
+
+            val impact = client.get(
+                "/api/hierarchy/bindings/impact?granterKind=ORDER&granterId=$orderId&targetKind=TASK&targetId=$taskId",
+            ) {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, impact.status)
+            assertEquals(1, impact.json().getValue("revoked").jsonPrimitive.content.toInt())
+            assertEquals("TASK", impact.json().getValue("stripped").jsonArray.single().jsonObject.getValue("kind").jsonPrimitive.content)
+            assertTrue(impact.json().getValue("stoppedRuns").jsonArray.isEmpty())
+
+            // プレビューは何も変えない (割当記録と Task の Exec 権限が残る)。
+            val taskAfterPreview = client.get("/api/hierarchy/tasks/$taskId") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(1, taskAfterPreview.json().getValue("execPerms").jsonArray.size)
+            val bindingsAfterPreview = client.get("/api/hierarchy/tasks/$taskId/bindings") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(1, Json.parseToJsonElement(bindingsAfterPreview.bodyAsText()).jsonArray.size)
+
+            val revoked = client.delete("/api/hierarchy/bindings") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"granter":{"kind":"ORDER","id":"$orderId"},"target":{"kind":"TASK","id":"$taskId"}}""")
+            }
+            assertEquals(HttpStatusCode.OK, revoked.status)
+            assertEquals(1, revoked.json().getValue("revoked").jsonPrimitive.content.toInt())
+
+            val bad = client.get("/api/hierarchy/bindings/impact?granterKind=BOGUS&granterId=x&targetKind=TASK&targetId=$taskId") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.BadRequest, bad.status)
+            val missingParams = client.get("/api/hierarchy/bindings/impact") {
+                header("X-Auth-Request-Email", OPERATOR)
+            }
+            assertEquals(HttpStatusCode.BadRequest, missingParams.status)
         }
     }
 

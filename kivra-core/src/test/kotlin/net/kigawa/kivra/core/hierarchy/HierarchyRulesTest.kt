@@ -115,6 +115,68 @@ class HierarchyRulesTest {
     }
 
     @Test
+    fun `message relation resolution refuses missing sender and recipient on every direction`() {
+        val activities = InMemoryActivityStore()
+        val orders = InMemoryOrderStore()
+        val tasks = InMemoryTaskStore()
+        val a1 = EntityRef.Activity(ActivityId("a1"))
+        val a2 = EntityRef.Activity(ActivityId("a2"))
+        val ghost = EntityRef.Activity(ActivityId("ghost"))
+        val o1 = EntityRef.Order(OrderId("o1"))
+        val t1 = EntityRef.Task(TaskId("t1"))
+
+        // 存在しない entity は Activity -> Activity でも関係を組まない (fail-closed)。
+        assertEquals(null, resolveMessageRelation(a1, a2, activities, orders, tasks))
+        assertEquals(null, resolveMessageRelation(a1, ghost, activities, orders, tasks))
+
+        activities.put(activity("a1"))
+        activities.put(activity("a2"))
+        orders.put(order("o1", "a1"))
+        tasks.put(
+            Task(
+                id = TaskId("t1"), orderId = OrderId("o1"), parentId = null, title = "t1", description = "",
+                execPerms = emptySet(), revision = 0, status = TaskStatus.PENDING,
+            ),
+        )
+
+        // 両端が存在すれば関係が組める。
+        assertEquals(MessageRelation(), resolveMessageRelation(a1, a2, activities, orders, tasks))
+        assertEquals(
+            MessageRelation(senderIsOwnerActivity = true),
+            resolveMessageRelation(a1, o1, activities, orders, tasks),
+        )
+        assertEquals(
+            MessageRelation(orderToOwnActivity = true),
+            resolveMessageRelation(o1, a1, activities, orders, tasks),
+        )
+        assertEquals(
+            MessageRelation(isDirectParentChild = true),
+            resolveMessageRelation(o1, t1, activities, orders, tasks),
+        )
+        assertEquals(
+            MessageRelation(isDirectParentChild = true),
+            resolveMessageRelation(t1, o1, activities, orders, tasks),
+        )
+
+        // 送信側・受信側のどちらが欠けても null。
+        assertEquals(null, resolveMessageRelation(ghost, a1, activities, orders, tasks))
+        assertEquals(null, resolveMessageRelation(a1, ghost, activities, orders, tasks))
+        assertEquals(null, resolveMessageRelation(ghost, o1, activities, orders, tasks))
+        assertEquals(null, resolveMessageRelation(o1, ghost, activities, orders, tasks))
+        assertEquals(null, resolveMessageRelation(t1, ghost, activities, orders, tasks))
+
+        // sendResolved は未知の送信者を NOT_FOUND で拒否する (MCP / REST 共通)。
+        val messages = MessageService(InMemoryMessageStore())
+        val message = Message(
+            id = MessageId("m1"), sender = ghost, recipient = a1, type = MessageType.REPORT,
+            content = "hi", conversationId = ConversationId("c1"), replyToId = null,
+            createdAt = java.time.Instant.now(),
+        )
+        assertEquals(refused(Refusal.NOT_FOUND), messages.sendResolved(message, activities, orders, tasks))
+        assertEquals(emptyList(), messages.forRecipient(a1))
+    }
+
+    @Test
     fun `domain and scoped binds are independent sets`() {
         // Domain と Scoped は独立した権限集合 (2026-12-19 確定)。Scoped ⊆ Domain の制約は無い。
         // Scoped のみを持つ Activity は作成できる。自身の Domain と Scoped の相互変換は

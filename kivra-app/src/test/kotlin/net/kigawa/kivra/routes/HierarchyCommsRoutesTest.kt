@@ -175,6 +175,24 @@ class HierarchyCommsRoutesTest {
             }
             assertEquals(HttpStatusCode.Created, sent.status)
 
+            val ghostSender = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"ghost"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"hi"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.NotFound, ghostSender.status, "unknown sender is refused")
+
+            val ghostRecipient = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"ghost"},"type":"REPORT","content":"hi"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.NotFound, ghostRecipient.status, "unknown recipient is refused")
+
             val listed = client.get("/api/hierarchy/messages?recipientKind=ACTIVITY&recipientId=child") {
                 header("X-Auth-Request-Email", OPERATOR)
             }

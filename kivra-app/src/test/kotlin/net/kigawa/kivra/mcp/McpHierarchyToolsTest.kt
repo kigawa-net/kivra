@@ -171,9 +171,19 @@ class McpHierarchyToolsTest {
     fun `message send and list follow the topology`() = TestDb().use { db ->
         testApplication {
             setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true))
+            val a1 = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"A1","type":"AI"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val a2 = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"A2","type":"AI"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
             val sent = callTool(
                 "kivra_hierarchy_message_send",
-                """{"sender":{"kind":"ACTIVITY","id":"a1"},"recipient":{"kind":"ACTIVITY","id":"a2"},"type":"REPORT","content":"hello"}""",
+                """{"sender":{"kind":"ACTIVITY","id":"$a1"},"recipient":{"kind":"ACTIVITY","id":"$a2"},"type":"REPORT","content":"hello"}""",
                 writeToken,
             )
             assertFalse(sent.isError(), sent.toString())
@@ -181,7 +191,7 @@ class McpHierarchyToolsTest {
 
             val listed = callTool(
                 "kivra_hierarchy_message_list",
-                """{"recipient":{"kind":"ACTIVITY","id":"a2"}}""",
+                """{"recipient":{"kind":"ACTIVITY","id":"$a2"}}""",
                 readToken,
             )
             assertFalse(listed.isError(), listed.toString())
@@ -191,10 +201,26 @@ class McpHierarchyToolsTest {
 
             val forbidden = callTool(
                 "kivra_hierarchy_message_send",
-                """{"sender":{"kind":"TASK","id":"t1"},"recipient":{"kind":"ACTIVITY","id":"a1"},"type":"REPORT","content":"hi"}""",
+                """{"sender":{"kind":"TASK","id":"t1"},"recipient":{"kind":"ACTIVITY","id":"$a1"},"type":"REPORT","content":"hi"}""",
                 writeToken,
             )
             assertTrue(forbidden.isError())
+
+            // 存在しない送信者・受信者は方向に関係なく拒否する (fail-closed)。
+            val ghostSender = callTool(
+                "kivra_hierarchy_message_send",
+                """{"sender":{"kind":"ACTIVITY","id":"ghost"},"recipient":{"kind":"ACTIVITY","id":"$a1"},"type":"REPORT","content":"hi"}""",
+                writeToken,
+            )
+            assertTrue(ghostSender.isError())
+            assertEquals("NOT_FOUND", ghostSender.errorCode())
+            val ghostRecipient = callTool(
+                "kivra_hierarchy_message_send",
+                """{"sender":{"kind":"ACTIVITY","id":"$a1"},"recipient":{"kind":"ACTIVITY","id":"ghost"},"type":"REPORT","content":"hi"}""",
+                writeToken,
+            )
+            assertTrue(ghostRecipient.isError())
+            assertEquals("NOT_FOUND", ghostRecipient.errorCode())
         }
     }
 

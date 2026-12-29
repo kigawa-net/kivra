@@ -64,6 +64,9 @@ import net.kigawa.kivra.core.hierarchy.parseEntityRef
 import net.kigawa.kivra.core.hierarchy.resolveRequestApprover
 import net.kigawa.kivra.hierarchy.HierarchyReactiveTrigger
 import net.kigawa.kivra.hierarchy.HierarchyRunStopService
+import net.kigawa.kivra.routes.OperationContext
+import net.kigawa.kivra.routes.OperationContextService
+import net.kigawa.kivra.routes.OperationMode
 import net.kigawa.kivra.routes.validatedText
 import org.slf4j.LoggerFactory
 
@@ -127,6 +130,12 @@ class McpHierarchyDeps(
     val projectExists: (String) -> Boolean = { true },
     /** reactive Activity への到着 push。未配線 (既定) では送信のみ行う。 */
     val controller: OperationController = OperationController(),
+    /**
+     * 操作コンテキスト (docs/design/23)。配線時、`message_send` の sender / recipient と `modification_decide` の
+     * approver は、呼び出しが解決済みの操作コンテキスト (通常モード = 選択中 User Activity の配下、特権モード = 全対象)
+     * に従う。ヘッダの無い呼び出し (コンテキスト未解決) は fail-closed で拒否する。未配線なら従来どおり。
+     */
+    val operations: OperationContextService? = null,
 )
 
 class McpHierarchyTools(private val deps: McpHierarchyDeps) {
@@ -420,10 +429,16 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("sender", "recipient", "type", "content", "conversation_id")
         val sender = args.entityRef("sender") ?: throw InvalidParamsException("sender has an invalid format")
         val recipient = args.entityRef("recipient") ?: throw InvalidParamsException("recipient has an invalid format")
+        // 操作コンテキスト (docs/design/23)。REST と同じく、通常モードでは sender / recipient とも選択中 User Activity の
+        // 配下に限る (§6.2 の関係検証はその後)。特権モードだけが通信制限を管理操作として上書きする。
+        val operation = caller.operationContext() ?: return@McpTool operationRequiredOutcome()
+        if (!operation.allows(deps.operations) { it.allowsEntity(sender) && it.allowsEntity(recipient) }) {
+            return@McpTool scopeOutcome()
+        }
         val type = try {
             MessageType.valueOf(args.requiredString("type"))
         } catch (_: IllegalArgumentException) {
@@ -445,7 +460,10 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             createdAt = java.time.Instant.now(),
         )
         when (
-            val decision = deps.messageService.sendResolved(message, deps.activityStore, deps.orderStore, deps.taskStore)
+            val decision = deps.messageService.sendResolved(
+                message, deps.activityStore, deps.orderStore, deps.taskStore,
+                privileged = operation.isPrivilegedMode(),
+            )
         ) {
             is Decision.Allowed -> {
                 hierarchyOperatorLog.info("hierarchy message send id=${message.id.value} via=mcp")
@@ -562,14 +580,22 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "approver", "approved")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val approver = args.entityRef("approver") ?: throw InvalidParamsException("approver has an invalid format")
+        // 操作コンテキスト (docs/design/23)。通常モードでは承認者も選択中 User Activity の配下でなければならない
+        // (境界の User Activity 自身の改変を、範囲外の親を名乗って承認させない)。特権モードだけが上書きする。
+        val operation = caller.operationContext() ?: return@McpTool operationRequiredOutcome()
+        if (operation.mode == OperationMode.NORMAL && !operation.allows(deps.operations) { it.allowsEntity(approver) }) {
+            return@McpTool scopeOutcome()
+        }
         val approved = (args["approved"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull
             ?: throw InvalidParamsException("approved has an invalid format")
         when (
-            val decision = deps.modificationManager.decide(ModificationRequestId(id), approver, approved)
+            val decision = deps.modificationManager.decide(
+                ModificationRequestId(id), approver, approved, privileged = operation.mode == OperationMode.PRIVILEGED,
+            )
         ) {
             is Decision.Allowed -> {
                 hierarchyOperatorLog.info("hierarchy modification decide id=$id via=mcp")
@@ -1848,6 +1874,25 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             }, "REFUSED",
         )
     }
+
+    /**
+     * 呼び出しの操作コンテキスト (docs/design/23)。操作コンテキスト service が未配線なら null (呼び出し側は従来どおり
+     * 検証しない)。配線済みでヘッダの無い呼び出し (コンテキスト未解決) も null で、主体を名乗る tool は拒否する。
+     */
+    private fun McpCaller.operationContext(): OperationContext? = deps.operations?.let { this.operation }
+
+    /** REST の `scopeAllows` と同じ則。[operations] が未配線なら常に true。 */
+    private fun OperationContext.allows(
+        operations: OperationContextService?,
+        predicate: (OperationContextService.OperationScope) -> Boolean,
+    ): Boolean = operations == null || predicate(operations.scope(this))
+
+    private fun OperationContext.isPrivilegedMode(): Boolean = mode == OperationMode.PRIVILEGED
+
+    private fun operationRequiredOutcome() =
+        ToolOutcome(true, "operation context required", reasonCode("OPERATION_CONTEXT_REQUIRED"), "FORBIDDEN")
+
+    private fun scopeOutcome() = ToolOutcome(true, "forbidden scope", reasonCode("FORBIDDEN_SCOPE"), "FORBIDDEN")
 
     private fun refusedOutcome(decision: GrantDecision.Refused): ToolOutcome = when (decision.reason) {
         Refusal.NOT_FOUND -> ToolOutcome(true, "not found", reasonCode("NOT_FOUND"), "NOT_FOUND")

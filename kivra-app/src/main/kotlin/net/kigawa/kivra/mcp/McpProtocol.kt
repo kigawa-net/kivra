@@ -12,6 +12,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.ReadScope
+import net.kigawa.kivra.routes.OperationContext
 import net.kigawa.kivra.routes.GuardAccess
 import net.kigawa.kivra.routes.GuardResult
 import net.kigawa.kivra.routes.PermissionGuard
@@ -64,6 +65,12 @@ class McpCaller(
     val readScope: ReadScope = ReadScope.All,
     /** Records what ENFORCE would hide, for the rows a read returns (SHADOW only; a no-op otherwise). The route names it, never a person. */
     val recordRead: (projectIds: Collection<String?>, route: String) -> Unit = { _, _ -> },
+    /**
+     * The operation context of the request (docs/design/23: the selected User Activity of the normal mode, or the privileged
+     * mode), resolved at the `/mcp` entrance from the same headers as the REST routes. Null when the entrance does not
+     * resolve one (the operation context service is not wired, as in the tool tests): the tools then apply no scope.
+     */
+    val operation: OperationContext? = null,
 )
 
 /**
@@ -107,6 +114,8 @@ class McpDispatch(
     val rateLimited: Boolean = false,
     /** The run the call named, for the audit line only. */
     val runId: String? = null,
+    /** Set by `tools/call` when the named tool changes state: the route audits these calls in the operation audit store. */
+    val write: Boolean = false,
 )
 
 internal fun rpcResult(id: JsonElement, result: JsonElement): JsonObject = buildJsonObject {
@@ -217,7 +226,10 @@ class McpDispatcher(
         val name = stringOf(obj["name"]) ?: throw InvalidParamsException("name is required")
         val tool = tools.firstOrNull { it.name == name } ?: throw InvalidParamsException("unknown tool")
         if (tool.scope !in caller.scopes) {
-            return McpDispatch(rpcError(id, RpcCode.INSUFFICIENT_SCOPE, "insufficient scope"), "tools/call", tool.name, "insufficient_scope", tool.scope)
+            return McpDispatch(
+                rpcError(id, RpcCode.INSUFFICIENT_SCOPE, "insufficient scope"), "tools/call", tool.name, "insufficient_scope", tool.scope,
+                write = tool.write,
+            )
         }
         val arguments = when (val raw = obj["arguments"]) {
             null -> buildJsonObject { }
@@ -227,6 +239,7 @@ class McpDispatcher(
         if (tool.write && writeRateLimiter != null && !writeRateLimiter.allow(caller.principal)) {
             return McpDispatch(
                 rpcError(id, RpcCode.RATE_LIMITED, "rate limit exceeded"), "tools/call", tool.name, "rate_limited", rateLimited = true,
+                write = tool.write,
             )
         }
         // After the scope, the input shape and the write rate limit, and before the handler reads the input: where the handlers refused the AI.
@@ -237,6 +250,7 @@ class McpDispatcher(
             caller.principal, caller.scopes, access.isAi, caller.legacyAdmin,
             readScope = guard.readScope(access),
             recordRead = { projectIds, route -> guard.recordReadShadow(access, projectIds, route, VIA_MCP) },
+            operation = caller.operation,
         )
         val outcome = try {
             tool.handler(acting, arguments)
@@ -246,7 +260,7 @@ class McpDispatcher(
             throw e
         } catch (e: Exception) {
             logger.error("MCP tool failed: tool={} exceptionType={}", tool.name, e.javaClass.simpleName)
-            return McpDispatch(rpcError(id, RpcCode.INTERNAL_ERROR, "internal error"), "tools/call", tool.name, "internal_error")
+            return McpDispatch(rpcError(id, RpcCode.INTERNAL_ERROR, "internal error"), "tools/call", tool.name, "internal_error", write = tool.write)
         }
         val result = buildJsonObject {
             putJsonArray("content") {
@@ -258,7 +272,7 @@ class McpDispatcher(
             put("structuredContent", outcome.structured)
             put("isError", outcome.isError)
         }
-        return McpDispatch(rpcResult(id, result), "tools/call", tool.name, outcome.code, runId = outcome.runId)
+        return McpDispatch(rpcResult(id, result), "tools/call", tool.name, outcome.code, runId = outcome.runId, write = tool.write)
     }
 
     /** The tool's refusal for a caller without the permission: the fixed `forbidden` result the task tools always gave the AI. */

@@ -7,6 +7,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
@@ -26,7 +27,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.auth.OidcTestTokens
+import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
+import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
+import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.core.hierarchy.ActivityManager
+import net.kigawa.kivra.core.hierarchy.ActivityId
+import net.kigawa.kivra.core.hierarchy.OrderId
+import net.kigawa.kivra.core.hierarchy.TaskId
 import net.kigawa.kivra.core.hierarchy.OrderManager
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.db.DbActivityStore
@@ -69,7 +77,7 @@ class McpHierarchyToolsTest {
         McpSettings.ENV_WRITE_RATE_PER_MINUTE to "1000",
     )
 
-    private fun hierarchyDeps(db: TestDb, textEnabled: Boolean): McpHierarchyDeps {
+    private fun hierarchyDeps(db: TestDb, textEnabled: Boolean, operations: OperationContextService? = null): McpHierarchyDeps {
         val activities = DbActivityStore(db.database, clock)
         val orders = DbOrderStore(db.database, clock)
         val tasks = DbTaskStore(db.database, clock)
@@ -116,6 +124,7 @@ class McpHierarchyToolsTest {
             ),
             net.kigawa.kivra.core.hierarchy.GrantService(activities, orders, tasks, bindings),
             textEnabled = textEnabled,
+            operations = operations,
         )
     }
 
@@ -124,6 +133,7 @@ class McpHierarchyToolsTest {
         hierarchy: Boolean = true,
         text: Boolean = false,
         guard: PermissionGuard? = null,
+        operations: OperationContextService? = null,
         writeEnabled: Boolean = false,
     ): McpRouteDeps {
         val e = env(hierarchy, text, writeEnabled)
@@ -131,7 +141,8 @@ class McpHierarchyToolsTest {
             McpSettings.fromEnv(e), e, db.runs, repo,
             jwkProvider = OidcTestTokens.jwks(), guard = guard,
             projects = ProjectRepository(db.database, clock),
-            hierarchy = hierarchyDeps(db, text).takeIf { hierarchy },
+            hierarchy = hierarchyDeps(db, text, operations).takeIf { hierarchy },
+            operations = operations,
         )!!
     }
 
@@ -142,10 +153,11 @@ class McpHierarchyToolsTest {
         }
     }
 
-    private suspend fun ApplicationTestBuilder.rpc(body: String, token: String): HttpResponse =
+    private suspend fun ApplicationTestBuilder.rpc(body: String, token: String, extraHeaders: Map<String, String> = emptyMap()): HttpResponse =
         client.post("/mcp") {
             header(HttpHeaders.Host, McpTestTokens.HOST)
             header(HttpHeaders.Authorization, "Bearer $token")
+            extraHeaders.forEach { (name, value) -> header(name, value) }
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -157,6 +169,11 @@ class McpHierarchyToolsTest {
 
     private suspend fun ApplicationTestBuilder.callTool(name: String, args: String, token: String): JsonObject =
         rpc(call(name, args), token).json()
+
+    /** 通常モード (docs/design/23): 選択中 User Activity として操作するヘッダ。 */
+    private fun normalMode(actingActivityId: String) = mapOf("X-Kivra-Operation-Mode" to "normal", "X-Acting-Activity" to actingActivityId)
+
+    private fun JsonObject.errorMessage(): String = this["error"]!!.jsonObject["message"]!!.jsonPrimitive.content
 
     private suspend fun ApplicationTestBuilder.listed(token: String): List<String> =
         rpc("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", token).json()["result"]!!.jsonObject["tools"]!!.jsonArray
@@ -221,6 +238,107 @@ class McpHierarchyToolsTest {
             )
             assertTrue(ghostRecipient.isError())
             assertEquals("NOT_FOUND", ghostRecipient.errorCode())
+        }
+    }
+
+    @Test
+    fun `message send and decide follow the operation context of the request`() = TestDb().use { db ->
+        testApplication {
+            // 操作コンテキスト (docs/design/23)。sub-bob は USER Activity "u" に対応付けられた運用者。
+            val activities = DbActivityStore(db.database, clock)
+            val members = InMemoryUserActivityMemberStore()
+            val bobOwner = oidcOwnerKey(OidcTestTokens.ISSUER, "sub-bob")!!
+            val operations = OperationContextService(
+                activities, DbOrderStore(db.database, clock), DbTaskStore(db.database, clock),
+                members, InMemoryOperationModeGrantStore(), InMemoryOperationAuditStore(),
+            )
+            setUp(deps(db, hierarchy = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner), text = true, operations = operations))
+            val user = callTool("kivra_hierarchy_activity_create", """{"name":"U","type":"USER"}""", writeToken)
+                .structured()["id"]!!.jsonPrimitive.content
+            val child = callTool(
+                "kivra_hierarchy_activity_create",
+                """{"name":"C","type":"AI","parent_id":"$user"}""",
+                writeToken,
+            ).structured()["id"]!!.jsonPrimitive.content
+            val outsider = callTool("kivra_hierarchy_activity_create", """{"name":"R","type":"AI"}""", writeToken)
+                .structured()["id"]!!.jsonPrimitive.content
+            members.add(ActivityId(user), bobOwner, java.time.Instant.now())
+
+            // ヘッダの無い呼び出しは主体を名れない (fail closed)。従来の読み取りは変わらない。
+            val noContext = rpc(
+                call(
+                    "kivra_hierarchy_message_send",
+                    """{"sender":{"kind":"ACTIVITY","id":"$child"},"recipient":{"kind":"ACTIVITY","id":"$user"},"type":"REPORT","content":"hi"}""",
+                ),
+                writeToken,
+            ).json()
+            assertTrue(noContext.result()["isError"]!!.jsonPrimitive.content.toBoolean(), noContext.toString())
+            assertEquals("OPERATION_CONTEXT_REQUIRED", noContext.structured()["reason_code"]!!.jsonPrimitive.content)
+
+            // 通常モード: 選択中 User Activity の配下だけを送受信者にできる。
+            val inScope = rpc(
+                call(
+                    "kivra_hierarchy_message_send",
+                    """{"sender":{"kind":"ACTIVITY","id":"$child"},"recipient":{"kind":"ACTIVITY","id":"$user"},"type":"REPORT","content":"hi"}""",
+                ),
+                writeToken,
+                normalMode(user),
+            ).json()
+            assertFalse(inScope.isError(), inScope.toString())
+            val outOfScope = rpc(
+                call(
+                    "kivra_hierarchy_message_send",
+                    """{"sender":{"kind":"ACTIVITY","id":"$outsider"},"recipient":{"kind":"ACTIVITY","id":"$user"},"type":"REPORT","content":"hi"}""",
+                ),
+                writeToken,
+                normalMode(user),
+            ).json()
+            assertTrue(outOfScope.isError(), "a sender outside the selected User Activity is refused")
+            assertEquals("FORBIDDEN_SCOPE", outOfScope.structured()["reason_code"]!!.jsonPrimitive.content)
+
+            // 決定も同じく、承認者 (ここでは選択中 User Activity 自身) が配下に限る。範囲外の承認者は拒否。
+            val requested = rpc(
+                call(
+                    "kivra_hierarchy_modification_request",
+                    """{"target":{"kind":"ACTIVITY","id":"$child"},"expected_revision":0,"target_path":"description","new_value":"updated","reason":"clarify"}""",
+                ),
+                writeToken,
+                normalMode(user),
+            ).json()
+            assertFalse(requested.isError(), requested.toString())
+            assertEquals(user, requested.structured()["approver"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            val requestId = requested.structured()["id"]!!.jsonPrimitive.content
+            val wrongApprover = rpc(
+                call(
+                    "kivra_hierarchy_modification_decide",
+                    """{"id":"$requestId","approver":{"kind":"ACTIVITY","id":"$outsider"},"approved":true}""",
+                ),
+                writeToken,
+                normalMode(user),
+            ).json()
+            assertTrue(wrongApprover.isError(), "an approver outside the selected User Activity is refused")
+            assertEquals("FORBIDDEN_SCOPE", wrongApprover.structured()["reason_code"]!!.jsonPrimitive.content)
+            val decided = rpc(
+                call(
+                    "kivra_hierarchy_modification_decide",
+                    """{"id":"$requestId","approver":{"kind":"ACTIVITY","id":"$user"},"approved":true}""",
+                ),
+                writeToken,
+                normalMode(user),
+            ).json()
+            assertFalse(decided.isError(), decided.toString())
+
+            // 対応付けの無い Activity を名乗る要求は入口で拒否される (REST と同じ 403 acting_forbidden)。
+            val impostor = client.post("/mcp") {
+                header(HttpHeaders.Host, McpTestTokens.HOST)
+                header(HttpHeaders.Authorization, "Bearer $writeToken")
+                header("X-Kivra-Operation-Mode", "normal")
+                header("X-Acting-Activity", outsider)
+                contentType(ContentType.Application.Json)
+                setBody(call("kivra_hierarchy_activity_get", """{"id":"$user"}"""))
+            }
+            assertEquals(HttpStatusCode.Forbidden, impostor.status)
+            assertEquals("acting_forbidden", impostor.json().errorMessage())
         }
     }
 

@@ -9,6 +9,7 @@ import net.kigawa.kivra.db.SelfDevOperatorRepository
 import net.kigawa.kivra.db.TaskRequestRepository
 import net.kigawa.kivra.github.RepoRef
 import net.kigawa.kivra.routes.PermissionGuard
+import net.kigawa.kivra.routes.OperationContextService
 import net.kigawa.kivra.routes.legacyPermissionGuard
 
 /**
@@ -46,6 +47,11 @@ fun buildMcpRouteDeps(
      * condition as the REST request routes. The submit follows the write switch; the list is always registered while it is set.
      */
     requests: TaskRequestRepository? = null,
+    /**
+     * The operation context of docs/design/23. Wired, `/mcp` resolves the operation headers of a request (see [McpRouteDeps.operations]).
+     * Null (the default) leaves the MCP entrance as before.
+     */
+    operations: OperationContextService? = null,
 ): McpRouteDeps? {
     if (!settings.enabled) return null
     val oidc = OidcJwtConfig.fromEnv(env).copy(audience = checkNotNull(settings.audience))
@@ -76,6 +82,8 @@ fun buildMcpRouteDeps(
         dispatcher = McpDispatcher(tools, McpRateLimiter(settings.writeRatePerMinute), permissionGuard),
         rateLimiter = McpRateLimiter(settings.ratePerMinute),
         tokenAuth = tokenAuth,
+        guard = guard,
+        operations = operations,
     )
 }
 

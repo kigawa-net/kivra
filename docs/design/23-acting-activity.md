@@ -32,7 +32,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 | 通常モードの旧来 API | `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、`/api/runs*`、`/api/tasks`、`/api/admin/runs*`、`/api/selfdev/*`、Project 配下画面向け API も通常モードの対象範囲に従う。見える Project は、選択中 User Activity 部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ Plan 由来 Project の和。一覧は ReadScope と `ProjectFilter.Within` の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE` (既存の隠蔽経路は 404)、全対象操作 (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理) は通常モード拒否。特権 / LEGACY は従来どおり |
 | 招待待ちの Plan 名 | 招待 JSON (`GET /api/invitations?activityId=`、`GET /api/invitations/{id}`、招待作成応答) に任意の `planName` を付け、招待対象者 (通常モードは招待先本人または Plan 参加者のみ単体取得可) に Plan 名だけを最小メタデータとして返す。Plan の説明・Definition は返さず、範囲外の単体取得は 403 `forbidden_scope` |
 | 境界 Activity の Permissions | 通常モードで選択中 User Activity 自身の Permissions タブでは親 Activity を取得せず、親からの未割当権限は「通常モードの操作範囲外」と明示する。親の権限内容は開示せず、自分の割当済み権限・割当記録だけを表示する |
-| 互換 | 権限モード OFF の開発用で明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE ではヘッダ無しも通常会話として扱う。既存 MCP の認可は変更しない |
+| 互換 | 権限モード OFF の開発用で明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE ではヘッダ無しも通常会話として扱う。MCP は操作ヘッダ付きの要求だけ操作コンテキストを解決し、`message_send` / `modification_decide` が範囲を検証する (docs/design/18「MCP の操作コンテキスト」) |
 
 ## 3. 実装
 
@@ -71,7 +71,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 - `Application.kt`: `OperationContextService` を DB Store で配線し、`configureOidcSessionRoutes` のログアウトで
   本人の特権付与を全失効する。
 - `auth/Permissions.kt`: `Permission.PRIVILEGED_MODE` を追加。ENFORCE では `Role.ADMIN` だけが持ち、OFF/SHADOW の
-  旧来管理者も開始できる。MCP の権限表・認可は変更しない。
+  旧来管理者も開始できる。MCP の権限表 (scope と役割) は変更しない。操作コンテキストは docs/design/18「MCP の操作コンテキスト」。
 
 ### 3.3 クライアント
 

@@ -468,6 +468,7 @@ internal fun Application.appModule(env: Map<String, String>) {
         audit = net.kigawa.kivra.db.DbPlanAuditStore(database),
         costs = net.kigawa.kivra.db.DbPlanCostStore(database),
         budgets = hierarchyBudgets,
+        memories = net.kigawa.kivra.db.DbPlannerMemoryStore(database),
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)

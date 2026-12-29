@@ -257,6 +257,16 @@ class McpPlanToolsTest {
                 assertEquals("act-backend", planner["activity_id"]!!.jsonPrimitive.content)
                 assertEquals("ACTIVE", planner["status"]!!.jsonPrimitive.content)
 
+                // Working memory: written while planning, text-gated in the context read.
+                val memoryAdded = callTool(
+                    "kivra_plan_memory_add",
+                    """{"plan_id":"$planId","planner_id":"$plannerId","content":"論点: OIDC の範囲"}""",
+                    writeToken,
+                )
+                assertFalse(memoryAdded.isError(), memoryAdded.toString())
+                assertEquals("true", memoryAdded.structured()["untrusted"]!!.jsonPrimitive.content)
+                assertEquals("論点: OIDC の範囲", memoryAdded.structured()["memory"]!!.jsonObject["content"]!!.jsonPrimitive.content)
+
                 val revised = callTool(
                     "kivra_plan_revision_add",
                     """{"plan_id":"$planId","planner_id":"$plannerId","rationale":"初版","definition":{""" +
@@ -331,6 +341,28 @@ class McpPlanToolsTest {
                 val aiCosts = callTool("kivra_plan_costs", """{"plan_id":"$planId"}""", aiToken)
                 assertFalse(aiCosts.isError(), aiCosts.toString())
                 assertFalse(aiCosts.structured()["costs"]!!.jsonArray.single().jsonObject.containsKey("note"))
+
+                // Context composes plan / planners / active revision / messages / memories; text is gated.
+                val context = callTool(
+                    "kivra_plan_context",
+                    """{"plan_id":"$planId","planner_id":"$plannerId"}""",
+                    readToken,
+                )
+                assertFalse(context.isError(), context.toString())
+                assertTrue(context.structured().containsKey("active_revision"))
+                assertEquals(plannerId, context.structured()["planner"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+                assertEquals(
+                    "論点: OIDC の範囲",
+                    context.structured()["memories"]!!.jsonArray.single().jsonObject["content"]!!.jsonPrimitive.content,
+                )
+                val aiContext = callTool(
+                    "kivra_plan_context",
+                    """{"plan_id":"$planId","planner_id":"$plannerId"}""",
+                    aiToken,
+                )
+                assertFalse(aiContext.isError(), aiContext.toString())
+                assertFalse(aiContext.structured()["memories"]!!.jsonArray.single().jsonObject.containsKey("content"))
+                assertFalse(aiContext.structured().containsKey("untrusted"))
 
                 // The AI principal never receives text, even while the text switch is on.
                 val aiAudit = callTool("kivra_plan_audit", """{"plan_id":"$planId"}""", aiToken)

@@ -54,6 +54,7 @@ class PlanDbTest {
         messages = DbPlanMessageStore(db.database),
         audit = DbPlanAuditStore(db.database),
         costs = DbPlanCostStore(db.database),
+        memories = DbPlannerMemoryStore(db.database),
     )
 
     private fun activity(id: String): Activity = Activity(
@@ -295,6 +296,36 @@ class PlanDbTest {
         assertEquals(ActivityId("act-backend"), loaded.single().activityId)
         assertEquals(listOf(CostTotal("JPY", 600, 1)), plans.costTotals(create.id))
         assertEquals(mapOf(planner.id to listOf(CostTotal("JPY", 600, 1))), plans.costTotalsByPlanner(create.id))
+    }
+
+    @Test
+    fun `planner memories round trip through V90`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        val create = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", ""),
+        ).plan
+        plans.invite(create.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.acceptInvitation(plans.invitationsOf(create.id).single().id)
+        val planner = plans.plannersOf(create.id).single()
+
+        val first = assertIs<net.kigawa.kivra.core.plan.PlanMemoryResult.Created>(
+            plans.addMemory(create.id, planner.id, "論点: SSO の対象範囲"),
+        ).memory
+        val second = assertIs<net.kigawa.kivra.core.plan.PlanMemoryResult.Created>(
+            plans.addMemory(create.id, planner.id, "次: コスト試算"),
+        ).memory
+        val store = DbPlannerMemoryStore(db.database)
+        val loaded = store.ofPlanner(create.id, planner.id)
+        // 固定クロックなので (createdAt, id) 昇順は id 順になる。内容の集合で確かめる。
+        assertEquals(setOf("論点: SSO の対象範囲", "次: コスト試算"), loaded.map { it.content }.toSet())
+        assertTrue(loaded.any { it.id == first.id } && loaded.any { it.id == second.id })
+        assertEquals(loaded.map { it.id }.toSet(), store.ofPlan(create.id).map { it.id }.toSet())
+        // コンテキストにも作業メモが入る。
+        assertEquals(2, plans.contextOf(create.id, planner.id)?.memories?.size)
     }
 
     @Test

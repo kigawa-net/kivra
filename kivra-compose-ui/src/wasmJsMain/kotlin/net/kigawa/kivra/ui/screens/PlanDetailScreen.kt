@@ -47,6 +47,7 @@ import net.kigawa.kivra.ui.api.ApiPlanDefinition
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
 import net.kigawa.kivra.ui.api.ApiPlanMessage
 import net.kigawa.kivra.ui.api.ApiPlanPlanner
+import net.kigawa.kivra.ui.api.ApiPlanPlannerContext
 import net.kigawa.kivra.ui.api.ApiPlanProject
 import net.kigawa.kivra.ui.api.ApiPlanProjectRevision
 import net.kigawa.kivra.ui.api.ApiPlanRevision
@@ -265,6 +266,12 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                     costs = costs.value,
                     onRecordCost = { plannerId, amountMinor, note ->
                         write("費用の記録") { ApiClient.recordPlanPlannerCost(planId, plannerId, amountMinor, note = note) }
+                    },
+                    reloadKey = reload,
+                    onAddMemory = { plannerId, content ->
+                        write("メモの追加") {
+                            ApiClient.addPlanMemory(planId, plannerId, content, activityOfPlanner[plannerId])
+                        }
                     },
                 )
                 "Invitations" -> PlanInvitationsTab(
@@ -492,6 +499,8 @@ private fun PlanPlannersTab(
     onRemove: (String) -> Unit,
     costs: ApiPlanCosts?,
     onRecordCost: (plannerId: String, amountMinor: Long, note: String) -> Unit,
+    reloadKey: Int,
+    onAddMemory: (plannerId: String, content: String) -> Unit,
 ) {
     Column {
         if (canManage && canInvitePlan(plan.status)) {
@@ -626,6 +635,82 @@ private fun PlanPlannersTab(
                         enabled = (amount.toLongOrNull() ?: 0L) > 0,
                         modifier = Modifier.padding(top = 8.dp),
                     ) { SelectableText("費用を記録") }
+                }
+            }
+        }
+        // コンテキストと作業メモ (docs/design/26-plan-context-memory.md)。Planner ごとに表示し、メモは本人操作で追加する。
+        val contextPlanners = planners.value ?: emptyList()
+        if (contextPlanners.isNotEmpty()) {
+            var contextPickedRaw by remember(plan.id) { mutableStateOf("") }
+            val contextPickedId = contextPickedRaw.takeIf { id -> contextPlanners.any { it.id == id } }
+                ?: contextPlanners.first().id
+            val contextPlanner = contextPlanners.first { it.id == contextPickedId }
+            val context = rememberLoad<ApiPlanPlannerContext>(plan.id to contextPickedId to reloadKey) {
+                ApiClient.getPlanPlannerContext(plan.id, contextPickedId)
+            }
+            SelectableText(
+                "作業メモとコンテキスト",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            OptionPicker(
+                label = "Planner を選ぶ",
+                options = contextPlanners.map { it.id to it.activityId },
+                selected = contextPickedId,
+                onSelect = { contextPickedRaw = it ?: contextPickedId },
+                enabled = true,
+            )
+            LoadedView(context) { ctx ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SelectableText(
+                        "Active Revision: " + (ctx.activeRevision?.let { "Revision ${it.revision}" } ?: "未作成"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SelectableText(
+                        "議論 ${ctx.messages.size} 件 · メモ ${ctx.memories.size} 件",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ctx.targetProject?.let {
+                        SelectableText(
+                            "対象 Project: ${projectStatusLabel(it.status)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                ctx.memories.sortedByDescending { it.createdAt }.forEach { memory ->
+                    SelectableText("・ ${memory.content}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            val writableMemory = canDiscuss(plan.status) && canSpeakInDiscussion(contextPlanner.status)
+            if (canManage && writableMemory) {
+                val allowed = canActAs(contextPlanner.activityId)
+                var memoryText by remember(plan.id, contextPickedId) { mutableStateOf("") }
+                OutlinedTextField(
+                    value = memoryText,
+                    onValueChange = { memoryText = it.take(2000) },
+                    label = { SelectableText("作業メモ (2000 文字まで)") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    minLines = 2,
+                )
+                Button(
+                    onClick = {
+                        if (memoryText.isNotBlank()) {
+                            onAddMemory(contextPickedId, memoryText.trim())
+                            memoryText = ""
+                        }
+                    },
+                    enabled = allowed && memoryText.isNotBlank(),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) { SelectableText("メモを追加") }
+                if (!allowed) {
+                    SelectableText(
+                        "メモの追加は ${contextPlanner.activityId} として行います (ヘッダの「操作:」で切り替え)。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

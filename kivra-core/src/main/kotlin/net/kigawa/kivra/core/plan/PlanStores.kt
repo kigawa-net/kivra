@@ -133,6 +133,25 @@ class InMemoryPlanAuditStore : PlanAuditStore {
 }
 
 /**
+ * Planner の作業メモの Store (docs/design/26-plan-context-memory.md)。追記専用で、書き換え・削除は無い。
+ * 読み出しの順序は (createdAt, id) 昇順。
+ */
+interface PlannerMemoryStore {
+    fun ofPlan(planId: PlanId): List<PlannerMemory>
+    fun ofPlanner(planId: PlanId, plannerId: PlannerId): List<PlannerMemory>
+    fun put(memory: PlannerMemory)
+}
+
+class InMemoryPlannerMemoryStore : PlannerMemoryStore {
+    private val rows = ConcurrentHashMap<PlannerMemoryId, PlannerMemory>()
+    override fun ofPlan(planId: PlanId): List<PlannerMemory> =
+        rows.values.filter { it.planId == planId }.sortedWith(compareBy({ it.createdAt }, { it.id.value }))
+    override fun ofPlanner(planId: PlanId, plannerId: PlannerId): List<PlannerMemory> =
+        ofPlan(planId).filter { it.plannerId == plannerId }
+    override fun put(memory: PlannerMemory) { rows[memory.id] = memory }
+}
+
+/**
  * Planner の計画策定費用の Store (docs/design/25-plan-cost.md)。追記専用で、書き換え・削除は無い。
  * 読み出しの順序は (createdAt, id) 昇順。
  */

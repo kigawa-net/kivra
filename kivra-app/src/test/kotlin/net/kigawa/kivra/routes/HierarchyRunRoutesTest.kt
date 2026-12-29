@@ -78,6 +78,7 @@ class HierarchyRunRoutesTest {
                         net.kigawa.kivra.core.hierarchy.InMemoryBindingStore(),
                     ),
                     taskRuns = TaskRunManager(tasks, DbTaskRunStore(db.database, clock), DbArtifactStore(db.database)),
+                    principalStore = net.kigawa.kivra.db.DbHierarchyPrincipalStore(db.database, clock),
                 )
                 configureHierarchyRunRoutes(
                     tasks,

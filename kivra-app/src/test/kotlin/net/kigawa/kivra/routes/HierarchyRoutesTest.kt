@@ -76,6 +76,7 @@ class HierarchyRoutesTest {
                         net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
                         net.kigawa.kivra.db.DbArtifactStore(db.database),
                     ),
+                    principalStore = net.kigawa.kivra.db.DbHierarchyPrincipalStore(db.database, clock),
                 )
             }
         }

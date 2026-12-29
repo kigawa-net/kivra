@@ -71,6 +71,9 @@
   Activity の木は Root 単一 (§2) を維持し、プロジェクトの木は Root の子孫にぶら下がる。
   子は無所属の親の下で新規に名乗れるが、所属済みの親の下では同じ projectId のみ (PROJECT_MISMATCH)。
   Order/Task は Activity 鎖で project を解決し、自テーブルに列は持たない。
+- `V86__hierarchy_entity_principals.sql`: `hierarchy_entity_principals` (認証済み principal と hierarchy entity の紐付け)。
+  PK (entity_kind, entity_id, principal)、principal は binary 比較 (`worker_identities.subject` と同じ規約)。
+  entity_kind が多態のため hierarchy_* への FK は無く、実在確認は bind の REST が行う。秘密は持たない (principal は email / subject の参照)。
 - Exposed 対応: `kivra-app/.../db/HierarchyTables.kt`。
 - Store 実装: `kivra-app/.../db/HierarchyStores.kt` (`DbActivityStore` 等、core の Store 契約を実装。`put` は upsert、revision 管理は Manager 側)。
 - `DbOrderDependencyStore` / `DbTaskDependencyStore` (重複は拒否せず false を返す: 呼び出し側が ALREADY_EXISTS を判定する)、
@@ -191,6 +194,13 @@
   - `GET /api/hierarchy/modifications/{id}` (READ)、`POST .../{id}/decide` (ORDER_MANAGE、承認者本人のみ、他は 403)、
     `POST .../{id}/apply` (ORDER_MANAGE、承認済み・Revision 一致の UPDATE/DELETE/CREATE_CHILD を適用)。
   - `POST /api/hierarchy/messages/{id}/acknowledge` (ORDER_MANAGE): 受信側の受領記録。未知の Message は 404、再受領は冪等に 200 (`DELIVERED`)。
+  - Caller identity binding (V86): 送信 (`POST /api/hierarchy/messages`) は認証済み principal が `hierarchy_entity_principals` で
+    sender に紐付けていること (`sender_not_bound` は 403)、決定 (`POST .../decide`) は approver に紐付いていること
+    (`approver_not_bound` は 403) を検証する。未紐付け・store 障害時も 403 (fail closed)。要求 (`POST /api/hierarchy/modifications`) と
+    適用 (`POST .../apply`) は対象自身・サーバ解決のため紐付け検証の対象外。
+  - 紐付け管理: `POST /api/hierarchy/principals` (bind、ORDER_MANAGE、実在しない entity は 404、principal 形状は Task API と同じ規約) /
+    `GET /api/hierarchy/principals?principal=...` または `?entityKind=...&entityId=...` (一覧、READ) /
+    `DELETE /api/hierarchy/principals?entityKind=...&entityId=...&principal=...` (unbind、ORDER_MANAGE)。bind も unbind も冪等。
 - `ModificationApplier` (core): UPDATE は閉じたパス集合 (Activity: name/description/status、Order/Task: title/description/status) のみ適用。
   DELETE は自己削除として適用する (2026-12-11。承認済み要求との紐付けで親の承認を検証。Root 削除不可・leaf のみ・他種の参照残存は拒否。
   割り当て記録は掃除し、Message・改変要求は履歴として残す)。

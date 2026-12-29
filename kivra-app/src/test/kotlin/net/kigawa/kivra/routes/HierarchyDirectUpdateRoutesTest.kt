@@ -66,6 +66,7 @@ class HierarchyDirectUpdateRoutesTest {
                         net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
                     ),
                     directUpdateIdentity,
+                    principalStore = net.kigawa.kivra.db.DbHierarchyPrincipalStore(db.database, clock),
                     permissions = PermissionManager(bindings),
                     revocations = RevocationService(
                         PermissionManager(bindings),

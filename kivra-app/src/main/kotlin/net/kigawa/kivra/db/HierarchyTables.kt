@@ -250,3 +250,15 @@ object HierarchyBudgetRevisionsTable : Table("hierarchy_budget_revisions") {
     val createdAt = datetime("created_at")
     override val primaryKey = PrimaryKey(budgetId, seq)
 }
+
+/**
+ * Caller identity bindings (V86): which authenticated Task API principal may act as which hierarchy entity.
+ * Read by the comms routes to enforce the message sender (§6.2) and the modification approver (§8.3).
+ */
+object HierarchyEntityPrincipalsTable : Table("hierarchy_entity_principals") {
+    val entityKind = varchar("entity_kind", 16)
+    val entityId = varchar("entity_id", 64)
+    val principal = varchar("principal", 256)
+    val createdAt = datetime("created_at")
+    override val primaryKey = PrimaryKey(entityKind, entityId, principal)
+}

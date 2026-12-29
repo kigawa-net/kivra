@@ -107,11 +107,12 @@ internal val MIGRATION_FILES = mapOf(
     83 to "V83__hierarchy_p4c_drop_orders.sql",
     84 to "V84__plan_project.sql",
     85 to "V85__plan_messages.sql",
+    86 to "V86__hierarchy_entity_principals.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..85)).map { it.toString() }
+    ((1..21) + (23..29) + (31..86)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.

@@ -33,6 +33,7 @@ import net.kigawa.kivra.core.hierarchy.ActivityOperation
 import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
 import net.kigawa.kivra.core.hierarchy.Message
+import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.MessageService
 import net.kigawa.kivra.core.hierarchy.ModificationApplier
 import net.kigawa.kivra.core.hierarchy.ModificationManager
@@ -41,6 +42,7 @@ import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.OrderManager
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.db.DbActivityStore
+import net.kigawa.kivra.db.DbHierarchyPrincipalStore
 import net.kigawa.kivra.db.DbMessageDeliveryStore
 import net.kigawa.kivra.db.DbMessageStore
 import net.kigawa.kivra.db.DbModificationRevisionStore
@@ -57,6 +59,7 @@ private const val OPERATOR = "operator@example.com"
 
 class HierarchyCommsRoutesTest {
     private val clock: Clock = Clock.systemUTC()
+    private lateinit var principals: DbHierarchyPrincipalStore
 
     private fun ApplicationTestBuilder.setUp(db: TestDb, controller: OperationController = OperationController()) {
         val activities = DbActivityStore(db.database, clock)
@@ -67,6 +70,7 @@ class HierarchyCommsRoutesTest {
             DbModificationStore(db.database, clock),
             DbModificationRevisionStore(db.database, clock),
         )
+        principals = DbHierarchyPrincipalStore(db.database, clock)
         application {
             install(ContentNegotiation) { json() }
             routing {
@@ -89,6 +93,7 @@ class HierarchyCommsRoutesTest {
                     ),
                     commsIdentity,
                     controller = controller,
+                    principalEntities = principals,,
                 )
                 configureHierarchyRoutes(
                     ActivityManager(activities),
@@ -119,6 +124,7 @@ class HierarchyCommsRoutesTest {
                         net.kigawa.kivra.db.DbTaskRunStore(db.database, clock),
                         net.kigawa.kivra.db.DbArtifactStore(db.database),
                     ),
+                    principalStore = principals,,
                 )
             }
         }
@@ -149,6 +155,12 @@ class HierarchyCommsRoutesTest {
                 status = net.kigawa.kivra.core.hierarchy.TaskStatus.PENDING,
             ),
         )
+        // The comms routes enforce the claimed sender (§6.2) and approver (§8.3) against these bindings (V86).
+        principals.bind(EntityRef.Activity(ActivityId("root")), OPERATOR)
+        principals.bind(EntityRef.Activity(ActivityId("child")), OPERATOR)
+        // 承認者 (§5.3: Order 直下→親 Order、Task 直下→親 Task / 所属 Order) になる entity も運用者に紐付ける。
+        principals.bind(EntityRef.Order(net.kigawa.kivra.core.hierarchy.OrderId("o1")), OPERATOR)
+        principals.bind(EntityRef.Task(net.kigawa.kivra.core.hierarchy.TaskId("t1")), OPERATOR)
     }
 
     private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject
@@ -724,6 +736,40 @@ class HierarchyCommsRoutesTest {
     }
 
     @Test
+    fun `unbound principal cannot send or approve`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val stranger = "stranger@example.com"
+            val sent = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", stranger)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"hi"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Forbidden, sent.status, "no binding, no send (fail closed)")
+            assertEquals("sender_not_bound", sent.json().getValue("error").jsonPrimitive.content)
+
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ACTIVITY","targetId":"child","expectedRevision":0,"reason":"noop"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val decided = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", stranger)
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ACTIVITY","approverId":"root","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.Forbidden, decided.status, "no binding, no approval (fail closed)")
+            assertEquals("approver_not_bound", decided.json().getValue("error").jsonPrimitive.content)
+        }
+    }
+
+    @Test
     fun `order self-modification rejects then approves on retry`() = TestDb().use { db ->
         testApplication {
             setUp(db)
@@ -782,6 +828,50 @@ class HierarchyCommsRoutesTest {
                 header("X-Auth-Request-Email", OPERATOR)
             }
             assertEquals("v2", got.json().getValue("description").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `sender and approver must be a bound entity of the caller`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            // A principal bound to child only: it may send as child, never as root.
+            principals.bind(EntityRef.Activity(ActivityId("child")), "child-operator@example.com")
+
+            val asChild = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", "child-operator@example.com")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"child"},"recipient":{"kind":"ACTIVITY","id":"root"},"type":"REPORT","content":"hi"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, asChild.status)
+
+            val asRoot = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", "child-operator@example.com")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"child"},"type":"REPORT","content":"hi"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Forbidden, asRoot.status, "claiming an unbound sender is refused")
+
+            val requested = client.post("/api/hierarchy/modifications") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"targetKind":"ACTIVITY","targetId":"child","expectedRevision":0,"reason":"noop"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, requested.status)
+            val id = requested.json().getValue("id").jsonPrimitive.content
+            val decided = client.post("/api/hierarchy/modifications/$id/decide") {
+                header("X-Auth-Request-Email", "child-operator@example.com")
+                contentType(ContentType.Application.Json)
+                setBody("""{"approverKind":"ACTIVITY","approverId":"root","approved":true}""")
+            }
+            assertEquals(HttpStatusCode.Forbidden, decided.status, "the resolved approver must also be the caller's bound entity")
+            assertEquals("approver_not_bound", decided.json().getValue("error").jsonPrimitive.content)
         }
     }
 }

@@ -121,6 +121,13 @@ class McpHierarchyDeps(
     val projectExists: (String) -> Boolean = { true },
     /** reactive Activity への到着 push。未配線 (既定) では送信のみ行う。 */
     val controller: OperationController = OperationController(),
+    /**
+     * 認証済み principal が主体として主張できる entity (V86 `hierarchy_entity_principals`)。
+     * `message_send` の sender と `modification_decide` の approver は、この lookup が返す集合に
+     * 含まれるときだけ主張できる (REST の comms routes と同じ則)。lookup の戻りが null (store 障害) ・
+     * 未配線 のときは全 caller を未紐付けとして拒否する (fail closed)。
+     */
+    val boundEntitiesOf: ((String) -> Set<EntityRef>?)? = null,
 )
 
 class McpHierarchyTools(private val deps: McpHierarchyDeps) {
@@ -414,10 +421,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("sender", "recipient", "type", "content", "conversation_id")
         val sender = args.entityRef("sender") ?: throw InvalidParamsException("sender has an invalid format")
         val recipient = args.entityRef("recipient") ?: throw InvalidParamsException("recipient has an invalid format")
+        if (!caller.mayActAs(sender)) return@McpTool notBoundOutcome("SENDER_NOT_BOUND")
         val type = try {
             MessageType.valueOf(args.requiredString("type"))
         } catch (_: IllegalArgumentException) {
@@ -556,10 +564,11 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id", "approver", "approved")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         val approver = args.entityRef("approver") ?: throw InvalidParamsException("approver has an invalid format")
+        if (!caller.mayActAs(approver)) return@McpTool notBoundOutcome("APPROVER_NOT_BOUND")
         val approved = (args["approved"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull
             ?: throw InvalidParamsException("approved has an invalid format")
         when (
@@ -1840,6 +1849,18 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
             }, "REFUSED",
         )
     }
+
+    /**
+     * [caller] が主体として [ref] を主張できるか (V86)。紐付け lookup が未配線・失敗・対象を含まないときは false。
+     * REST の comms routes (`sender_not_bound` / `approver_not_bound`) と同じ fail-closed 則。
+     */
+    private fun McpCaller.mayActAs(ref: EntityRef): Boolean {
+        val lookup = deps.boundEntitiesOf ?: return false
+        val bound = runCatching { lookup(principal) }.getOrNull() ?: return false
+        return ref in bound
+    }
+
+    private fun notBoundOutcome(reason: String) = ToolOutcome(true, "forbidden", reasonCode(reason), "FORBIDDEN")
 
     private fun refusedOutcome(decision: GrantDecision.Refused): ToolOutcome = when (decision.reason) {
         Refusal.NOT_FOUND -> ToolOutcome(true, "not found", reasonCode("NOT_FOUND"), "NOT_FOUND")

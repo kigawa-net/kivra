@@ -11,6 +11,7 @@ import io.ktor.server.routing.post
 import kotlinx.serialization.Serializable
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.validPrincipal
 import net.kigawa.kivra.core.hierarchy.Activity
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.core.hierarchy.ActivityManager
@@ -46,6 +47,7 @@ import net.kigawa.kivra.core.hierarchy.TaskStatus
 import net.kigawa.kivra.hierarchy.canDeleteActivityChild
 import net.kigawa.kivra.hierarchy.canDeleteOrderChild
 import net.kigawa.kivra.hierarchy.canDeleteTaskChild
+import net.kigawa.kivra.db.DbHierarchyPrincipalStore
 
 /**
  * Hierarchy REST API (basic design spec §9): Activity / Order / Task reads, creations,
@@ -199,6 +201,11 @@ data class HierarchyRevokeResponse(val revoked: Int, val stripped: List<EntityRe
 @Serializable
 data class HierarchyBindingJson(val granter: EntityRefJson, val assignment: String, val execPerms: List<HierarchyPermJson>)
 
+data class HierarchyBindPrincipalRequest(val entityKind: String, val entityId: String, val principal: String)
+
+@Serializable
+data class HierarchyPrincipalJson(val entityKind: String, val entityId: String, val principal: String)
+
 @Serializable
 private data class HierarchyApiError(val error: String)
 
@@ -208,6 +215,7 @@ internal fun Route.configureHierarchyRoutes(
     tasks: TaskManager,
     dependencies: DependencyService,
     identity: TaskApiIdentity,
+    principalStore: DbHierarchyPrincipalStore,
     guard: PermissionGuard = offPermissionGuard(),
     /**
      * プロジェクトの存在確認。Application が ProjectRepository で配線する。
@@ -1383,6 +1391,121 @@ internal fun Route.configureHierarchyRoutes(
         }
     }
 
+    // Caller identity bindings (V86): which authenticated principal may act as which hierarchy entity.
+    // The comms routes enforce the message sender (§6.2) and the modification approver (§8.3) from these.
+    post("/api/hierarchy/principals") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@post
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_principal_bind")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@post
+        }
+        val body = runCatching { call.receive<HierarchyBindPrincipalRequest>() }.getOrNull()
+        if (body == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid body"))
+            return@post
+        }
+        if (!HIERARCHY_ID_SHAPE.matches(body.entityId)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
+            return@post
+        }
+        val ref = parseEntityRef(body.entityKind, body.entityId)
+        if (ref == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid entity"))
+            return@post
+        }
+        val bound = validPrincipal(body.principal)
+        if (bound == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid principal"))
+            return@post
+        }
+        // Bind only to real entities: a binding to a typo'd id would be silently unusable.
+        val exists = when (ref) {
+            is EntityRef.Activity -> activities.get(ref.id) != null
+            is EntityRef.Order -> orders.get(ref.id) != null
+            is EntityRef.Task -> tasks.get(ref.id) != null
+        }
+        if (!exists) {
+            call.respond(HttpStatusCode.NotFound, HierarchyApiError("entity not found"))
+            return@post
+        }
+        principalStore.bind(ref, bound)
+        call.respond(HttpStatusCode.Created, HierarchyPrincipalJson(body.entityKind, body.entityId, bound))
+    }
+
+    get("/api/hierarchy/principals") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.READ, "hierarchy_principal_list")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@get
+        }
+        val principalParam = call.request.queryParameters["principal"]
+        val entityKind = call.request.queryParameters["entityKind"]
+        val entityId = call.request.queryParameters["entityId"]
+        val rows = when {
+            principalParam != null -> principalStore.entitiesOf(principalParam).map { it.toJson(principalParam) }
+            entityKind != null && entityId != null -> {
+                if (!HIERARCHY_ID_SHAPE.matches(entityId)) {
+                    call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
+                    return@get
+                }
+                val ref = parseEntityRef(entityKind, entityId)
+                if (ref == null) {
+                    call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid entity"))
+                    return@get
+                }
+                principalStore.principalsOf(ref).map { HierarchyPrincipalJson(entityKind, entityId, it) }
+            }
+            else -> {
+                call.respond(HttpStatusCode.BadRequest, HierarchyApiError("principal or entity is required"))
+                return@get
+            }
+        }
+        call.respond(HttpStatusCode.OK, rows)
+    }
+
+    delete("/api/hierarchy/principals") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, HierarchyApiError("unauthorized"))
+            return@delete
+        }
+        if (!guard.permits(principal, Permission.ORDER_MANAGE, "hierarchy_principal_unbind")) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyApiError("forbidden"))
+            return@delete
+        }
+        val entityKind = call.request.queryParameters["entityKind"]
+        val entityId = call.request.queryParameters["entityId"]
+        val principalParam = call.request.queryParameters["principal"]
+        if (entityKind == null || entityId == null || principalParam == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("entityKind, entityId and principal are required"))
+            return@delete
+        }
+        if (!HIERARCHY_ID_SHAPE.matches(entityId)) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
+            return@delete
+        }
+        val ref = parseEntityRef(entityKind, entityId)
+        if (ref == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid entity"))
+            return@delete
+        }
+        val bound = validPrincipal(principalParam)
+        if (bound == null) {
+            call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid principal"))
+            return@delete
+        }
+        principalStore.unbind(ref, bound)
+        call.respond(HttpStatusCode.OK, HierarchyPrincipalJson(entityKind, entityId, bound))
+    }
+
     delete("/api/hierarchy/bindings") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -1513,3 +1636,17 @@ private fun Task.toJson() = HierarchyTaskJson(
 )
 
 private fun ExecPerm.toJson() = HierarchyPermJson(resource.value, actions.toList(), constraints.toList())
+
+private fun EntityRef.toJson(principal: String) = HierarchyPrincipalJson(
+    entityKind = when (this) {
+        is EntityRef.Activity -> "ACTIVITY"
+        is EntityRef.Order -> "ORDER"
+        is EntityRef.Task -> "TASK"
+    },
+    entityId = when (this) {
+        is EntityRef.Activity -> id.value
+        is EntityRef.Order -> id.value
+        is EntityRef.Task -> id.value
+    },
+    principal = principal,
+)

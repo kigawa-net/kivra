@@ -34,6 +34,7 @@ import net.kigawa.kivra.core.hierarchy.RevocationService
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.db.DbActivityStore
 import net.kigawa.kivra.db.DbArtifactStore
+import net.kigawa.kivra.db.DbHierarchyPrincipalStore
 import net.kigawa.kivra.db.DbOrderStore
 import net.kigawa.kivra.db.DbTaskRunStore
 import net.kigawa.kivra.db.DbTaskStore
@@ -70,6 +71,7 @@ class HierarchyDirectDeleteRoutesTest {
                         net.kigawa.kivra.db.DbTaskDependencyStore(db.database, clock),
                     ),
                     directDeleteIdentity,
+                    principalStore = DbHierarchyPrincipalStore(db.database, clock),
                     permissions = PermissionManager(bindings),
                     revocations = RevocationService(
                         PermissionManager(bindings),

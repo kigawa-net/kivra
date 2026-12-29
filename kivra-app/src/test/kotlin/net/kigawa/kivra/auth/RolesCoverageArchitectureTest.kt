@@ -217,6 +217,10 @@ class RolesCoverageArchitectureTest {
         "GET /api/plan-projects/{id}/children" to Permission.READ,
         "GET /api/plan-projects/{id}/revisions" to Permission.READ,
         "POST /api/plan-projects/{id}/status" to Permission.ORDER_MANAGE,
+        // Caller identity bindings (V86): which principal may act as which hierarchy entity.
+        "POST /api/hierarchy/principals" to Permission.ORDER_MANAGE,
+        "GET /api/hierarchy/principals" to Permission.READ,
+        "DELETE /api/hierarchy/principals" to Permission.ORDER_MANAGE,
     )
 
     /** Routes that need no permission, on purpose: public pages and probes, the agent's own API (its own token), and the dev-only routes. */

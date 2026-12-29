@@ -430,6 +430,9 @@ internal fun Application.appModule(env: Map<String, String>) {
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
     // のみで、polling 等は未配線として fail-closed で拒否する。
     val hierarchyOperationController = net.kigawa.kivra.core.hierarchy.OperationController()
+    // Caller identity bindings (V86): which principal may act as which hierarchy entity. The comms
+    // routes refuse a message sender / modification approver the principal is not bound to (fail closed).
+    val hierarchyPrincipals = net.kigawa.kivra.db.DbHierarchyPrincipalStore(database, java.time.Clock.systemUTC())
     val mcpDeps = buildMcpRouteDeps(
         mcpSettings, env, runs, selfDevSettings.config?.repo, guard = permissionGuard,
         // The assignee token entrance exists only while the roles are on (ADR 0020 addendum, T2); off creates and reads nothing.
@@ -456,6 +459,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             textEnabled = mcpSettings.hierarchyTextEnabled,
             projectExists = { projectRepo.get(it) != null },
             controller = hierarchyOperationController,
+            // MCP の sender / approver も REST と同じ紐付け (V86) で検証する。
+            boundEntitiesOf = { hierarchyPrincipals.entitiesOf(it) },
         ) else null,
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
@@ -904,6 +909,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 hierarchyTaskManager,
                 hierarchyDependencies,
                 taskApiIdentityWithSession,
+                hierarchyPrincipals,
                 permissionGuard,
                 projectExists = { projectRepo.get(it) != null },
                 permissions = hierarchyPermissions,
@@ -938,6 +944,7 @@ internal fun Application.appModule(env: Map<String, String>) {
                 hierarchyModifications,
                 hierarchyModificationApplier,
                 taskApiIdentityWithSession,
+                hierarchyPrincipals,
                 permissionGuard,
                 controller = hierarchyOperationController,
             )

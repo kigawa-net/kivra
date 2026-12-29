@@ -25,6 +25,7 @@ import net.kigawa.kivra.core.hierarchy.ModificationKind
 import net.kigawa.kivra.core.hierarchy.ModificationManager
 import net.kigawa.kivra.core.hierarchy.ModificationRequestId
 import net.kigawa.kivra.core.hierarchy.OperationController
+import net.kigawa.kivra.db.HierarchyPrincipalLookup
 import net.kigawa.kivra.core.hierarchy.OrderStore
 import net.kigawa.kivra.core.hierarchy.Refusal
 import net.kigawa.kivra.core.hierarchy.TaskStore
@@ -40,6 +41,10 @@ import net.kigawa.kivra.core.hierarchy.resolveRequestApprover
  * 承認者 (§8.3) はサーバ側で親子・所属関係から解決する。要求者は対象自身
  * (自己改変) とする。適用は承認済み・Revision 一致の UPDATE・DELETE・CREATE_CHILD
  * ([ModificationApplier] の閉じたパス集合と親種別ごとの子定義スキーマ)。
+ *
+ * 加えて、認証された principal が [HierarchyPrincipalLookup] で紐付けた entity のみを
+ * 送信者 (sender) と承認者 (approver) に主張できる (V86)。未紐付け・store 障害時は
+ * 拒否する (fail closed)。要求・適用は対象自身またはサーバ解決のため紐付け検証の対象外。
  */
 @Serializable
 data class EntityRefJson(val kind: String, val id: String)
@@ -114,6 +119,7 @@ internal fun Route.configureHierarchyCommsRoutes(
     modifications: ModificationManager,
     applier: ModificationApplier,
     identity: TaskApiIdentity,
+    principalEntities: HierarchyPrincipalLookup,
     guard: PermissionGuard = offPermissionGuard(),
     /** reactive Activity への到着 push。未配線 (既定) では送信のみ行う。 */
     controller: OperationController = OperationController(),
@@ -138,6 +144,11 @@ internal fun Route.configureHierarchyCommsRoutes(
         val recipient = parseEntityRef(body.recipient.kind, body.recipient.id)
         if (sender == null || recipient == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid entity"))
+            return@post
+        }
+        val boundSender = runCatching { principalEntities.entitiesOf(principal) }.getOrNull()
+        if (boundSender == null || sender !in boundSender) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("sender_not_bound"))
             return@post
         }
         val type = try {
@@ -451,6 +462,11 @@ internal fun Route.configureHierarchyCommsRoutes(
         val approver = parseEntityRef(body.approverKind, body.approverId)
         if (approver == null) {
             call.respond(HttpStatusCode.BadRequest, HierarchyCommsError("invalid approver"))
+            return@post
+        }
+        val boundApprover = runCatching { principalEntities.entitiesOf(principal) }.getOrNull()
+        if (boundApprover == null || approver !in boundApprover) {
+            call.respond(HttpStatusCode.Forbidden, HierarchyCommsError("approver_not_bound"))
             return@post
         }
         when (val decision = modifications.decide(ModificationRequestId(id), approver, body.approved)) {

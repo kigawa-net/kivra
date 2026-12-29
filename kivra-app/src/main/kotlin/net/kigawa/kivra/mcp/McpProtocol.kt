@@ -81,7 +81,7 @@ class McpCaller(
 internal fun McpCaller.operationScope(operations: OperationContextService?): OperationContextService.OperationScope? =
     operation?.let { operations?.scope(it) }
 
-internal fun McpCaller.forbiddenScopeOutcome(): ToolOutcome =
+internal fun forbiddenScopeOutcome(): ToolOutcome =
     ToolOutcome(true, "forbidden scope", buildJsonObject { put("reason_code", "FORBIDDEN_SCOPE") }, "FORBIDDEN")
 
 /**

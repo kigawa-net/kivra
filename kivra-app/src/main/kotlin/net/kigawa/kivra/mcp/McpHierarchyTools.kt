@@ -1528,7 +1528,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
         scope = SCOPE_HIERARCHY_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
-    ) { _, args ->
+    ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
         if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()

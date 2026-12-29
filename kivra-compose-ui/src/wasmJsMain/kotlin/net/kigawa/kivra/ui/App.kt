@@ -131,53 +131,6 @@ fun KivraApp() {
         )
     }
 
-    // 読み直しの度に、自己開発の有無・自律運転の有無と接続を読む(旧 UI の refreshStatus・refreshAutopilot と checkHealth)。
-    // 自動化の項目を出すかだけに使う。自律運転の画面は自分で読む。
-    LaunchedEffect(refreshCount) {
-        // 起動時の getMe が通信の失敗で読めていないときだけ読み直す(起動直後の abort が再現するため。成功後は送らない)。
-        // 401(セッション切れ)の後は送らず、バナーの案内に従う。表示の出し分けは UX のためで、判定はサーバーが行う。
-        // 初回(refreshCount == 0)は上の起動時読み込みに任せ、二重に送らない。
-        if (refreshCount > 0 && me == null && !ApiSession.expired) {
-            val reread = try {
-                ApiClient.getMe()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-            me = reread
-            permissions = reread?.let { CallerPermissions.of(it) } ?: CallerPermissions.UNKNOWN
-        }
-        selfDev = try {
-            selfDevAvailabilityOf(ApiClient.getSelfDevStatus().enabled)
-        } catch (e: Exception) {
-            SelfDevAvailability.UNKNOWN
-        }
-        val autopilotNow = try {
-            autopilotAvailabilityOf(ApiClient.getAutopilot().enabled)
-        } catch (e: Exception) {
-            AutopilotAvailability.HIDDEN
-        }
-        autopilot = autopilotNow
-        // 承認の件数。自律運転が有効なときだけ読む(旧 UI の ORD と同じ。読めない・403・503 は null で出さない)。
-        pendingApprovals = if (autopilotNow != AutopilotAvailability.ENABLED) {
-            null
-        } else {
-            try {
-                ApiClient.getApprovals().size
-            } catch (e: Exception) {
-                null
-            }
-        }
-        budgetVisible = try {
-            loadBudgetOrHidden() != null
-        } catch (e: Exception) {
-            false
-        }
-        val ok = ApiClient.checkHealth()
-        health = health.after(ok, nowMillis().toLong())
-    }
-
     // 定期更新。1 秒ごとに見て、間隔を過ぎていて、隠れていなくて、送信中・ダイアログ表示中でなければ読み直す(旧 UI の tick)。
     LaunchedEffect(Unit) {
         while (true) {
@@ -246,6 +199,68 @@ fun KivraApp() {
         selectedId = ApiOperationContext.selectedActivityId,
         selectedName = ApiOperationContext.selectedActivityName,
     )
+
+    // 読み直しの度に、自己開発の有無・自律運転の有無と接続を読む(旧 UI の refreshStatus・refreshAutopilot と checkHealth)。
+    // 自動化の項目を出すかだけに使う。自律運転の画面は自分で読む。
+    // 操作コンテキスト (User Activity / 特権) が決まる前に scope 対象の API を呼ばない (通常モードで 403 acting_required になる)。
+    LaunchedEffect(refreshCount, meLoaded, subjectLoaded, privileged, ApiOperationContext.selectedActivityId) {
+        // 起動時の getMe が通信の失敗で読めていないときだけ読み直す(起動直後の abort が再現するため。成功後は送らない)。
+        // 401(セッション切れ)の後は送らず、バナーの案内に従う。表示の出し分けは UX のためで、判定はサーバーが行う。
+        // 初回(refreshCount == 0)は上の起動時読み込みに任せ、二重に送らない。
+        if (refreshCount > 0 && me == null && !ApiSession.expired) {
+            val reread = try {
+                ApiClient.getMe()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            me = reread
+            permissions = reread?.let { CallerPermissions.of(it) } ?: CallerPermissions.UNKNOWN
+        }
+        if (!meLoaded || !subjectLoaded) return@LaunchedEffect
+        val operationReady = ApiOperationContext.isPrivileged || ApiOperationContext.selectedActivityId != null
+        if (operationReady) {
+            selfDev = try {
+                selfDevAvailabilityOf(ApiClient.getSelfDevStatus().enabled)
+            } catch (e: Exception) {
+                SelfDevAvailability.UNKNOWN
+            }
+            val autopilotNow = if (ApiOperationContext.isPrivileged) {
+                try {
+                    autopilotAvailabilityOf(ApiClient.getAutopilot().enabled)
+                } catch (e: Exception) {
+                    AutopilotAvailability.HIDDEN
+                }
+            } else {
+                // 自律運転の全体状態・操作は通常モードの範囲外 (サーバも拒否する)。通常モードでは呼ばない。
+                AutopilotAvailability.HIDDEN
+            }
+            autopilot = autopilotNow
+            // 承認の件数。自律運転が有効なときだけ読む(旧 UI の ORD と同じ。読めない・403・503 は null で出さない)。
+            pendingApprovals = if (autopilotNow != AutopilotAvailability.ENABLED) {
+                null
+            } else {
+                try {
+                    ApiClient.getApprovals().size
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            budgetVisible = try {
+                loadBudgetOrHidden() != null
+            } catch (e: Exception) {
+                false
+            }
+        } else {
+            selfDev = SelfDevAvailability.UNKNOWN
+            autopilot = AutopilotAvailability.HIDDEN
+            pendingApprovals = null
+            budgetVisible = false
+        }
+        val ok = ApiClient.checkHealth()
+        health = health.after(ok, nowMillis().toLong())
+    }
 
     // 特権モードの期限。サーバーも検査するが、画面も期限で通常モードへ戻して読み直す。
     LaunchedEffect(privileged, ApiOperationContext.privilegedDeadlineMillis) {
@@ -377,11 +392,19 @@ private fun KivraAppContent(
     }
 
     // プロジェクトの一覧。作成の後と再試行のときに読み直す(旧 UI の loadProjects)。
+    // 操作コンテキストが決まる前は呼ばない (通常モードで 403 acting_required になる)。主体が空の通常モードでは一覧も空。
     var projects by remember { mutableStateOf<List<ApiProject>>(emptyList()) }
     var projectsError by remember { mutableStateOf<String?>(null) }
     var projectsReady by remember { mutableStateOf(false) }
     var projectsReload by remember { mutableStateOf(0) }
-    LaunchedEffect(projectsReload) {
+    LaunchedEffect(projectsReload, contextLoaded, acting) {
+        if (!contextLoaded) return@LaunchedEffect
+        if (!ApiOperationContext.isPrivileged && ApiOperationContext.selectedActivityId == null) {
+            projects = emptyList()
+            projectsError = null
+            projectsReady = true
+            return@LaunchedEffect
+        }
         try {
             projects = ApiClient.getProjects()
             projectsError = null

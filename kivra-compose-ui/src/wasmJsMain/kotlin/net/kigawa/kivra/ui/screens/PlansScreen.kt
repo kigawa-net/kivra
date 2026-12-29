@@ -202,7 +202,7 @@ fun PlansScreen(onNavigate: (Route) -> Unit) {
     }
 }
 
-/** 参加前の招待待ち。Plan 本体はまだ読めない (通常モード) ので、招待 ID と Plan ID だけを出して応答画面へ導く。 */
+/** 参加前の招待待ち。Plan 本体はまだ読めない (通常モード) ので、認可された Plan 名と ID だけを出して応答画面へ導く。 */
 @Composable
 private fun PendingInvitationRow(invitation: ApiPlanInvitation, onOpen: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -211,7 +211,10 @@ private fun PendingInvitationRow(invitation: ApiPlanInvitation, onOpen: () -> Un
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SelectableText("招待待ちの計画", style = MaterialTheme.typography.titleMedium)
+                SelectableText(
+                    invitation.planName?.takeIf { it.isNotBlank() } ?: "招待待ちの計画",
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 SelectableText(
                     invitationStatusLabel(invitation.status),
                     style = MaterialTheme.typography.labelMedium,

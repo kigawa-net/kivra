@@ -333,12 +333,12 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 | 画面 | ハッシュ | 備考 |
 |---|---|---|
-| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19）。2026-12-28: まだ参加していないため `GET /api/plans` に出ない PENDING 招待も、招待一覧から「招待待ちの計画」行として表示する |
+| 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19）。2026-12-28: まだ参加していないため `GET /api/plans` に出ない PENDING 招待も、招待一覧から「招待待ちの計画」行として表示する。2026-12-29: 招待 JSON の `planName` (最小メタデータ) を「招待待ちの計画」と招待応答画面に表示する |
 | 計画の作成 | `#/plans/new` | **実装済み**。既定は画面内のフォームで CREATE / REPLAN を選ぶ |
 | 再計画 (Project から) | `#/plans/replan/<projectId>` | **実装済み** (2026-12-25)。`PlanNewScreen` を REPLAN・対象 Project 指定で開く。Activity の Project 節と Project 履歴ページから開始 |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
-| 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ |
+| 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ。2026-12-29: 認可された `planName` があれば Plan 名と ID を表示する |
 | Project Revision 詳細 | `#/projects/<id>/revisions/<revisionId>` | **実装済み**（2026-12-19。`NavDestination.Revisions` の行から開く） |
 
 `parseRoute` / `toHash` / `breadcrumbs` / `documentTitleOf` / `sidebarSections` に追加する。Plan は Project の子ではないので、パンくずは「計画 › Plan 名 › タブ」で、Project の下には入れない。
@@ -382,3 +382,8 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 - 特権の期限切れ・サーバの拒否・セッション切れ・ログアウトでは操作コンテキストを通常モードに戻し、特権トークンと選択を破棄する。
   セッション切れ時は既存の SessionBanner を出し、/api へ追加要求を送らない。再ログイン後は User Activity 候補を読み直してから表示する。
 - 対応付け可能な User Activity が無いときはヘッダに権限エラーの空状態を出し、Activities/Plans の操作はサーバの 403 の文言を残す。
+- 通常モードで選択中 User Activity 自身 (境界) の Activity 詳細 Permissions タブを開いたときは、範囲外の親 Activity を
+  取りに行かず、親からの未割当権限は範囲外のため非表示と明示する (エラーではなく状態表示)。特権モード中かつ `ASSIGNEE_MANAGE` を
+  持つときだけ、USER Activity の Permissions タブに認証ユーザーの対応付け管理 (`memberRef` 一覧・追加・解除) を出す。
+- 通常モードでは旧来の Project 配下画面・Project 一覧も、サーバが選択中 User Activity の Project 集合に絞った結果だけを表示する。
+  範囲外への直接アクセスはサーバの 403 `FORBIDDEN_SCOPE` (または既存の 404 隠蔽) になる。

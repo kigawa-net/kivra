@@ -2,10 +2,12 @@ package net.kigawa.kivra.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -13,12 +15,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import net.kigawa.kivra.ui.GatedOperation
+import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyPerm
+import net.kigawa.kivra.ui.api.ApiOperationContext
 import net.kigawa.kivra.ui.bindingPermsText
 import net.kigawa.kivra.ui.grantSourceKind
 import net.kigawa.kivra.ui.grantSourcePerms
@@ -185,5 +191,90 @@ internal fun GrantForm(granterKind: String, granterId: String, onGranted: () -> 
                 }
             },
         ) { SelectableText("付与する") }
+    }
+}
+
+
+/**
+ * 認証ユーザーと User Activity の対応付け (docs/design/23 V87)。
+ * Activity の Permissions タブ内に置き、独立した第三系統は作らない。特権モードかつ ASSIGNEE_MANAGE のある利用者だけに表示する。
+ * owner key は応答に返らないため memberRef で一覧・解除し、追加は principal を入力する。
+ */
+@Composable
+internal fun ActivityMembersSection(activityId: String) {
+    if (!ApiOperationContext.isPrivileged) return
+    val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ASSIGNEE)
+    if (!canManage) return
+    var reload by remember(activityId) { mutableStateOf(0) }
+    val members = rememberLoad("operation-members" to activityId to reload) {
+        ApiClient.getOperationUserActivityMembers(activityId)
+    }
+    val scope = rememberCoroutineScope()
+    var principal by remember(activityId) { mutableStateOf("") }
+    var busy by remember(activityId) { mutableStateOf(false) }
+    var error by remember(activityId) { mutableStateOf<String?>(null) }
+    var result by remember(activityId) { mutableStateOf<String?>(null) }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SelectableText("認証ユーザーの対応付け", style = MaterialTheme.typography.titleSmall)
+        SelectableText(
+            "通常モードで操作主体として選べる USER Activity と認証ユーザーの対応。owner key は表示せず memberRef で管理する。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LoadedList(members, emptyText = "対応付けられた認証ユーザーはありません。") { rows ->
+            rows.forEach { member ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SelectableText("memberRef: ${member.memberRef}", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            busy = true
+                            error = null
+                            result = null
+                            scope.launch {
+                                try {
+                                    ApiClient.removeOperationUserActivityMember(activityId, member.memberRef)
+                                    result = "対応付けを解除しました。"
+                                    reload += 1
+                                } catch (e: Exception) {
+                                    error = loadErrorMessage(e)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    ) { SelectableText("解除") }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = principal,
+            onValueChange = { principal = it; error = null },
+            label = { SelectableText("認証ユーザーの principal (owner key)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        result?.let { SelectableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        error?.let { SelectableText("エラー: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        Button(
+            enabled = !busy && principal.isNotBlank(),
+            onClick = {
+                busy = true
+                error = null
+                result = null
+                scope.launch {
+                    try {
+                        ApiClient.addOperationUserActivityMember(activityId, principal.trim())
+                        principal = ""
+                        result = "対応付けました。"
+                        reload += 1
+                    } catch (e: Exception) {
+                        error = loadErrorMessage(e)
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+        ) { SelectableText("対応付ける") }
     }
 }

@@ -106,7 +106,7 @@ Activity 詳細であること、「全体グラフ」チップで従来の Grap
 - 最上位 (parentId = null) の Activity 作成は通常モードの配下スコープ外のため、全体グラフ / Project の Activity 画面では
   特権モード中だけ出す。通常モードでは選択中 User Activity の詳細から子として作成する。
 - 計画一覧 (`#/plans`) は、通常モードでまだ参加していない PENDING 招待も `GET /api/invitations?activityId=` から補って
-  「招待待ちの計画」行として出し、「招待に応える」を開ける (計画本体が読めない場合も Plan ID と招待 ID を表示)。
+  「招待待ちの計画」行として出し、「招待に応える」を開ける。招待 JSON の `planName` (最小メタデータ) があれば Plan 名を表示し、無ければ Plan ID と招待 ID を表示する (Plan 本体の説明・Definition は読めないまま)。
   Plan 詳細の Invitations タブに招待の取消ボタンを追加した。
 - 改変要求詳細はサーバが解決した承認者 (`m.approver`) を表示して送信し、状態に合う操作だけを出す
   (REQUESTED: 承認/却下、APPROVED: 適用、それ以外: 操作なし)。Task 詳細にも Modifications タブを追加した。
@@ -358,3 +358,16 @@ Wasm ビルド (`:kivra-compose-ui:compileKotlinWasmJs`) と UI jvmTest を実�
 - Plan 画面: 通常モードでは選択中 User Activity を `createdBy` / Planner として扱い、作成フォームの Activity を固定する。
   招待の応答・離脱・Revision 提案・議論送信は `actingMatches` とサーバの主体一致で判定する。特権中は管理操作として
   `actingMatches` を許可するが、サーバは User Activity を偽装しない。
+
+- **対応付け管理 UI (2026-12-29)**: 特権モード中かつ `ASSIGNEE_MANAGE` を持つときだけ、USER Activity 詳細の Permissions タブに
+  「認証ユーザーの対応付け」節を出す。一覧は `memberRef` だけを表示し、`解除` は `DELETE .../members/{memberRef}`、追加は
+  principal (owner key) 入力で `POST .../members` を呼ぶ。owner key は応答に返らないため一覧には出さない。
+- **境界 Activity の Permissions (2026-12-29)**: 通常モードで選択中 User Activity 自身の Permissions タブを開いたときは、
+  範囲外の親 Activity を取りに行かず、親からの未割当権限は「通常モードの操作範囲外のため表示できない」と明示する。
+  自分の割当済み権限・割当記録はそのまま表示し、親の権限内容は開示しない。
+- **招待待ちの Plan 名 (2026-12-29)**: Plans 一覧の招待待ち行と招待応答画面は `planName` があれば Plan 名を表示する。
+  これは招待対象者に認可された最小メタデータで、Plan 本体は従来どおり参加まで読めない。
+- **旧来 API 画面の scope (2026-12-29)**: Project 配下の Run/Task/Request/Memory/Assignee 画面や旧 Project 画面は、
+  通常モードでは選択中 User Activity の Project 集合に絞られた API 結果だけを表示する。App 起動時の Project 一覧・
+  selfdev status・budget は操作コンテキスト (User Activity 選択 / 特権) が決まってから読み、通常モードでは全体状態の
+  自律運転 API (`/api/selfdev/autopilot`) を呼ばない (サーバも通常モードでは拒否する)。

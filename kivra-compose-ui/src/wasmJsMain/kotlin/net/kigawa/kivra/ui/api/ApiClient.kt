@@ -1630,6 +1630,25 @@ private class HierarchyCreateTaskBody(
     suspend fun getOperationUserActivities(): List<ApiOperationUserActivity> =
         getJson("/api/operation-context/user-activities", quiet = true)
 
+    /** User Activity の対応付け一覧 (ASSIGNEE_MANAGE、特権モードの Activity Permissions から使う)。 */
+    suspend fun getOperationUserActivityMembers(activityId: String): List<ApiOperationUserActivityMember> =
+        getJson("/api/operation-context/activities/${percentEncode(activityId)}/members")
+
+    /** 認証ユーザーの principal を User Activity に対応付ける。 */
+    suspend fun addOperationUserActivityMember(activityId: String, principal: String) =
+        postWrite(
+            "/api/operation-context/activities/${percentEncode(activityId)}/members",
+            OperationUserActivityMemberBody(principal),
+        )
+
+    /** memberRef で対応付けを解除する。 */
+    suspend fun removeOperationUserActivityMember(activityId: String, memberRef: String) =
+        writeWith(
+            HttpMethod.Delete,
+            "/api/operation-context/activities/${percentEncode(activityId)}/members/${percentEncode(memberRef)}",
+            EmptyJsonBody(),
+        )
+
     /** 特権モードの開始 (サーバ側で許可された利用者のみ)。短期トークンを保存し、以降の要求に付ける。 */
     suspend fun startPrivilegedMode(): ApiPrivilegedGrant {
         val grant = replyJson.decodeFromString(
@@ -1657,6 +1676,8 @@ private class HierarchyCreateTaskBody(
     private const val NETWORK_FAILURE = "network"
     private const val SESSION_DETAIL = "session expired"
 }
+
+@Serializable private class OperationUserActivityMemberBody(val principal: String)
 
 @Serializable private class DigestRequest(val digest: String)
 

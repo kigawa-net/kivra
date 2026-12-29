@@ -154,8 +154,20 @@
   承認者 (親 Activity / Order / Task 等) も選択中 User Activity の配下に限る。境界の User Activity 自身の自己改変を、範囲外の親を名乗って
   承認することを防ぐ。Plan の招待は通常モードで選択中 User Activity の配下の Activity だけを招待先にできる。特権モードだけがこれらを
   管理操作として上書きする。特権開始の可否も、トークン利用時と同じ実効権限 `PRIVILEGED_MODE` で判定する (SHADOW の legacy 権限で開始だけ通らない)。
-- **対応付け管理**: `POST/DELETE /api/operation-context/activities/{id}/members` (`ASSIGNEE_MANAGE`)。USER Activity を作成すると
-  作成者は自動対応付けされる。管理 UI はまだ無く API で行う。
+- **対応付け管理 (2026-12-29 補強)**: USER Activity を作成すると作成者は自動対応付けされる。管理者 (`ASSIGNEE_MANAGE`) は
+  `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
+  `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
+  `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
+  管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
+  「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
+- **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、
+  `/api/runs*`、`/api/tasks`、`/api/admin/runs*`、`/api/selfdev/*`、Project 配下の Run/Task/Request/Memory/Assignee 画面向け API も
+  通常モードでは選択中 User Activity の範囲に従う。通常モードで見える Project 集合は、選択中 User Activity の部分木に属する
+  Activity の `Activity.projectId` と、その部分木の Activity を `parentActivityId` に持つ Plan 由来 Project の和。
+  一覧は `ProjectFilter.Within` と既存 ReadScope の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE`
+  (既存の隠蔽方針を通る経路は従来どおり 404)、選択中 User Activity の Project に紐づけられない全対象操作
+  (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理など) は
+  通常モードで拒否する (fail-closed)。特権 / LEGACY は従来どおり全対象。MCP の認可と既存 API の互換は変えない。
 - **互換**: 権限モード OFF の開発用で、明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE では
   ヘッダ無しも既定の通常モードとして扱う。
 

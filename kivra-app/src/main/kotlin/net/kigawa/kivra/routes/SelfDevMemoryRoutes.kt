@@ -54,6 +54,8 @@ class SelfDevMemoryRouteDeps(
     val projects: ProjectRepository? = null,
     /** The permission entrance. The default is the roles off and no store: today's rules, from [aiPrincipal]. */
     val guard: PermissionGuard = PermissionGuard(PermissionService(PermissionMode.OFF, RolesDefault.OPERATOR, aiPrincipal, null, null)),
+    /** 操作コンテキスト (V87)。通常モードは選択中 User Activity の Project に絞る。configure で遅れて配線する。 */
+    var operations: OperationContextService? = null,
 )
 
 @Serializable
@@ -136,6 +138,8 @@ private suspend fun listMemory(deps: SelfDevMemoryRouteDeps, call: ApplicationCa
     val scope = deps.guard.readScope(caller.access)
     if (pinned != null && !scope.sees(pinned)) return call.respond(HttpStatusCode.NotFound, MemoryError(PROJECT_NOT_FOUND))
     if (!deps.permit(call, caller, Permission.READ_TEXT, "memory.list", ACTION_LIST, pinned)) return
+    if (pinned != null && !call.requireProjectScope(deps.operations, pinned)) return
+    val operation = call.operationContextOrLegacy()
     val params = call.request.queryParameters
     val filter = filterOf(
         kind = params["kind"],
@@ -154,15 +158,16 @@ private suspend fun listMemory(deps: SelfDevMemoryRouteDeps, call: ApplicationCa
     // The rows and the counts are those of the projects where the caller's role holds READ_TEXT (ADR 0022 PR-D3). The old route has no
     // project role check of its own, so this is what keeps a member without READ_TEXT in a project from reading its memory.
     val rowScope = deps.guard.readScope(caller.access, Permission.READ_TEXT)
+    val opFilter = deps.operations.projectFilterFor(operation)
     // The project narrowing (ADR 0022 PR-D): absent is every record, as before. A record with no project is `unassigned`.
     val project = when (val s = listScopeOf(pinned, params["projectId"])) {
         is ListScope.Refused -> return call.respond(s.status, MemoryError(s.error))
-        is ListScope.Filtered -> rowScope.narrow(s.filter)
+        is ListScope.Filtered -> rowScope.narrow(s.filter).intersect(opFilter)
     }
     val rows = repo.search(filter, limit, offset, project)
     val total = repo.count(filter, project)
     deps.guard.recordReadShadow(caller.access, rows.map { it.projectId }, "memory.list", permission = Permission.READ_TEXT)
-    val audit = repo.auditSummary(rowScope.narrow(ProjectFilter.All))
+    val audit = repo.auditSummary(rowScope.narrow(ProjectFilter.All).intersect(opFilter))
     call.respond(
         MemoryListResponse(
             items = rows.map { it.toOperatorItem() },
@@ -190,7 +195,8 @@ private const val FORBIDDEN = "forbidden"
 
 private val memoryLog = LoggerFactory.getLogger("net.kigawa.kivra.selfdev.memory.operator")
 
-internal fun Route.configureSelfDevMemoryRoutes(deps: SelfDevMemoryRouteDeps) {
+internal fun Route.configureSelfDevMemoryRoutes(deps: SelfDevMemoryRouteDeps, operations: OperationContextService? = null) {
+    if (operations != null) deps.operations = operations
 
     // The old route keeps its answer and announces the alias (ADR 0022 PR-E).
     get("/api/selfdev/memory") {
@@ -220,6 +226,9 @@ internal fun Route.configureSelfDevMemoryRoutes(deps: SelfDevMemoryRouteDeps) {
             call.respond(HttpStatusCode.NotFound, MemoryError(RECORD_NOT_FOUND))
             return@post
         }
+        if (deps.operations != null && repo.activeRecordExists(id)) {
+            if (!call.requireProjectScope(deps.operations, repo.activeRecordProjectId(id))) return@post
+        }
         when (repo.deleteOne(id, principal)) {
             is MemoryDeleteResult.Deleted -> {
                 memoryLog.info("selfdev memory operator action: action={} actor={} recordId={} result=DELETED", ACTION_DELETE, operatorTag(principal), id)
@@ -235,6 +244,8 @@ internal fun Route.configureSelfDevMemoryRoutes(deps: SelfDevMemoryRouteDeps) {
         if (!call.requireJsonSameOrigin()) return@post
         val repo = deps.requireEnabled(call) ?: return@post
         if (!deps.permit(call, caller, Permission.GOAL_WRITE, "memory.delete_by_condition", ACTION_CONDITION_DELETE)) return@post
+        // 条件削除は全 Project を横断するため、通常モードでは範囲を保証できない。特権 / LEGACY だけが実行できる。
+        if (!call.requireFullOperationScope(deps.operations)) return@post
         val request = try {
             memoryJson.decodeFromString(MemoryConditionRequest.serializer(), call.receiveText())
         } catch (_: Exception) {
@@ -381,7 +392,9 @@ private suspend fun SelfDevMemoryRouteDeps.permit(
     projectId: String? = null,
 ): Boolean {
     val result = if (projectId == null) guard.check(caller.access, permission, route) else guard.checkInProject(caller.access, projectId, permission, route)
-    if (result is GuardResult.Allow) return true
+    if (result is GuardResult.Allow) {
+        return call.resolveOperation(caller.principal, guard, operations) != null
+    }
     val code = (result as GuardResult.Deny).code
     memoryLog.info("selfdev memory operator refused: action={} actor={} result={}", action, if (caller.access.isAi) "AI" else "OPERATOR", if (caller.access.isAi) FORBIDDEN else code)
     call.respond(HttpStatusCode.Forbidden, MemoryError(FORBIDDEN))

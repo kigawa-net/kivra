@@ -65,6 +65,7 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
     selfDev: SelfDevSettings,
     guard: PermissionGuard = offPermissionGuard(),
     projectRepo: ProjectRepository? = null,
+    operations: OperationContextService? = null,
 ) {
     val targetRepo = selfDev.config?.repo
 
@@ -78,9 +79,11 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, RunViewError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@get
         // The active count covers the caller's projects only (ADR 0022 PR-D3). Off or shadow: every run, as before.
         val scope = guard.readScope(guard.resolve(principal, legacyAdmin = true))
-        call.respond(selfDevStatusBody(selfDev) { runs.activeSelfDevRunIds(project = scope.narrow(ProjectFilter.All)).size })
+        val opFilter = operations.projectFilterFor(call.operationContextOrLegacy())
+        call.respond(selfDevStatusBody(selfDev) { runs.activeSelfDevRunIds(project = scope.narrow(ProjectFilter.All).intersect(opFilter)).size })
     }
 
     get("/api/admin/runs") {
@@ -93,6 +96,7 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, RunViewError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@get
         val raw = call.request.queryParameters["limit"]
         val limit = if (raw == null) DEFAULT_OPERATOR_LIMIT else raw.toIntOrNull()
         if (limit == null || limit !in 1..MAX_OPERATOR_LIMIT) {
@@ -104,7 +108,8 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             ?: return@get call.respond(HttpStatusCode.BadRequest, RunViewError(PROJECT_FILTER_INVALID))
         // The rows the caller may read (ADR 0022 PR-D3): narrowed in SQL, before the limit. Shadow only records what would be hidden.
         val access = guard.resolve(principal, legacyAdmin = true)
-        val rows = runs.listAllTasks(limit, project = guard.readScope(access).narrow(project))
+        val opFilter = operations.projectFilterFor(call.operationContextOrLegacy())
+        val rows = runs.listAllTasks(limit, project = guard.readScope(access).narrow(project).intersect(opFilter))
         guard.recordReadShadow(access, rows.map { it.projectId }, "admin_runs")
         call.respond(rows.map { runs.viewOf(it, targetRepo, createdBy = it.principal, projectRepo = projectRepo) })
     }
@@ -119,6 +124,7 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, RunViewError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@get
         val id = call.pathParam("id")?.takeIf { RUN_ID_SHAPE.matches(it) }
         val run = id?.let { runs.getAnyTask(RunId(it)) }
         // A run of a project the caller may not read is the same 404 as a missing one (ADR 0022 PR-D3).
@@ -128,6 +134,7 @@ internal fun Route.configureRunViewRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.NotFound, RunViewError("run not found"))
             return@get
         }
+        if (!call.requireProjectScope(operations, run.projectId)) return@get
         call.respond(runs.viewOf(run, targetRepo, createdBy = run.principal, withEvents = true, projectRepo = projectRepo))
     }
 }

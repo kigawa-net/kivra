@@ -30,6 +30,8 @@ import net.kigawa.kivra.core.hierarchy.OrderStore
 import net.kigawa.kivra.core.hierarchy.TaskId
 import net.kigawa.kivra.core.hierarchy.TaskRun
 import net.kigawa.kivra.core.hierarchy.TaskStore
+import net.kigawa.kivra.core.plan.ProjectStore
+import net.kigawa.kivra.db.ProjectFilter
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.hierarchy.OperationAuditEvent
 import net.kigawa.kivra.hierarchy.OperationAuditStore
@@ -84,6 +86,8 @@ class OperationContextService(
     private val clock: Clock = Clock.systemUTC(),
     private val privilegedTtl: Duration = Duration.ofMinutes(30),
     private val random: () -> ByteArray = { ByteArray(32).also { SecureRandom().nextBytes(it) } },
+    /** Plan が作った Project の親 Activity (`projects.parent_activity_id`) も範囲に含めるために読む。未配線は Activity.projectId だけ。 */
+    private val planProjects: ProjectStore? = null,
 ) {
     /**
      * 認証済みの [principal] とリクエストヘッダから操作コンテキストを解決する。
@@ -187,7 +191,42 @@ class OperationContextService(
     fun removeUserMember(activityId: ActivityId, principal: String): Boolean =
         userMembers.remove(activityId, principal)
 
+    /** 対応付け済み owner key の一覧 (応答では memberRef に変換する。owner key 自体は返さない)。USER Activity でなければ null。 */
+    fun membersOf(activityId: ActivityId): List<String>? {
+        val activity = activities.get(activityId) ?: return null
+        if (activity.type != ActivityType.USER) return null
+        return userMembers.membersFor(activityId)
+    }
+
+    /** memberRef (owner key の SHA-256 先頭 16 hex) で対応付けを解除する。 */
+    fun removeUserMemberByRef(activityId: ActivityId, memberRef: String): Boolean {
+        val activity = activities.get(activityId) ?: return false
+        if (activity.type != ActivityType.USER) return false
+        val ownerKey = userMembers.membersFor(activityId)
+            .firstOrNull { SelfDevAssigneeRepository.memberRef(it) == memberRef } ?: return false
+        return userMembers.remove(activityId, ownerKey)
+    }
+
     fun scope(context: OperationContext): OperationScope = OperationScope(context, this)
+
+    /**
+     * 通常モードで見える Project。選択中 User Activity の部分木に属する Activity の `projectId` と、
+     * その部分木の Activity を親に持つ Plan 由来 Project (`parentActivityId`) の和。
+     * 特権 / LEGACY は null (全対象)。通常モードで 1 つも無ければ空集合。
+     */
+    internal fun visibleProjectIds(context: OperationContext): Set<String>? {
+        if (context.isPrivileged) return null
+        val ids = visibleActivityIds(context) ?: return null
+        val result = mutableSetOf<String>()
+        activities.all().forEach { activity ->
+            if (activity.id in ids) activity.projectId?.let { result.add(it) }
+        }
+        planProjects?.all()?.forEach { project ->
+            val parentActivity = project.parentActivityId
+            if (parentActivity != null && parentActivity in ids) result.add(project.id.value)
+        }
+        return result
+    }
 
     internal fun visibleActivityIds(context: OperationContext): Set<ActivityId>? {
         if (context.isPrivileged) return null
@@ -237,6 +276,15 @@ class OperationContextService(
         val actingActivityId: ActivityId? get() = context.actingActivity?.id
 
         private val activityIds: Set<ActivityId>? by lazy { service.visibleActivityIds(context) }
+        private val projectIds: Set<String>? by lazy { service.visibleProjectIds(context) }
+
+        fun allowsProject(projectId: String?): Boolean {
+            val ids = projectIds ?: return true
+            return projectId != null && projectId in ids
+        }
+
+        /** 通常モードの Project 絞り込み。特権 / LEGACY は [ProjectFilter.All]。 */
+        fun projectFilter(): ProjectFilter = projectIds?.let { ProjectFilter.Within(it) } ?: ProjectFilter.All
 
         fun allowsActivity(id: ActivityId): Boolean {
             val ids = activityIds ?: return true
@@ -407,6 +455,35 @@ internal fun ApplicationCall.operationScopeOrNull(
 
 internal fun OperationContextService?.scopeOf(context: OperationContext): OperationContextService.OperationScope? =
     this?.scope(context)
+
+/**
+ * 通常モードでは Project に紐づかない全対象の管理操作を拒否する (fail-closed)。特権 / LEGACY は許可。
+ * operations 未配線の旧テストは従来どおり許可する。
+ */
+internal suspend fun ApplicationCall.requireFullOperationScope(operations: OperationContextService?): Boolean {
+    if (operations == null) return true
+    if (operationContextOrLegacy().isNormal) {
+        denyScope()
+        return false
+    }
+    return true
+}
+
+/** 通常モードで [projectId] が選択中 User Activity の部分木に属する Project かを検査する。null も範囲外。 */
+internal suspend fun ApplicationCall.requireProjectScope(
+    operations: OperationContextService?,
+    projectId: String?,
+): Boolean {
+    if (operations == null) return true
+    if (!operations.scope(operationContextOrLegacy()).allowsProject(projectId)) {
+        denyScope()
+        return false
+    }
+    return true
+}
+
+internal fun OperationContextService?.projectFilterFor(context: OperationContext): ProjectFilter =
+    this?.scope(context)?.projectFilter() ?: ProjectFilter.All
 
 /** 認証済み操作主体が特権トークンを送らずに特権ルートを呼んだ場合などの固定エラー。 */
 @Serializable

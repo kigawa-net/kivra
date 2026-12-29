@@ -93,6 +93,7 @@ private suspend fun authorizeInProject(
     principal: String,
     permission: Permission,
     route: String,
+    operations: OperationContextService? = null,
 ): String? {
     if (!guard.permits(principal, permission, route)) {
         call.respond(HttpStatusCode.Forbidden, RequestApiError("forbidden"))
@@ -107,6 +108,8 @@ private suspend fun authorizeInProject(
         call.respond(HttpStatusCode.Forbidden, RequestApiError("forbidden"))
         return null
     }
+    if (call.resolveOperation(principal, guard, operations) == null) return null
+    if (!call.requireProjectScope(operations, projectId)) return null
     return projectId
 }
 
@@ -116,6 +119,7 @@ internal fun Route.configureTaskRequestRoutes(
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
     projects: ProjectRepository,
+    operations: OperationContextService? = null,
 ) {
     post("/api/projects/{projectId}/requests") {
         val principal = identity.principal(call.request.headers)
@@ -123,7 +127,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@post
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_SUBMIT, "request_submit") ?: return@post
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_SUBMIT, "request_submit", operations) ?: return@post
         if (!call.requireJsonSameOrigin()) return@post
         val body = try { call.receive<SubmitRequestRequest>() } catch (_: Exception) {
             call.respond(HttpStatusCode.BadRequest, RequestApiError("invalid request body"))
@@ -157,7 +161,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@get
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.READ, "request_list") ?: return@get
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.READ, "request_list", operations) ?: return@get
         // A decider also sees the PENDING requests of the others: the ones it may decide (ADR 0025 section 2).
         val decider = guard.can(guard.resolve(principal, legacyAdmin = true), Permission.REQUEST_DECIDE)
         val rows = requests.list(projectId, principal, decidable = decider, limit = REQUEST_LIST_LIMIT)
@@ -170,7 +174,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@get
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.READ, "request_get") ?: return@get
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.READ, "request_get", operations) ?: return@get
         val request = call.pathParam("id")?.let { requests.get(projectId, it) }
         val decider = guard.can(guard.resolve(principal, legacyAdmin = true), Permission.REQUEST_DECIDE)
         // Another caller's request is the same 404 as a missing one (the Task API's rule). A decider sees the requests it may decide.
@@ -187,7 +191,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@post
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_DECIDE, "request_approve") ?: return@post
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_DECIDE, "request_approve", operations) ?: return@post
         if (!call.requireJsonSameOrigin()) return@post
         val requestId = call.pathParam("id")
         if (requestId == null) {
@@ -220,7 +224,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@post
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_DECIDE, "request_reject") ?: return@post
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_DECIDE, "request_reject", operations) ?: return@post
         if (!call.requireJsonSameOrigin()) return@post
         // The reason is optional: an empty body, or a body with no reason, is a rejection without one.
         val text = call.receiveText()
@@ -260,7 +264,7 @@ internal fun Route.configureTaskRequestRoutes(
             call.respond(HttpStatusCode.Unauthorized, RequestApiError("unauthorized"))
             return@post
         }
-        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_SUBMIT, "request_cancel") ?: return@post
+        val projectId = authorizeInProject(call, guard, projects, principal, Permission.REQUEST_SUBMIT, "request_cancel", operations) ?: return@post
         if (!call.requireJsonSameOrigin()) return@post
         val requestId = call.pathParam("id")
         if (requestId == null) {

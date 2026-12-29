@@ -173,9 +173,11 @@ internal class RunExecutionDeps(
     val timer: StreamTimer = StreamTimer(),
     /** The permission entrance. Checked after the gate; the gate's owner rule is not changed. The default is OFF. */
     val guard: PermissionGuard = offPermissionGuard(),
+    /** 操作コンテキスト (V87)。通常モードは選択中 User Activity の Project の Run だけを読める。 */
+    val operations: OperationContextService? = null,
 ) {
-    fun withGuard(guard: PermissionGuard) = RunExecutionDeps(
-        runs, attempts, monitor, usage, gate, reserveUsd, staleAfter, limiter, streamTick, heartbeat, clock, timer, guard,
+    fun withGuard(guard: PermissionGuard, operations: OperationContextService? = this.operations) = RunExecutionDeps(
+        runs, attempts, monitor, usage, gate, reserveUsd, staleAfter, limiter, streamTick, heartbeat, clock, timer, guard, operations,
     )
 }
 
@@ -308,6 +310,7 @@ private suspend fun RunExecutionDeps.admit(call: ApplicationCall): RunAccess.All
                 call.respond(HttpStatusCode.Forbidden, ExecutionError(FORBIDDEN))
                 return null
             }
+            if (call.resolveOperation(access.principal, guard, operations) == null) return null
             // A run of a project the caller may not read is the same 404 as a missing one (ADR 0022 PR-D3). The stream goes through here too.
             val guardAccess = guard.resolve(access.principal, legacyAdmin = true)
             guard.recordReadShadow(guardAccess, listOf(access.run.projectId), "run_execution")
@@ -315,6 +318,7 @@ private suspend fun RunExecutionDeps.admit(call: ApplicationCall): RunAccess.All
                 call.respond(HttpStatusCode.NotFound, ExecutionError(RUN_NOT_FOUND))
                 return null
             }
+            if (!call.requireProjectScope(operations, access.run.projectId)) return null
             access
         }
         RunAccess.Unauthenticated -> {

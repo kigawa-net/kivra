@@ -58,6 +58,7 @@ internal fun Route.configureSelfDevAdminRoutes(
     runs: DevelopmentRunRepository,
     identity: TaskApiIdentity?,
     guard: PermissionGuard = offPermissionGuard(),
+    operations: OperationContextService? = null,
 ) {
     if (identity == null) return
     post("/api/admin/selfdev/runs/{id}/release") {
@@ -70,6 +71,7 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.Forbidden, SelfDevAdminError("forbidden"))
             return@post
         }
+        if (call.resolveOperation(operator, guard, operations) == null) return@post
         if (!call.requireJsonSameOrigin()) return@post
         val reason = call.readReleaseReason() ?: return@post
         val id = call.pathParam("id")?.takeIf { ADMIN_RUN_ID_SHAPE.matches(it) }
@@ -77,6 +79,8 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.NotFound, SelfDevAdminError("run not found"))
             return@post
         }
+        val targetRun = runs.getAnyTask(RunId(id))
+        if (targetRun != null && !call.requireProjectScope(operations, targetRun.projectId)) return@post
         when (runs.releaseUnknownSelfDev(RunId(id), operator, reason)) {
             is ReleaseResult.Released -> call.respond(
                 HttpStatusCode.OK,
@@ -96,6 +100,7 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.Forbidden, SelfDevAdminError("forbidden"))
             return@post
         }
+        if (call.resolveOperation(operator, guard, operations) == null) return@post
         if (!call.requireJsonSameOrigin()) return@post
         val reason = call.readReleaseReason() ?: return@post
         val id = call.pathParam("id")?.takeIf { ADMIN_RUN_ID_SHAPE.matches(it) }
@@ -103,6 +108,8 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.NotFound, SelfDevAdminError("run not found"))
             return@post
         }
+        val targetRun = runs.getAnyTask(RunId(id))
+        if (targetRun != null && !call.requireProjectScope(operations, targetRun.projectId)) return@post
         when (runs.releaseUnboundPullRequestSelfDev(RunId(id), operator, reason)) {
             is UnboundPrReleaseResult.Released -> call.respond(
                 HttpStatusCode.OK,
@@ -125,6 +132,7 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.Forbidden, SelfDevAdminError("forbidden"))
             return@post
         }
+        if (call.resolveOperation(operator, guard, operations) == null) return@post
         if (!call.requireJsonSameOrigin()) return@post
         val reason = call.readReleaseReason() ?: return@post
         val id = call.pathParam("id")?.takeIf { ADMIN_RUN_ID_SHAPE.matches(it) }
@@ -132,6 +140,8 @@ internal fun Route.configureSelfDevAdminRoutes(
             call.respond(HttpStatusCode.NotFound, SelfDevAdminError("run not found"))
             return@post
         }
+        val targetRun = runs.getAnyTask(RunId(id))
+        if (targetRun != null && !call.requireProjectScope(operations, targetRun.projectId)) return@post
         when (runs.releaseStuckDevelopingSelfDev(RunId(id), operator, reason)) {
             is StuckReleaseResult.Released -> call.respond(
                 HttpStatusCode.OK,

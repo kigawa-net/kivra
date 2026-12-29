@@ -197,8 +197,10 @@ class RolesCoverageArchitectureTest {
         "GET /api/hierarchy/runs/{id}/artifacts" to Permission.READ,
         // 操作コンテキスト (V87): 通常モードの User Activity 選択、特権モードの開始、User Activity への対応付け。
         "GET /api/operation-context/user-activities" to Permission.READ,
+        "GET /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
         "POST /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
         "DELETE /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
+        "DELETE /api/operation-context/activities/{id}/members/{memberRef}" to Permission.ASSIGNEE_MANAGE,
         "POST /api/operation-context/privileged/start" to Permission.PRIVILEGED_MODE,
         // Plan / Planner / Project (V84, docs/design/20-plan-project.md). Plan の確定と適用は別の操作 (§12)。
         "POST /api/plans" to Permission.ORDER_MANAGE,
@@ -471,8 +473,8 @@ class RolesCoverageArchitectureTest {
         "routes/HierarchyRoutes.kt" to 32,
         // Hierarchy の変更通知 (SSE) は接続時に 1 回だけ認証する。
         "routes/HierarchyEventRoutes.kt" to 1,
-        // Operation context (V87): five handlers each resolve the Task API identity once.
-        "routes/OperationContextRoutes.kt" to 5,
+        // Operation context (V87): seven handlers each resolve the Task API identity once (members list/remove by ref added).
+        "routes/OperationContextRoutes.kt" to 7,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.

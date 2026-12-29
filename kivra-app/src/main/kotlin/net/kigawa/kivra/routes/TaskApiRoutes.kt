@@ -170,7 +170,14 @@ private fun AuditTrailEntry.toRunEventResponse(): RunEventResponse = RunEventRes
     reasonCode = reasonCode,
 )
 
-internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identity: TaskApiIdentity, targetRepo: RepoRef? = null, guard: PermissionGuard = offPermissionGuard(), projectRepo: ProjectRepository? = null) {
+internal fun Route.configureTaskApiRoutes(
+    runs: DevelopmentRunRepository,
+    identity: TaskApiIdentity,
+    targetRepo: RepoRef? = null,
+    guard: PermissionGuard = offPermissionGuard(),
+    projectRepo: ProjectRepository? = null,
+    operations: OperationContextService? = null,
+) {
     post("/api/tasks") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -181,6 +188,9 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, TaskApiError("forbidden"))
             return@post
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@post
+        // Task API の投入は projectId を持たない。通常モードでは選択中 User Activity の Project に紐づけられないため拒否する (fail-closed)。
+        if (!call.requireFullOperationScope(operations)) return@post
         if (!call.requireJsonSameOrigin()) return@post
         val request = try { call.receive<SubmitTaskRequest>() } catch (_: Exception) {
             call.respond(HttpStatusCode.BadRequest, TaskApiError("invalid request body"))
@@ -214,12 +224,17 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, TaskApiError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@get
         val run = call.pathParam("id")?.let { runs.getTask(RunId(it), principal) }
         // A run of a project the caller may not read is the same 404 as a missing one (ADR 0022 PR-D3).
         val access = guard.resolve(principal, legacyAdmin = true)
         if (run != null) guard.recordReadShadow(access, listOf(run.projectId), "task_get")
-        if (run == null || !guard.readScope(access).sees(run.projectId)) call.respond(HttpStatusCode.NotFound, TaskApiError("run not found"))
-        else call.respond(runs.viewOf(run, targetRepo, withEvents = true, projectRepo = projectRepo))
+        if (run == null || !guard.readScope(access).sees(run.projectId)) {
+            call.respond(HttpStatusCode.NotFound, TaskApiError("run not found"))
+            return@get
+        }
+        if (!call.requireProjectScope(operations, run.projectId)) return@get
+        call.respond(runs.viewOf(run, targetRepo, withEvents = true, projectRepo = projectRepo))
     }
 
     get("/api/runs") {
@@ -232,12 +247,14 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, TaskApiError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@get
         // The project narrowing (ADR 0022 PR-D): absent is every run, as before. A run with no project is `unassigned`.
         val project = projectFilterOf(call.request.queryParameters["projectId"])
             ?: return@get call.respond(HttpStatusCode.BadRequest, TaskApiError(PROJECT_FILTER_INVALID))
         // The rows the caller may read (ADR 0022 PR-D3): narrowed in SQL, before the limit.
         val access = guard.resolve(principal, legacyAdmin = true)
-        val rows = runs.listTasks(principal, limit = 50, project = guard.readScope(access).narrow(project))
+        val opFilter = operations.projectFilterFor(call.operationContextOrLegacy())
+        val rows = runs.listTasks(principal, limit = 50, project = guard.readScope(access).narrow(project).intersect(opFilter))
         guard.recordReadShadow(access, rows.map { it.projectId }, "task_list")
         call.respond(rows.map { runs.viewOf(it, targetRepo, projectRepo = projectRepo) })
     }
@@ -252,6 +269,7 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.Forbidden, TaskApiError("forbidden"))
             return@post
         }
+        if (call.resolveOperation(principal, guard, operations) == null) return@post
         if (!call.requireJsonSameOrigin()) return@post
         val request = try { call.receive<SubmitCommentRequest>() } catch (_: Exception) {
             call.respond(HttpStatusCode.BadRequest, TaskApiError("invalid request body"))
@@ -273,6 +291,7 @@ internal fun Route.configureTaskApiRoutes(runs: DevelopmentRunRepository, identi
             call.respond(HttpStatusCode.NotFound, TaskApiError("run not found"))
             return@post
         }
+        if (!call.requireProjectScope(operations, run.projectId)) return@post
         val eventId = runs.enqueueComment(RunId(runId), principal, body)
         if (eventId == null) {
             call.respond(HttpStatusCode.NotFound, TaskApiError("run not found"))

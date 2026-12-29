@@ -896,6 +896,7 @@ internal fun Application.appModule(env: Map<String, String>) {
         DbUserActivityMemberStore(database),
         DbOperationModeGrantStore(database),
         DbOperationAuditStore(database),
+        planProjects = planProjects,
     )
 
     val agentParts = agentApiSettings.auth?.let { auth ->
@@ -941,9 +942,9 @@ internal fun Application.appModule(env: Map<String, String>) {
             configureDevTaskSubmitRoutes()
         }
         if (taskApiIdentityWithSession != null) {
-            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo)
-            configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo)
-            configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard)
+            configureTaskApiRoutes(runs, taskApiIdentityWithSession, selfDevSettings.config?.repo, permissionGuard, projectRepo, operationContextService)
+            configureTaskRequestRoutes(TaskRequestRepository(database), runs, taskApiIdentityWithSession, permissionGuard, projectRepo, operationContextService)
+            configureOperationApiRoutes(runs, readOnlyOperationJournal(database), taskApiIdentityWithSession, permissionGuard, operationContextService)
             configureHierarchyRoutes(
                 hierarchyActivityManager,
                 hierarchyOrderManager,
@@ -1012,19 +1013,20 @@ internal fun Application.appModule(env: Map<String, String>) {
                 chatReply = projectChatReply,
                 chatTools = projectChatTools,
                 claudeAccounts = claudeAccountCatalog,
+                operations = operationContextService,
             )
             configureClaudeAccountRoutes(claudeAccountRepo, claudeAccountCatalog, taskApiIdentityWithSession, permissionGuard)
             // The UI calls the Task API, so it is served only when the Task API is enabled.
             configureUiRoutes()
             configureBudgetAdminRoutes(budgetStore, taskApiIdentityWithSession, fx = fxSettings, fxProvider = { fxRates?.current() ?: fxSettings }, operatorView = budgetStore, guard = permissionGuard)
-            configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard)
-            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo)
-            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes)
-            if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes)
-            if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes)
-            executionDeps?.let { configureRunExecutionRoutes(it.withGuard(permissionGuard)) }
+            configureSelfDevAdminRoutes(runs, taskApiIdentityWithSession, permissionGuard, operationContextService)
+            configureRunViewRoutes(runs, taskApiIdentityWithSession, selfDevSettings, permissionGuard, projectRepo, operationContextService)
+            if (autopilotRoutes != null) configureSelfDevAutopilotRoutes(autopilotRoutes, operationContextService)
+            if (memoryRoutes != null) configureSelfDevMemoryRoutes(memoryRoutes, operationContextService)
+            if (assigneeRoutes != null) configureSelfDevAssigneeRoutes(assigneeRoutes, operationContextService)
+            executionDeps?.let { configureRunExecutionRoutes(it.withGuard(permissionGuard, operationContextService)) }
         }
-        if (selfDevParts != null) configureSelfDevRoutes(selfDevParts.routes.withGuard(permissionGuard))
+        if (selfDevParts != null) configureSelfDevRoutes(selfDevParts.routes.withGuard(permissionGuard, operationContextService))
         registerMcpRoutes(mcpDeps)
         if (agentParts != null) configureAgentApiRoutes(agentParts)
         configureObservabilityRoutes(metrics, config.metrics)

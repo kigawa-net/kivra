@@ -118,6 +118,11 @@ data class PlanInvitationJson(
     val invitedBy: EntityRefJson,
     val status: String,
     val createdAt: String,
+    /**
+     * 招待対象者 (または Plan の参加者 / 特権) にだけ返す最小限のメタデータ (Plan 名)。
+     * まだ参加していない招待待ちの一覧で、Plan 本体 (説明や Definition) を読めなくても名前だけ表示するため。
+     */
+    val planName: String? = null,
 )
 
 @Serializable
@@ -275,7 +280,7 @@ private fun Planner.toJson(): PlanPlannerJson = PlanPlannerJson(
     leftAt = leftAt?.toString(),
 )
 
-private fun PlanInvitation.toJson(): PlanInvitationJson {
+private fun PlanInvitation.toJson(planName: String? = null): PlanInvitationJson {
     val inviter = invitedBy
     val inviterJson = when (inviter) {
         is EntityRef.Activity -> EntityRefJson("ACTIVITY", inviter.id.value)
@@ -289,6 +294,7 @@ private fun PlanInvitation.toJson(): PlanInvitationJson {
         invitedBy = inviterJson,
         status = status.name,
         createdAt = createdAt.toString(),
+        planName = planName,
     )
 }
 
@@ -480,6 +486,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid targetProjectId"))
             return@post
         }
+        if (target != null && !call.requireProjectScope(operations, target.value)) return@post
         val base = body.baseProjectRevisionId?.let(::ProjectRevisionId)
         when (
             val result = plans.createPlan(
@@ -538,7 +545,13 @@ internal fun Route.configurePlanRoutes(
         }
         if (!call.requirePlanActing(operation, activityId)) return@get
         val pendingOnly = call.request.queryParameters["pending"]?.lowercase() != "false"
-        call.respond(plans.invitationsFor(ActivityId(activityId), pendingOnly).map { it.toJson() })
+        call.respond(
+            plans.invitationsFor(ActivityId(activityId), pendingOnly).map { invitation ->
+                // 通常モードは requirePlanActing で activityId が選択中 User Activity と一致している。
+                // 特権 / LEGACY は全 Plan を読めるため、招待対象者への最小メタデータとして Plan 名だけを付ける。
+                invitation.toJson(plans.get(invitation.planId)?.name)
+            },
+        )
     }
 
     get("/api/plans/{id}") {
@@ -586,7 +599,7 @@ internal fun Route.configurePlanRoutes(
         if (!call.requirePlanActing(operation, invitedBy.value)) return@post
         when (val result = plans.invite(planId, activityId, EntityRef.Activity(invitedBy))) {
             is net.kigawa.kivra.core.plan.PlanInvitationResult.Created ->
-                call.respond(HttpStatusCode.Created, result.invitation.toJson())
+                call.respond(HttpStatusCode.Created, result.invitation.toJson(plan.name))
             is net.kigawa.kivra.core.plan.PlanInvitationResult.Refused -> call.refuse(result.reason)
         }
     }
@@ -610,7 +623,8 @@ internal fun Route.configurePlanRoutes(
                 return@get
             }
         }
-        call.respond(invitation.toJson())
+        // ここに来る通常モードは招待対象者本人か Plan 参加者。Plan 名だけを最小メタデータとして返す。
+        call.respond(invitation.toJson(plans.get(invitation.planId)?.name))
     }
 
     get("/api/plans/{id}/invitations") {
@@ -623,7 +637,7 @@ internal fun Route.configurePlanRoutes(
             return@get
         }
         if (!call.planScopeAllows(operation, plans, plan)) return@get
-        call.respond(plans.invitationsOf(planId).map { it.toJson() })
+        call.respond(plans.invitationsOf(planId).map { it.toJson(plan.name) })
     }
 
     get("/api/plans/{id}/planners") {
@@ -851,6 +865,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
         call.respond(project.toJson())
     }
 
@@ -862,7 +877,12 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid project id"))
             return@get
         }
-        call.respond(projects.childrenOf(projectId).map { it.toJson() })
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
+        call.respond(
+            projects.childrenOf(projectId)
+                .filter { operations?.scope(call.operationContextOrLegacy())?.allowsProject(it.id.value) ?: true }
+                .map { it.toJson() },
+        )
     }
 
     get("/api/plan-projects/{id}/revisions") {
@@ -877,6 +897,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
             return@get
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@get
         call.respond(projects.revisionsOf(projectId).map { it.toJson() })
     }
 
@@ -894,6 +915,7 @@ internal fun Route.configurePlanRoutes(
             call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown status"))
             return@post
         }
+        if (!call.requireProjectScope(operations, projectId.value)) return@post
         call.respondDecision(projects.changeStatus(projectId, status))
     }
 }

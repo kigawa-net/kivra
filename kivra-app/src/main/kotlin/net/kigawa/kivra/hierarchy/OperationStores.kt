@@ -12,6 +12,7 @@ import net.kigawa.kivra.core.hierarchy.ActivityId
 interface UserActivityMemberStore {
     fun isMember(activityId: ActivityId, ownerKey: String): Boolean
     fun activityIdsFor(ownerKey: String): List<ActivityId>
+    fun membersFor(activityId: ActivityId): List<String>
     fun add(activityId: ActivityId, ownerKey: String, at: Instant)
     fun remove(activityId: ActivityId, ownerKey: String): Boolean
 }
@@ -24,6 +25,9 @@ class InMemoryUserActivityMemberStore : UserActivityMemberStore {
 
     @Synchronized override fun activityIdsFor(ownerKey: String): List<ActivityId> =
         rows.filter { it.second == ownerKey }.map { it.first }
+
+    @Synchronized override fun membersFor(activityId: ActivityId): List<String> =
+        rows.filter { it.first == activityId }.map { it.second }.sorted()
 
     @Synchronized override fun add(activityId: ActivityId, ownerKey: String, at: Instant) {
         rows.add(activityId to ownerKey)

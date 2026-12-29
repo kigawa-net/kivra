@@ -111,6 +111,7 @@ internal fun Route.configureOperationApiRoutes(
     operations: OperationJournalRepository,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    operationContext: OperationContextService? = null,
 ) {
     get("/api/runs/{id}/operations") {
         val principal = identity.principal(call.request.headers)
@@ -122,6 +123,7 @@ internal fun Route.configureOperationApiRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationApiError("forbidden"))
             return@get
         }
+        if (call.resolveOperation(principal, guard, operationContext) == null) return@get
         val runId = RunId(call.pathParam("id").orEmpty())
         // getTask filters by the caller, so a Run owned by someone else is indistinguishable from a missing one.
         // A run of a project the caller may not read is the same 404 as a missing one (ADR 0022 PR-D3).
@@ -132,6 +134,7 @@ internal fun Route.configureOperationApiRoutes(
             call.respond(HttpStatusCode.NotFound, OperationApiError("run not found"))
             return@get
         }
+        if (!call.requireProjectScope(operationContext, run.projectId)) return@get
         // Checked after the owner check, so a bad cursor never tells a non-owner anything beyond the same 404.
         val after = call.request.queryParameters["after"]
         if (after != null && !CURSOR_PATTERN.matches(after)) {

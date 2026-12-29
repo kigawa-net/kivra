@@ -40,6 +40,13 @@ class DbUserActivityMemberStore(
             .map { ActivityId(it[HierarchyUserActivityMembersTable.activityId]) }
     }
 
+    override fun membersFor(activityId: ActivityId): List<String> = transaction(database) {
+        HierarchyUserActivityMembersTable.selectAll()
+            .where { HierarchyUserActivityMembersTable.activityId eq activityId.value }
+            .orderBy(HierarchyUserActivityMembersTable.ownerKey, SortOrder.ASC)
+            .map { it[HierarchyUserActivityMembersTable.ownerKey] }
+    }
+
     override fun add(activityId: ActivityId, ownerKey: String, at: Instant) {
         transaction(database) {
             val exists = HierarchyUserActivityMembersTable.selectAll()

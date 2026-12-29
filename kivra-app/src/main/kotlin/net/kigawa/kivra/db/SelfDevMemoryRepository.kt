@@ -326,6 +326,18 @@ class SelfDevMemoryRepository(
     }
 
     /** Deletes one ACTIVE record by id (ADR 0016 section 8.1 (a)). A note keeps a tombstone; a fact is removed. */
+    /** True when an ACTIVE record of [recordId] exists (any project). Read-only; used for the User Activity project scope check. */
+    fun activeRecordExists(recordId: String): Boolean = transaction(database) {
+        execQuery("SELECT 1 FROM selfdev_memory_records WHERE record_id = ? AND status = 'ACTIVE'", recordId) { 1 }.isNotEmpty()
+    }
+
+    /** The project of an ACTIVE record, or null when it is missing or has no project. Read-only. */
+    fun activeRecordProjectId(recordId: String): String? = transaction(database) {
+        execQuery("SELECT project_id FROM selfdev_memory_records WHERE record_id = ? AND status = 'ACTIVE'", recordId) { rs ->
+            rs.getString(1)
+        }.firstOrNull()
+    }
+
     fun deleteOne(recordId: String, operatorId: String): MemoryDeleteResult = transaction(database) {
         val now = utcNow(clock)
         val kind = execQuery(

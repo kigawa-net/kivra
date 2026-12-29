@@ -1,5 +1,6 @@
 package net.kigawa.kivra.routes
 
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -73,6 +74,11 @@ import net.kigawa.kivra.core.plan.InMemoryPlanStore
 import net.kigawa.kivra.core.plan.InMemoryPlannerStore
 import net.kigawa.kivra.core.plan.InMemoryProjectStore
 import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.Project
+import net.kigawa.kivra.core.plan.ProjectId
+import net.kigawa.kivra.core.plan.ProjectStatus
+import net.kigawa.kivra.core.plan.ProjectStore
+import net.kigawa.kivra.db.ProjectFilter
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
 import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
@@ -87,8 +93,12 @@ private const val OPERATOR_OWNER = "viewer@example.com"
 private const val ROOT_ID = "root-act"
 private const val USER_A = "user-a"
 private const val USER_B = "user-b"
+private const val USER_C = "user-c"
 private const val CHILD_A = "child-a"
 private const val CHILD_B = "child-b"
+private const val PROJECT_BY_ACTIVITY = "01BBBBBBBBBBBBBBBBBBBBBBBB"
+private const val PROJECT_BY_PLAN = "01CCCCCCCCCCCCCCCCCCCCCCCC"
+private const val PROJECT_OUTSIDE = "01DDDDDDDDDDDDDDDDDDDDDDDD"
 
 private fun activity(id: String, type: ActivityType, parent: String? = null, status: ActivityStatus = ActivityStatus.ACTIVE) = Activity(
     id = ActivityId(id),
@@ -120,6 +130,7 @@ private class Harness(
     val clock: MutableClock = MutableClock(),
     val messages: MessageService = MessageService(InMemoryMessageStore()),
     val modifications: ModificationManager = ModificationManager(InMemoryModificationStore()),
+    planProjects: ProjectStore? = null,
 ) {
     val operations = OperationContextService(
         activities = activities,
@@ -130,6 +141,7 @@ private class Harness(
         audit = audit,
         clock = clock,
         privilegedTtl = Duration.ofMinutes(30),
+        planProjects = planProjects,
     )
 
     init {
@@ -138,9 +150,11 @@ private class Harness(
         activities.put(activity(USER_B, ActivityType.USER, ROOT_ID))
         activities.put(activity(CHILD_A, ActivityType.AI, USER_A))
         activities.put(activity(CHILD_B, ActivityType.AI, USER_B))
+        activities.put(activity(USER_C, ActivityType.USER, ROOT_ID))
         members.add(ActivityId(USER_A), ADMIN_OWNER, clock.instant())
         members.add(ActivityId(CHILD_A), ADMIN_OWNER, clock.instant())
         members.add(ActivityId(USER_B), OPERATOR_OWNER, clock.instant())
+        members.add(ActivityId(USER_C), ADMIN_OWNER, clock.instant())
     }
 }
 
@@ -539,7 +553,7 @@ class OperationContextTest {
             header(OPERATION_MODE_HEADER, "normal")
             header(OPERATION_ACTING_HEADER, USER_B)
             contentType(ContentType.Application.Json)
-            setBody("""{"type":"CREATE","createdBy":"$USER_B","name":"B plan","description":""}""")
+            setBody("""{"type":"CREATE","createdBy":"$USER_B","name":"B plan","description":"secret-desc"}""")
         }
         assertEquals(HttpStatusCode.Created, otherPlan.status)
         val otherId = otherPlan.jsonObject().getValue("id").jsonPrimitive.content
@@ -582,7 +596,45 @@ class OperationContextTest {
             setBody("""{"activityId":"$USER_B"}""")
         }
         assertEquals(HttpStatusCode.Created, privilegedInvite.status)
-        assertTrue(planId.isNotBlank())
+        assertTrue(privilegedInvite.bodyAsText().contains("A plan"))
+
+        // 招待待ちの Plan 名は、Plan 本体を読めない招待対象者にも最小メタデータとして返る。
+        val invitedA = client.post("/api/plans/$otherId/invitations") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"activityId":"$USER_A"}""")
+        }
+        assertEquals(HttpStatusCode.Created, invitedA.status)
+        assertTrue(invitedA.bodyAsText().contains("B plan"))
+        val invitationA = invitedA.jsonObject().getValue("id").jsonPrimitive.content
+
+        // USER_A は otherId の Plan 本体 (説明・Definition) は読めない。
+        val stillHidden = client.get("/api/plans/$otherId") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.Forbidden, stillHidden.status)
+        val pending = client.get("/api/invitations?activityId=$USER_A") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, pending.status)
+        val pendingText = pending.bodyAsText()
+        assertTrue(pendingText.contains("B plan"), pendingText)
+        assertTrue(pendingText.contains(invitationA), pendingText)
+        assertFalse(pendingText.contains("secret-desc"), pendingText)
+        assertFalse(pendingText.contains("definition"), pendingText)
+        val one = client.get("/api/invitations/$invitationA") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, one.status)
+        val oneText = one.bodyAsText()
+        assertTrue(oneText.contains("B plan"), oneText)
+        assertFalse(oneText.contains("secret-desc"), oneText)
+        assertFalse(oneText.contains("definition"), oneText)
+
+        // 招待対象者でも Plan 参加者でもない Activity は招待を読めない。
+        val outsiderHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "normal",
+            OPERATION_ACTING_HEADER to USER_C,
+        )
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            client.get("/api/invitations/$invitationA") { outsiderHeaders.forEach { (k, v) -> header(k, v) } }.status,
+        )
     }
     @Test
     fun `normal mode cannot approve a boundary modification with an out of scope approver`() = testApplication {
@@ -661,4 +713,132 @@ class OperationContextTest {
         assertEquals(HttpStatusCode.Forbidden, started.status)
         assertTrue(h.audit.all().none { it.action == "PRIVILEGED_MODE_START" })
     }
+
+    @Test
+    fun `normal scope projects are activity project links and plan projects under the subtree`() {
+        val planProjects = InMemoryProjectStore()
+        val h = Harness(planProjects = planProjects)
+        h.activities.put(activity(USER_A, ActivityType.USER, ROOT_ID).copy(projectId = PROJECT_BY_ACTIVITY))
+        planProjects.put(
+            Project(
+                id = ProjectId(PROJECT_BY_PLAN),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = ActivityId(USER_A),
+            ),
+        )
+        planProjects.put(
+            Project(
+                id = ProjectId(PROJECT_OUTSIDE),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = ActivityId(USER_B),
+            ),
+        )
+        val guard = enforceGuard()
+        val normal = (h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        ) as OperationResolution.Ok).context
+        val scope = h.operations.scope(normal)
+        assertTrue(scope.allowsProject(PROJECT_BY_ACTIVITY))
+        assertTrue(scope.allowsProject(PROJECT_BY_PLAN))
+        assertFalse(scope.allowsProject(PROJECT_OUTSIDE))
+        assertFalse(scope.allowsProject(null))
+        assertEquals(ProjectFilter.Within(setOf(PROJECT_BY_ACTIVITY, PROJECT_BY_PLAN)), scope.projectFilter())
+        // Unassigned (project なし) は空の Project 集合と交差しても Unassigned のまま / Within とは交差しない。
+        assertEquals(ProjectFilter.Unassigned, ProjectFilter.Unassigned.intersect(ProjectFilter.All))
+        assertEquals(ProjectFilter.Unassigned, ProjectFilter.All.intersect(ProjectFilter.Unassigned))
+        assertEquals(ProjectFilter.Within(emptySet()), ProjectFilter.Unassigned.intersect(scope.projectFilter()))
+        assertEquals(ProjectFilter.Only(PROJECT_BY_ACTIVITY), ProjectFilter.Only(PROJECT_BY_ACTIVITY).intersect(scope.projectFilter()))
+
+        val legacy = OperationContext(ADMIN_OWNER, OperationMode.LEGACY)
+        assertTrue(h.operations.scope(legacy).allowsProject(PROJECT_OUTSIDE))
+        assertEquals(ProjectFilter.All, h.operations.scope(legacy).projectFilter())
+
+        // Plan の子 Project は自身の parentActivityId が範囲内なら見える。親 Project の parentActivityId は引き継がない。
+        val otherStore = InMemoryProjectStore().also {
+            it.put(
+                Project(
+                    id = ProjectId(PROJECT_OUTSIDE),
+                    parentId = ProjectId(PROJECT_BY_PLAN),
+                    currentRevisionId = null,
+                    status = ProjectStatus.ACTIVE,
+                    createdAt = h.clock.instant(),
+                    updatedAt = h.clock.instant(),
+                    parentActivityId = null,
+                ),
+            )
+        }
+        val h2 = Harness(planProjects = otherStore)
+        val normal2 = (h2.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        ) as OperationResolution.Ok).context
+        assertFalse(h2.operations.scope(normal2).allowsProject(PROJECT_OUTSIDE))
+    }
+
+    @Test
+    fun `activity members are listed and removed by ref without returning owner keys`() = testApplication {
+        val h = Harness()
+        setUpRoutes(h, enforceGuard())
+        val admin = "X-Auth-Request-Email" to ADMIN_OWNER
+        val added = client.post("/api/operation-context/activities/$USER_A/members") {
+            header(admin.first, admin.second)
+            contentType(ContentType.Application.Json)
+            setBody("""{"principal":"second@example.com"}""")
+        }
+        assertEquals(HttpStatusCode.Created, added.status)
+
+        val list = client.get("/api/operation-context/activities/$USER_A/members") {
+            header(admin.first, admin.second)
+        }
+        assertEquals(HttpStatusCode.OK, list.status)
+        val text = list.bodyAsText()
+        val refs = Json.parseToJsonElement(text).let { element ->
+            (element as kotlinx.serialization.json.JsonArray).map { it.jsonObject.getValue("memberRef").jsonPrimitive.content }
+        }
+        val firstRef = SelfDevAssigneeRepository.memberRef(ADMIN_OWNER)
+        val secondRef = SelfDevAssigneeRepository.memberRef("second@example.com")
+        assertTrue(firstRef in refs && secondRef in refs, "refs=$refs")
+        assertFalse(text.contains(ADMIN_OWNER), "owner key must not be returned")
+        assertFalse(text.contains("second@example.com"), "owner key must not be returned")
+
+        // 権限のない OPERATOR は一覧・解除できない。
+        val operatorList = client.get("/api/operation-context/activities/$USER_A/members") {
+            header("X-Auth-Request-Email", OPERATOR_OWNER)
+        }
+        assertEquals(HttpStatusCode.Forbidden, operatorList.status)
+
+        val removed = client.delete("/api/operation-context/activities/$USER_A/members/$secondRef") {
+            header(admin.first, admin.second)
+        }
+        assertEquals(HttpStatusCode.NoContent, removed.status)
+        val after = client.get("/api/operation-context/activities/$USER_A/members") {
+            header(admin.first, admin.second)
+        }
+        assertFalse(after.bodyAsText().contains(secondRef))
+        assertEquals(
+            HttpStatusCode.NotFound,
+            client.delete("/api/operation-context/activities/$USER_A/members/$secondRef") {
+                header(admin.first, admin.second)
+            }.status,
+        )
+        // USER でない Activity は対応付けを持てない。
+        assertEquals(
+            HttpStatusCode.NotFound,
+            client.get("/api/operation-context/activities/$CHILD_A/members") {
+                header(admin.first, admin.second)
+            }.status,
+        )
+    }
+
 }

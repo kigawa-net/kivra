@@ -33,7 +33,12 @@ data class PrivilegedGrantJson(val token: String, val expiresAt: String, val exp
 @Serializable
 data class UserActivityMemberRequest(val principal: String)
 
+/** 対応付け 1 件。owner key は返さず、ハッシュ由来の memberRef だけを返す。 */
+@Serializable
+data class OperationUserActivityMemberJson(val memberRef: String)
+
 private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")
+private val OPERATION_MEMBER_REF_SHAPE = Regex("[0-9a-f]{16}")
 private val MAX_PRINCIPAL_CHARS = 256
 
 /**
@@ -64,6 +69,32 @@ internal fun Route.configureOperationContextRoutes(
             operations.selectableUserActivities(principal).map {
                 OperationUserActivityJson(it.id.value, it.name, it.parentId?.value, it.status.name)
             },
+        )
+    }
+
+    get("/api/operation-context/activities/{id}/members") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_list")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@get
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@get
+        }
+        val members = operations.membersOf(ActivityId(id))
+        if (members == null) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("user activity not found"))
+            return@get
+        }
+        call.respond(
+            HttpStatusCode.OK,
+            members.map { OperationUserActivityMemberJson(SelfDevAssigneeRepository.memberRef(it)) },
         )
     }
 
@@ -130,6 +161,41 @@ internal fun Route.configureOperationContextRoutes(
             "ACTIVITY/$id",
             if (removed) "REMOVED" else "NOT_FOUND",
             SelfDevAssigneeRepository.memberRef(target),
+        )
+        if (!removed) {
+            call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))
+            return@delete
+        }
+        call.respond(HttpStatusCode.NoContent)
+    }
+
+    delete("/api/operation-context/activities/{id}/members/{memberRef}") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@delete
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_remove_ref")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@delete
+        }
+        val id = call.pathParam("id").orEmpty()
+        if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
+            return@delete
+        }
+        val memberRef = call.pathParam("memberRef").orEmpty()
+        if (!OPERATION_MEMBER_REF_SHAPE.matches(memberRef)) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid memberRef"))
+            return@delete
+        }
+        val removed = operations.removeUserMemberByRef(ActivityId(id), memberRef)
+        operations.logAudit(
+            OperationContext(principal, OperationMode.NORMAL),
+            "USER_ACTIVITY_MEMBER_REMOVE",
+            "ACTIVITY/$id",
+            if (removed) "REMOVED" else "NOT_FOUND",
+            "memberRef=$memberRef",
         )
         if (!removed) {
             call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))

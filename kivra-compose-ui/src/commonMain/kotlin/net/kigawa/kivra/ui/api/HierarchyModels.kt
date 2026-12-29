@@ -252,6 +252,10 @@ data class ApiOperationUserActivity(
     val status: String = "ACTIVE",
 )
 
+/** User Activity の対応付け 1 件 (`GET /api/operation-context/activities/{id}/members`)。owner key は返らず memberRef だけ。 */
+@Serializable
+data class ApiOperationUserActivityMember(val memberRef: String)
+
 /** 特権モード開始の応答。トークンはこの応答でのみ返る。 */
 @Serializable
 data class ApiPrivilegedGrant(

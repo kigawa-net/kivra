@@ -272,3 +272,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - (2026-12-28 追補) 通常モードの `POST /api/plans/{id}/invitations` は招待先 Activity も選択中 User Activity の配下に限る
   (範囲外は 403 `forbidden_scope`、特権モードは全 Activity を招待できる)。Plan 一覧はまだ参加していない PENDING 招待を
   `GET /api/invitations?activityId=` から補って表示し、Invitations タブの取消ボタンから `POST .../invitations/{id}/revoke` を呼べる。
+- (2026-12-29 追補) 招待 JSON (`GET /api/invitations?activityId=`、`GET /api/invitations/{id}`、招待作成応答) に任意の
+  `planName` を追加し、招待対象者 (通常モードは招待先本人または Plan 参加者のみが単体取得可) に Plan 名だけを最小メタデータとして
+  返す。Plan 本体の説明・Definition は返さない。通常モードで招待対象者でも Plan 参加者でもない Activity の `GET /api/invitations/{id}` は
+  403 `forbidden_scope`。`/api/plan-projects/{id}` 系も通常モードでは選択中 User Activity の Project 集合に従う (範囲外は 403)。
+  通常モードの Project 集合は、部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ
+  Plan 由来 Project の和 (特権 / LEGACY は全対象)。

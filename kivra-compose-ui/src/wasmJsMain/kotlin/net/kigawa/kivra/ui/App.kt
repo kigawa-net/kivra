@@ -161,7 +161,7 @@ fun KivraApp() {
     var operationMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(me, meLoaded, ApiSession.expired) {
+    LaunchedEffect(me, meLoaded, ApiSession.expired, refreshCount, ApiOperationContext.isPrivileged) {
         if (!meLoaded) return@LaunchedEffect
         if (me == null || ApiSession.expired) {
             subjectActivities = emptyList()
@@ -170,7 +170,6 @@ fun KivraApp() {
             if (ApiSession.expired) ApiOperationContext.resetOnSessionLost()
             return@LaunchedEffect
         }
-        subjectLoaded = false
         val loaded = try {
             ApiClient.getOperationUserActivities()
         } catch (e: CancellationException) {
@@ -313,6 +312,7 @@ fun KivraApp() {
     CompositionLocalProvider(
         LocalCallerPermissions provides permissions,
         LocalRefreshCount provides refreshCount,
+        LocalRequestRefresh provides refresh,
         LocalSelfDevAvailability provides selfDev,
         LocalAutopilotAvailability provides autopilot,
         LocalActingIdentity provides acting,

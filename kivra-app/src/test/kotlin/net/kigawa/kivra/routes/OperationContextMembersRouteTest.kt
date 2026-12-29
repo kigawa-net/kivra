@@ -195,12 +195,18 @@ class OperationContextMembersRouteTest {
             }
             assertEquals(HttpStatusCode.OK, candidates.status)
             val rows = candidates.jsonArray().map { it.jsonObject }
-            assertEquals(1, rows.size)
-            assertEquals(personRef, rows.single().getValue("memberRef").jsonPrimitive.content)
-            assertEquals("花子", rows.single().getValue("displayName").jsonPrimitive.content)
-            assertEquals("OPERATOR", rows.single().getValue("role").jsonPrimitive.content)
-            assertEquals("ACTIVE", rows.single().getValue("state").jsonPrimitive.content)
+            // 要求している本人の候補が常に含まれる (担当に紐付いていなくても「自分」として選べる)。
+            val selfRow = rows.single { it.getValue("self").jsonPrimitive.content == "true" }
+            assertEquals(SelfDevAssigneeRepository.memberRef(OPERATOR), selfRow.getValue("memberRef").jsonPrimitive.content)
+            assertEquals("自分", selfRow.getValue("displayName").jsonPrimitive.content)
+            // 担当に紐付く認証ユーザーも従来どおり候補に出る。
+            val personRow = rows.single { it.getValue("memberRef").jsonPrimitive.content == personRef }
+            assertEquals("花子", personRow.getValue("displayName").jsonPrimitive.content)
+            assertEquals("OPERATOR", personRow.getValue("role").jsonPrimitive.content)
+            assertEquals("ACTIVE", personRow.getValue("state").jsonPrimitive.content)
+            assertEquals("false", personRow.getValue("self").jsonPrimitive.content)
             assertTrue(!candidates.bodyAsText().contains(personKey), "the owner key is never returned")
+            assertTrue(!candidates.bodyAsText().contains(OPERATOR), "the principal is never returned")
 
             // Add and remove through the memberRef.
             val added = client.post("/api/operation-context/activities/u1/members") {
@@ -250,6 +256,18 @@ class OperationContextMembersRouteTest {
             setBody("""{"memberRef":"0000000000000000"}""")
         }
         assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+        // 自分自身の memberRef はストア無しでも自分に解決できる (自分を対応付ける導線)。
+        val selfRef = SelfDevAssigneeRepository.memberRef(OPERATOR)
+        val selfAdded = client.post("/api/operation-context/activities/u1/members") {
+            header("X-Auth-Request-Email", OPERATOR)
+            contentType(ContentType.Application.Json)
+            setBody("""{"memberRef":"$selfRef"}""")
+        }
+        assertEquals(HttpStatusCode.Created, selfAdded.status)
+        val listed = client.get("/api/operation-context/activities/u1/members") {
+            header("X-Auth-Request-Email", OPERATOR)
+        }
+        assertEquals(listOf(selfRef), listed.memberRefs())
     }
 
     @Test

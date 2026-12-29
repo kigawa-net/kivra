@@ -162,9 +162,12 @@
   `KIVRA_OIDC_ISSUER` から owner key を組み立てる。担当者の紐付けと同じ規約)・`memberRef` (候補一覧の ref を担当の紐付けから
   戻す) のどれか 1 つ。issuer 未設定で `sub` のときは 503 で拒否する (fail closed、推測しない)。UI の手動入力は `sub` を送る。
   対応付けの候補は `GET /api/operation-context/member-candidates` (ASSIGNEE_MANAGE) が担当に紐付く認証ユーザーを
-  `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。`POST/DELETE .../members` は
-  `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (assignee ストア未設定時は 503)。
-  UI は候補一覧から「追加」で対応付ける。手動入力 (sub / owner key) も補助として残す。
+  `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。**要求している本人の候補は
+  担当に未紐付けでも常に含める** (`self: true`、表示名「自分」)。`POST/DELETE .../members` は
+  `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (自分自身の `memberRef` はストア無しでも
+  本人に解決、それ以外で assignee ストア未設定時は 503)。UI は候補一覧から「追加」で対応付ける (本人の行は「（自分）」と表示)。
+  手動入力 (sub / owner key) も補助として残す。UI は対応付けの変更後と特権モード終了時、更新・SSE・定期読み直しで
+  `/api/operation-context/user-activities` を取り直す (対応付け直後にヘッダの候補が空表示のままにならない)。
   管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
   「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
 - **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、

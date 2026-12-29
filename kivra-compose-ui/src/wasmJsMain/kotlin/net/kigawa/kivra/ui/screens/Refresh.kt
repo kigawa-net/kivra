@@ -30,6 +30,9 @@ import net.kigawa.kivra.ui.isHiddenForCaller
  */
 val LocalRefreshCount = compositionLocalOf { 0 }
 
+/** 表示中の画面から全体の読み直しを頼むための合図 (操作コンテキストの対応付け変更など)。既定は何もしない。 */
+val LocalRequestRefresh = compositionLocalOf { {} }
+
 /**
  * 読み込みの結果。[value] と [error] が両方 null なら読み込み中。
  * 読み直しの間は前の値を残す(入力や一覧の位置を消さないため)。読み直しが失敗したら、前の値と [error] を両方出す

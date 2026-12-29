@@ -202,11 +202,16 @@ internal fun GrantForm(granterKind: String, granterId: String, onGranted: () -> 
  * sub のみの入力はサーバ側で OIDC issuer から owner key に組み立てられる (担当の紐付けと同じ規約)。
  */
 @Composable
+/** 候補の表示名。本人の候補には「（自分）」を付ける。 */
+private fun candidateLabel(candidate: net.kigawa.kivra.ui.api.ApiOperationMemberCandidate): String =
+    if (candidate.self && candidate.displayName != "自分") "${candidate.displayName}（自分）" else candidate.displayName
+
 internal fun ActivityMembersSection(activityId: String) {
     if (!ApiOperationContext.isPrivileged) return
     val canManage = LocalCallerPermissions.current.can(GatedOperation.MANAGE_ASSIGNEE)
     if (!canManage) return
     var reload by remember(activityId) { mutableStateOf(0) }
+    val requestRefresh = LocalRequestRefresh.current
     val members = rememberLoad("operation-members" to activityId to reload) {
         ApiClient.getOperationUserActivityMembers(activityId)
     }
@@ -235,7 +240,7 @@ internal fun ActivityMembersSection(activityId: String) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
                         if (candidate != null) {
-                            SelectableText("${candidate.displayName}（${candidate.role} / ${candidate.state}）")
+                            SelectableText("${candidateLabel(candidate)}（${candidate.role} / ${candidate.state}）")
                             SelectableText(
                                 "memberRef: ${member.memberRef}",
                                 style = MaterialTheme.typography.bodySmall,
@@ -256,6 +261,7 @@ internal fun ActivityMembersSection(activityId: String) {
                                     ApiClient.removeOperationUserActivityMember(activityId, member.memberRef)
                                     result = "対応付けを解除しました。"
                                     reload += 1
+                                    requestRefresh()
                                 } catch (e: Exception) {
                                     error = loadErrorMessage(e)
                                 } finally {
@@ -282,7 +288,7 @@ internal fun ActivityMembersSection(activityId: String) {
                 addable.forEach { candidate ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
-                            SelectableText("${candidate.displayName}（${candidate.role} / ${candidate.state}）")
+                            SelectableText("${candidateLabel(candidate)}（${candidate.role} / ${candidate.state}）")
                             SelectableText(
                                 "memberRef: ${candidate.memberRef}",
                                 style = MaterialTheme.typography.bodySmall,
@@ -298,8 +304,9 @@ internal fun ActivityMembersSection(activityId: String) {
                                 scope.launch {
                                     try {
                                         ApiClient.addOperationUserActivityMemberByRef(activityId, candidate.memberRef)
-                                        result = "${candidate.displayName} を対応付けました。"
+                                        result = "${candidateLabel(candidate)} を対応付けました。"
                                         reload += 1
+                                        requestRefresh()
                                     } catch (e: Exception) {
                                         error = loadErrorMessage(e)
                                     } finally {
@@ -342,6 +349,7 @@ internal fun ActivityMembersSection(activityId: String) {
                         principal = ""
                         result = "対応付けました。"
                         reload += 1
+                        requestRefresh()
                     } catch (e: Exception) {
                         error = loadErrorMessage(e)
                     } finally {

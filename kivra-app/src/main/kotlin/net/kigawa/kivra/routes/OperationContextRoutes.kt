@@ -44,9 +44,18 @@ data class UserActivityMemberRequest(val principal: String? = null, val sub: Str
 @Serializable
 data class OperationUserActivityMemberJson(val memberRef: String)
 
-/** 対応付け候補 1 件 (担当に紐付く認証ユーザー)。owner key は返さない。 */
+/**
+ * 対応付け候補 1 件 (担当に紐付く認証ユーザーと、要求している本人)。owner key は返さない。
+ * [self] は要求している認証ユーザー自身の候補 (担当に未紐付けでも常に含める)。
+ */
 @Serializable
-data class OperationMemberCandidateJson(val memberRef: String, val displayName: String, val role: String, val state: String)
+data class OperationMemberCandidateJson(
+    val memberRef: String,
+    val displayName: String,
+    val role: String,
+    val state: String,
+    val self: Boolean = false,
+)
 
 private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")
 private val OPERATION_MEMBER_REF_SHAPE = Regex("[0-9a-f]{16}")
@@ -107,7 +116,7 @@ internal fun Route.configureOperationContextRoutes(
      */
     assignees: SelfDevAssigneeRepository? = null,
 ) {
-    fun resolveTarget(body: UserActivityMemberRequest?): MemberPrincipalResolution {
+    fun resolveTarget(principal: String, body: UserActivityMemberRequest?): MemberPrincipalResolution {
         if (body == null) return MemberPrincipalResolution.Invalid
         val given = listOf(body.principal, body.sub, body.memberRef).count { it != null }
         if (given != 1) return MemberPrincipalResolution.Invalid
@@ -115,6 +124,8 @@ internal fun Route.configureOperationContextRoutes(
         body.sub?.let { return resolveMemberSub(it, oidcIssuer) }
         val ref = body.memberRef.orEmpty().trim()
         if (!OPERATION_MEMBER_REF_SHAPE.matches(ref)) return MemberPrincipalResolution.Invalid
+        // 自分自身の memberRef は assignee ストアに依存せず本人の principal に解決する (自分を対応付ける導線)。
+        if (ref == SelfDevAssigneeRepository.memberRef(principal)) return MemberPrincipalResolution.Ok(principal)
         val repo = assignees ?: return MemberPrincipalResolution.Unavailable
         val ownerKey = try {
             repo.findOwnerKeyByMemberRef(ref)
@@ -159,10 +170,22 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("member candidates unavailable"))
             return@get
         }
-        call.respond(
-            HttpStatusCode.OK,
-            rows.map { OperationMemberCandidateJson(it.memberRef, it.displayName, it.role, it.state) },
-        )
+        // 要求している本人の候補を常に含める (担当に紐付いていない認証ユーザーでも自分を選べるように)。
+        val selfRef = SelfDevAssigneeRepository.memberRef(principal)
+        val selfRole = try {
+            guard.resolve(principal, legacyAdmin = true).effective.role?.name ?: "NONE"
+        } catch (_: Exception) {
+            "NONE"
+        }
+        val mapped = rows.map {
+            OperationMemberCandidateJson(it.memberRef, it.displayName, it.role, it.state, self = it.memberRef == selfRef)
+        }
+        val candidates = if (mapped.any { it.self }) {
+            mapped
+        } else {
+            listOf(OperationMemberCandidateJson(selfRef, "自分", selfRole, "ACTIVE", self = true)) + mapped
+        }
+        call.respond(HttpStatusCode.OK, candidates)
     }
 
     get("/api/operation-context/activities/{id}/members") {
@@ -207,7 +230,7 @@ internal fun Route.configureOperationContextRoutes(
             return@post
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = resolveTarget(body)
+        val target = resolveTarget(principal, body)
         when (target) {
             is MemberPrincipalResolution.Invalid, null -> {
                 call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
@@ -250,7 +273,7 @@ internal fun Route.configureOperationContextRoutes(
             return@delete
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = resolveTarget(body)
+        val target = resolveTarget(principal, body)
         when (target) {
             is MemberPrincipalResolution.Invalid, null -> {
                 call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))

@@ -266,6 +266,8 @@ data class ApiOperationMemberCandidate(
     val displayName: String,
     val role: String,
     val state: String,
+    /** 要求している認証ユーザー自身の候補なら true。 */
+    val self: Boolean = false,
 )
 
 /** 特権モード開始の応答。トークンはこの応答でのみ返る。 */

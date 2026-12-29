@@ -12,6 +12,7 @@ import io.ktor.server.routing.post
 import kotlinx.serialization.Serializable
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
 
@@ -30,16 +31,58 @@ data class PrivilegedGrantJson(val token: String, val expiresAt: String, val exp
     override fun toString(): String = "PrivilegedGrantJson(token=<redacted>, expiresAt=$expiresAt)"
 }
 
+/**
+ * 対応付けの本文。次のどれか 1 つだけ指定する (2 つ以上・どれも無しは 400)。
+ * - `principal`: owner key (または旧来の principal 文字列) をそのまま使う
+ * - `sub`: Keycloak の sub。設定済みの OIDC issuer から owner key を組み立てる (issuer 未設定は 503)
+ * - `memberRef`: 候補一覧 (`GET /api/operation-context/member-candidates`) の memberRef。担当の紐付けから owner key に戻す
+ */
 @Serializable
-data class UserActivityMemberRequest(val principal: String)
+data class UserActivityMemberRequest(val principal: String? = null, val sub: String? = null, val memberRef: String? = null)
 
 /** 対応付け 1 件。owner key は返さず、ハッシュ由来の memberRef だけを返す。 */
 @Serializable
 data class OperationUserActivityMemberJson(val memberRef: String)
 
+/** 対応付け候補 1 件 (担当に紐付く認証ユーザー)。owner key は返さない。 */
+@Serializable
+data class OperationMemberCandidateJson(val memberRef: String, val displayName: String, val role: String, val state: String)
+
 private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")
 private val OPERATION_MEMBER_REF_SHAPE = Regex("[0-9a-f]{16}")
 private val MAX_PRINCIPAL_CHARS = 256
+
+/** 対応付けの `principal` 入力の解決結果。 */
+internal sealed interface MemberPrincipalResolution {
+    data class Ok(val ownerKey: String) : MemberPrincipalResolution
+    /** 入力が owner key でも sub の形でもない (400)。 */
+    data object Invalid : MemberPrincipalResolution
+    /** sub 単体の入力だが issuer 未設定で owner key を組み立てられない (503、推測しない)。 */
+    data object Unavailable : MemberPrincipalResolution
+}
+
+private val MEMBER_SUB_SHAPE = Regex("[A-Za-z0-9._:-]{1,255}")
+
+private fun validMemberText(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
+
+/** 対応付けの `principal` 入力をそのまま owner key (または旧来の principal 文字列) として使う。空白のみ・長すぎ・制御文字は 400。 */
+internal fun resolveMemberPrincipal(raw: String?): MemberPrincipalResolution {
+    val value = validMemberText(raw) ?: return MemberPrincipalResolution.Invalid
+    return MemberPrincipalResolution.Ok(value)
+}
+
+/**
+ * 対応付けの `sub` (Keycloak の sub) を、設定済み issuer から owner key に組み立てる (担当者の紐付けと同じ規約)。
+ * 形が sub でなければ 400、issuer 未設定なら 503 (fail closed、推測しない)。
+ */
+internal fun resolveMemberSub(raw: String?, oidcIssuer: String?): MemberPrincipalResolution {
+    val value = validMemberText(raw) ?: return MemberPrincipalResolution.Invalid
+    val issuer = oidcIssuer?.trim()?.takeIf { it.isNotEmpty() } ?: return MemberPrincipalResolution.Unavailable
+    if (!MEMBER_SUB_SHAPE.matches(value)) return MemberPrincipalResolution.Invalid
+    val ownerKey = oidcOwnerKey(issuer, value) ?: return MemberPrincipalResolution.Invalid
+    return MemberPrincipalResolution.Ok(ownerKey)
+}
 
 /**
  * 操作コンテキスト (通常の User Activity 選択・特権モード開始/終了・User Activity の対応付け) の API (V87)。
@@ -48,12 +91,39 @@ private val MAX_PRINCIPAL_CHARS = 256
  * - 特権モード開始はサーバ側で PRIVILEGED_MODE を持つ者 (ENFORCE では ADMIN) のみ。開始のたびに短期トークンを発行し、
  *   終了・失効・ログアウトで無効になる。トークンはハッシュだけを保存する。
  * - User Activity の対応付けは管理者 (ASSIGNEE_MANAGE) のみが行える。応答に owner key は返さない。
+ *   追加/解除は `principal` (owner key をそのまま)・`sub` (Keycloak の sub。設定済み OIDC issuer から owner key を
+ *   組み立てる。issuer 未設定は 503 で fail closed)・`memberRef` (候補一覧の ref を担当の紐付けから戻す。
+ *   assignee ストア未設定は 503) のどれか 1 つを受け付ける。
  */
 internal fun Route.configureOperationContextRoutes(
     operations: OperationContextService,
     identity: TaskApiIdentity,
     guard: PermissionGuard = offPermissionGuard(),
+    /** `KIVRA_OIDC_ISSUER`。`sub` のみの入力を owner key に組み立てるために使う。null は未設定。 */
+    oidcIssuer: String? = null,
+    /**
+     * 対応付け候補 (担当に紐付く認証ユーザー) の取得元と `memberRef` からの owner key 解決。roles off では null
+     * (候補は空、memberRef での対応付けは 503 で fail closed)。
+     */
+    assignees: SelfDevAssigneeRepository? = null,
 ) {
+    fun resolveTarget(body: UserActivityMemberRequest?): MemberPrincipalResolution {
+        if (body == null) return MemberPrincipalResolution.Invalid
+        val given = listOf(body.principal, body.sub, body.memberRef).count { it != null }
+        if (given != 1) return MemberPrincipalResolution.Invalid
+        body.principal?.let { return resolveMemberPrincipal(it) }
+        body.sub?.let { return resolveMemberSub(it, oidcIssuer) }
+        val ref = body.memberRef.orEmpty().trim()
+        if (!OPERATION_MEMBER_REF_SHAPE.matches(ref)) return MemberPrincipalResolution.Invalid
+        val repo = assignees ?: return MemberPrincipalResolution.Unavailable
+        val ownerKey = try {
+            repo.findOwnerKeyByMemberRef(ref)
+        } catch (_: Exception) {
+            return MemberPrincipalResolution.Unavailable
+        }
+        return if (ownerKey == null) MemberPrincipalResolution.Invalid else MemberPrincipalResolution.Ok(ownerKey)
+    }
+
     get("/api/operation-context/user-activities") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -69,6 +139,29 @@ internal fun Route.configureOperationContextRoutes(
             operations.selectableUserActivities(principal).map {
                 OperationUserActivityJson(it.id.value, it.name, it.parentId?.value, it.status.name)
             },
+        )
+    }
+
+    // 対応付け候補: 担当に紐付く認証ユーザー (memberRef と担当の表示名・ロール・状態)。owner key は返さない。
+    get("/api/operation-context/member-candidates") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_member_candidates")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@get
+        }
+        val rows = try {
+            assignees?.memberCandidates().orEmpty()
+        } catch (_: Exception) {
+            call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("member candidates unavailable"))
+            return@get
+        }
+        call.respond(
+            HttpStatusCode.OK,
+            rows.map { OperationMemberCandidateJson(it.memberRef, it.displayName, it.role, it.state) },
         )
     }
 
@@ -114,12 +207,20 @@ internal fun Route.configureOperationContextRoutes(
             return@post
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
-        if (target == null) {
-            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
-            return@post
+        val target = resolveTarget(body)
+        when (target) {
+            is MemberPrincipalResolution.Invalid, null -> {
+                call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+                return@post
+            }
+            MemberPrincipalResolution.Unavailable -> {
+                call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("binding unavailable"))
+                return@post
+            }
+            is MemberPrincipalResolution.Ok -> {}
         }
-        if (!operations.addUserMember(ActivityId(id), target)) {
+        val ownerKey = (target as MemberPrincipalResolution.Ok).ownerKey
+        if (!operations.addUserMember(ActivityId(id), ownerKey)) {
             call.respond(HttpStatusCode.NotFound, OperationErrorBody("user activity not found"))
             return@post
         }
@@ -128,7 +229,7 @@ internal fun Route.configureOperationContextRoutes(
             "USER_ACTIVITY_MEMBER_ADD",
             "ACTIVITY/$id",
             "CREATED",
-            SelfDevAssigneeRepository.memberRef(target),
+            SelfDevAssigneeRepository.memberRef(ownerKey),
         )
         call.respond(HttpStatusCode.Created, OperationErrorBody("ok"))
     }
@@ -149,18 +250,26 @@ internal fun Route.configureOperationContextRoutes(
             return@delete
         }
         val body = runCatching { call.receive<UserActivityMemberRequest>() }.getOrNull()
-        val target = body?.principal?.takeIf { it.isNotBlank() && it.length <= MAX_PRINCIPAL_CHARS && it.none { ch -> ch.isISOControl() } }
-        if (target == null) {
-            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
-            return@delete
+        val target = resolveTarget(body)
+        when (target) {
+            is MemberPrincipalResolution.Invalid, null -> {
+                call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid principal"))
+                return@delete
+            }
+            MemberPrincipalResolution.Unavailable -> {
+                call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("binding unavailable"))
+                return@delete
+            }
+            is MemberPrincipalResolution.Ok -> {}
         }
-        val removed = operations.removeUserMember(ActivityId(id), target)
+        val ownerKey = (target as MemberPrincipalResolution.Ok).ownerKey
+        val removed = operations.removeUserMember(ActivityId(id), ownerKey)
         operations.logAudit(
             OperationContext(principal, OperationMode.NORMAL),
             "USER_ACTIVITY_MEMBER_REMOVE",
             "ACTIVITY/$id",
             if (removed) "REMOVED" else "NOT_FOUND",
-            SelfDevAssigneeRepository.memberRef(target),
+            SelfDevAssigneeRepository.memberRef(ownerKey),
         )
         if (!removed) {
             call.respond(HttpStatusCode.NotFound, OperationErrorBody("member not found"))

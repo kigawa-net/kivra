@@ -146,7 +146,7 @@
   ログアウト (本人の全付与失効)・権限剥奪で無効。サーバは利用のたびに現在も `PRIVILEGED_MODE` を持つか再確認する。
 - **特権の意味**: 全対象・全管理操作を許し、通常の承認者一致・Message 通信制限・Plan 参加範囲を管理操作として上書きできる。
   ただし参照整合性・循環禁止・Revision の CAS などのドメイン不変条件は維持し、User Activity を偽装しない (操作コンテキストの
-  `actingActivity` は null、監査の `actingActivityId` も null)。MCP の認可は変更しない。
+  `actingActivity` は null、監査の `actingActivityId` も null)。MCP は下記「MCP の操作コンテキスト」を参照。
 - **監査**: `operation_audit_events` に認証ユーザーのハッシュ `actor_ref` (12 hex)・モード (`NORMAL`/`PRIVILEGED`)・操作主体 ID
   (通常のみ)・操作 (`method + path` または `PRIVILEGED_MODE_START`/`STOP`)・対象・結果を追記専用で記録する。owner key やトークンは
   記録しない。
@@ -158,6 +158,13 @@
   `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
   `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
   `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
+  本文は `principal` (owner key / 旧来の principal 文字列をそのまま)・`sub` (Keycloak の sub。サーバが
+  `KIVRA_OIDC_ISSUER` から owner key を組み立てる。担当者の紐付けと同じ規約)・`memberRef` (候補一覧の ref を担当の紐付けから
+  戻す) のどれか 1 つ。issuer 未設定で `sub` のときは 503 で拒否する (fail closed、推測しない)。UI の手動入力は `sub` を送る。
+  対応付けの候補は `GET /api/operation-context/member-candidates` (ASSIGNEE_MANAGE) が担当に紐付く認証ユーザーを
+  `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。`POST/DELETE .../members` は
+  `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (assignee ストア未設定時は 503)。
+  UI は候補一覧から「追加」で対応付ける。手動入力 (sub / owner key) も補助として残す。
   管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
   「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
 - **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、
@@ -167,7 +174,19 @@
   一覧は `ProjectFilter.Within` と既存 ReadScope の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE`
   (既存の隠蔽方針を通る経路は従来どおり 404)、選択中 User Activity の Project に紐づけられない全対象操作
   (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理など) は
-  通常モードで拒否する (fail-closed)。特権 / LEGACY は従来どおり全対象。MCP の認可と既存 API の互換は変えない。
+  通常モードで拒否する (fail-closed)。特権 / LEGACY は従来どおり全対象。既存 API の互換は変えない。MCP は下記「MCP の操作コンテキスト」。
+- **MCP の操作コンテキスト (2026-12-29)**: `/mcp` は操作ヘッダ (`X-Kivra-Operation-Mode` / `X-Acting-Activity` /
+  `X-Kivra-Privileged-Token`) を持つ要求だけ操作コンテキストを解決する (REST と同じ `OperationContextService`)。解決が拒否されれば
+  その要求は JSON-RPC error (HTTP 403 `acting_required` / `acting_forbidden` / `privileged_*`、400 は `invalid_operation_mode`) で
+  fail-closed。ヘッダの無い要求は従来どおりのアクセス (コンテキスト未解決) を保つ。
+  - `kivra_hierarchy_message_send` は sender / recipient が、`kivra_hierarchy_modification_decide` は approver (通常モード) が
+    選択中 User Activity の配下にあることを要求する (範囲外は `FORBIDDEN_SCOPE`)。ヘッダの無い呼び出しでは主体を名れず
+    `OPERATION_CONTEXT_REQUIRED` で拒否する (なりすまし防止)。特権モードは REST と同じく通信制限・承認者一致を上書きする。
+    操作コンテキスト service の未配線構成 (tool 単体テストなど) ではこの検証を skip する (従来どおり)。
+  - 書き込み tool の呼び出しは `operation_audit_events` に記録する (操作 `MCP <tool 名>`・対象 runId・結果。ヘッダの無い呼び出しは
+    `LEGACY` として記録)。
+  - 未対応 (残課題): `message_send` / `modification_decide` 以外の MCP tool (階層の作成・更新・削除・付与・Plan 系) はまだ範囲検証を
+    しない。AI エージェントの self-development 経路 (API トークン) が操作ヘッダを持たないため、全 tool への一括適用は利用者の判断待ち。
 - **互換**: 権限モード OFF の開発用で、明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE では
   ヘッダ無しも既定の通常モードとして扱う。
 

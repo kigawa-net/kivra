@@ -460,6 +460,17 @@ internal fun Application.appModule(env: Map<String, String>) {
     // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
     // のみで、polling 等は未配線として fail-closed で拒否する。
     val hierarchyOperationController = net.kigawa.kivra.core.hierarchy.OperationController()
+    // V87: 操作コンテキスト (通常は User Activity として、特権は短期付与で) と監査記録。
+    val operationContextService = net.kigawa.kivra.routes.OperationContextService(
+        hierarchyActivities,
+        hierarchyOrders,
+        hierarchyTasks,
+        DbUserActivityMemberStore(database),
+        DbOperationModeGrantStore(database),
+        DbOperationAuditStore(database),
+        planProjects = planProjects,
+    )
+
     val mcpDeps = buildMcpRouteDeps(
         mcpSettings, env, runs, selfDevSettings.config?.repo, guard = permissionGuard,
         // The assignee token entrance exists only while the roles are on (ADR 0020 addendum, T2); off creates and reads nothing.
@@ -487,6 +498,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             textEnabled = mcpSettings.hierarchyTextEnabled,
             projectExists = { projectRepo.get(it) != null },
             controller = hierarchyOperationController,
+            // 操作コンテキスト (docs/design/23)。message_send / modification_decide が主体を検証する。
+            operations = operationContextService,
         ) else null,
         // The cycle tree tool (kivra_task_list) serves only while the autopilot answers, as the REST task routes do.
         tasks = SelfDevOperatorRepository(database).takeIf { autopilotSettings.config != null },
@@ -496,6 +509,8 @@ internal fun Application.appModule(env: Map<String, String>) {
             hierarchyActivities,
             textEnabled = mcpSettings.planTextEnabled,
         ) else null,
+        // MCP も操作ヘッダ付きの要求の操作コンテキストを解決し、書き込み tool の呼び出しを監査記録に残す。
+        operations = operationContextService,
     )
     // P3 S3: Activity 予算の強制。予約・確定・精算と割当・申請を Control Plane 側で行う。
     val hierarchyBudgets = net.kigawa.kivra.core.hierarchy.BudgetManager(
@@ -890,16 +905,6 @@ internal fun Application.appModule(env: Map<String, String>) {
         }
     }
 
-    // V87: 操作コンテキスト (通常は User Activity として、特権は短期付与で) と監査記録。
-    val operationContextService = net.kigawa.kivra.routes.OperationContextService(
-        hierarchyActivities,
-        hierarchyOrders,
-        hierarchyTasks,
-        DbUserActivityMemberStore(database),
-        DbOperationModeGrantStore(database),
-        DbOperationAuditStore(database),
-        planProjects = planProjects,
-    )
 
     val agentParts = agentApiSettings.auth?.let { auth ->
         AgentApiDeps(
@@ -1003,7 +1008,15 @@ internal fun Application.appModule(env: Map<String, String>) {
                 controller = hierarchyOperationController,
                 operations = operationContextService,
             )
-            configureOperationContextRoutes(operationContextService, taskApiIdentityWithSession, permissionGuard)
+            configureOperationContextRoutes(
+                operationContextService,
+                taskApiIdentityWithSession,
+                permissionGuard,
+                // sub のみの対応付け入力を owner key に組み立てる (担当者の紐付けと同じ規約)。
+                oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
+                // 対応付け候補 (担当に紐付く認証ユーザー) の一覧と memberRef からの解決。
+                assignees = assigneeRepo,
+            )
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,
                 backfill = ProjectBackfillRepository(database),

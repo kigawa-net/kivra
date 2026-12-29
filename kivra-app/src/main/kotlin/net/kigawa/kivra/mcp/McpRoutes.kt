@@ -18,6 +18,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import net.kigawa.kivra.routes.OPERATION_ACTING_HEADER
+import net.kigawa.kivra.routes.OPERATION_MODE_HEADER
+import net.kigawa.kivra.routes.OPERATION_PRIVILEGED_TOKEN_HEADER
+import net.kigawa.kivra.routes.OperationContext
+import net.kigawa.kivra.routes.OperationContextService
+import net.kigawa.kivra.routes.OperationMode
+import net.kigawa.kivra.routes.OperationResolution
+import net.kigawa.kivra.routes.PermissionGuard
+import net.kigawa.kivra.routes.offPermissionGuard
 import org.slf4j.LoggerFactory
 
 /**
@@ -31,6 +40,15 @@ class McpRouteDeps(
     val rateLimiter: McpRateLimiter,
     /** The entrance for the API token of an assignee (`kvt_`). Null (the default) is off: such a Bearer is verified as a JWT, and refused. */
     val tokenAuth: McpTokenAuth? = null,
+    /** The REST routes' permission guard, for the privileged-mode check of [operations]. Null: the guard of today's rules. */
+    val guard: PermissionGuard? = null,
+    /**
+     * The operation context of docs/design/23 (the selected User Activity of the normal mode, the privileged mode). Null (the
+     * default): the `/mcp` entrance resolves nothing and the tools apply no scope, as before. Wired, a request that carries an
+     * operation header (`X-Kivra-Operation-Mode` / `X-Acting-Activity` / `X-Kivra-Privileged-Token`) is resolved and refused
+     * when it is denied (fail closed); a request without them keeps the legacy access. Write tool calls are audited.
+     */
+    val operations: OperationContextService? = null,
 )
 
 /** RFC 9728 protected resource metadata. Explicit fields, so no key is added or dropped by the serializer. */
@@ -118,6 +136,19 @@ internal fun Route.configureMcpRoutes(deps: McpRouteDeps) {
             call.respondJsonRpc(HttpStatusCode.TooManyRequests, rpcError(null, RpcCode.RATE_LIMITED, "rate limit exceeded"))
             return@post
         }
+        // The operation context (docs/design/23), from the same headers as the REST routes. Only a request that carries an
+        // operation header is resolved: without them the call keeps the legacy access (the tools that need a context refuse it).
+        val operation = deps.operations?.takeIf { call.hasOperationHeaders() }?.let { operations ->
+            when (val resolved = operations.resolve(caller.principal, deps.guard ?: offPermissionGuard(), call.request.headers)) {
+                is OperationResolution.Denied -> {
+                    val code = if (resolved.status == HttpStatusCode.BadRequest) RpcCode.INVALID_REQUEST else RpcCode.FORBIDDEN
+                    call.respondJsonRpc(resolved.status, rpcError(null, code, resolved.code))
+                    return@post
+                }
+                is OperationResolution.Ok -> resolved.context
+            }
+        }
+        val scoped = if (operation == null) caller else McpCaller(caller.principal, caller.scopes, caller.isAi, caller.legacyAdmin, operation = operation)
         val text = call.readBoundedText(MCP_MAX_BODY_BYTES)
         if (text == null) {
             call.respondJsonRpc(HttpStatusCode.PayloadTooLarge, rpcError(null, RpcCode.PAYLOAD_TOO_LARGE, "request body too large"))
@@ -141,8 +172,18 @@ internal fun Route.configureMcpRoutes(deps: McpRouteDeps) {
             }
             else -> Unit
         }
-        val dispatch = deps.dispatcher.dispatch(element, caller)
+        val dispatch = deps.dispatcher.dispatch(element, scoped)
         logger.info(mcpAuditLine(dispatch.method, dispatch.tool, caller.principal, dispatch.outcome, dispatch.runId))
+        // 特権操作は監査記録 (docs/design/23)。書き込み tool の呼び出しを、モード・認証ユーザー・操作主体・対象・結果とともに残す。
+        // ヘッダの無い呼び出しは LEGACY として記録する (REST の権限 OFF 時と同じ扱い)。
+        if (deps.operations != null && dispatch.tool != null && dispatch.write) {
+            deps.operations.logAudit(
+                operation ?: OperationContext(caller.principal, OperationMode.LEGACY),
+                "MCP ${dispatch.tool}",
+                dispatch.runId,
+                dispatch.outcome,
+            )
+        }
         val response = dispatch.response
         when {
             response == null -> call.respond(HttpStatusCode.Accepted)
@@ -155,6 +196,11 @@ internal fun Route.configureMcpRoutes(deps: McpRouteDeps) {
         }
     }
 }
+
+/** Whether the request carries one of the operation context headers (docs/design/23). */
+private fun ApplicationCall.hasOperationHeaders(): Boolean =
+    request.headers.contains(OPERATION_MODE_HEADER) || request.headers.contains(OPERATION_ACTING_HEADER) ||
+        request.headers.contains(OPERATION_PRIVILEGED_TOKEN_HEADER)
 
 /** Host must be on the allow-list. An Origin header, when present, must be on the allow-list too. A request without Origin passes. */
 private suspend fun ApplicationCall.guardHostAndOrigin(deps: McpRouteDeps): Boolean {

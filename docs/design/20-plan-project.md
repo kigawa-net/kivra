@@ -278,3 +278,6 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   403 `forbidden_scope`。`/api/plan-projects/{id}` 系も通常モードでは選択中 User Activity の Project 集合に従う (範囲外は 403)。
   通常モードの Project 集合は、部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ
   Plan 由来 Project の和 (特権 / LEGACY は全対象)。
+- (2026-12-29 追補) 通常モードの Revision 追加と apply は、Plan の `targetProjectId` と Definition の
+  `parentActivityId` / `parentProjectId` が選択中 User Activity の scope 内であることを検査し、範囲外は 403 `forbidden_scope`。
+  特権モードで範囲外の親を持つ Revision を作成してあっても、通常モードでは apply できない。

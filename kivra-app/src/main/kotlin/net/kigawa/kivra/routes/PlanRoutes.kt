@@ -438,6 +438,30 @@ private suspend fun ApplicationCall.requirePlanActing(operation: OperationContex
     return false
 }
 
+/**
+ * 通常モードで Plan の定義が参照する親 Project / 親 Activity も選択中 User Activity の範囲内かを検査する。
+ * Plan は選択中 Activity のもの (participant) でも、その定義で範囲外の親へ Project を作る/付け替えることは許さない。
+ */
+private suspend fun ApplicationCall.planDefinitionScopeAllows(
+    operation: OperationContext,
+    operations: OperationContextService?,
+    definition: ProjectDefinition,
+): Boolean {
+    if (operation.mode != OperationMode.NORMAL || operations == null) return true
+    val scope = operations.scope(operation)
+    val parentActivity = definition.parentActivityId
+    if (parentActivity != null && !scope.allowsActivity(parentActivity)) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+        return false
+    }
+    val parentProject = definition.parentProjectId
+    if (parentProject != null && !scope.allowsProject(parentProject.value)) {
+        respond(HttpStatusCode.Forbidden, PlanApiError("forbidden_scope"))
+        return false
+    }
+    return true
+}
+
 private suspend fun ApplicationCall.refuse(reason: Refusal) {
     respond(reason.httpStatus(), PlanApiError(reason.name))
 }
@@ -735,10 +759,16 @@ internal fun Route.configurePlanRoutes(
         }
         // 提案は提案する Planner の意思 (docs/design/23)。
         if (!call.checkPlanActing(operation, author.activityId.value)) return@post
+        val plan = plans.get(planId)
+        val targetProject = plan?.targetProjectId
+        if (targetProject != null && !call.requireProjectScope(operations, targetProject.value)) return@post
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        val definition = body.definition.toModel()
+        if (!call.planDefinitionScopeAllows(operation, operations, definition)) return@post
         val result = plans.addRevision(
             planId,
             PlannerId(body.plannerId),
-            body.definition.toModel(),
+            definition,
             body.rationale,
         )
         when (result) {
@@ -822,7 +852,15 @@ internal fun Route.configurePlanRoutes(
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_apply", operations)) return@post
         val operation = call.operationContextOrLegacy()
         val planId = call.planId()
-        if (!call.planScopeAllows(operation, plans, plans.get(planId))) return@post
+        val plan = plans.get(planId)
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        if (plan != null) {
+            val targetProject = plan.targetProjectId
+            if (targetProject != null && !call.requireProjectScope(operations, targetProject.value)) return@post
+            val activeId = plan.activeRevisionId
+            val active = plans.revisionsOf(planId).firstOrNull { it.id == activeId }
+            if (active != null && !call.planDefinitionScopeAllows(operation, operations, active.definition)) return@post
+        }
         when (val result = plans.apply(planId)) {
             is PlanApplyResult.Applied -> call.respond(
                 if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,

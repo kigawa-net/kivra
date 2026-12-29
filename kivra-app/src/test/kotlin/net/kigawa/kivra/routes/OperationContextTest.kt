@@ -841,4 +841,133 @@ class OperationContextTest {
         )
     }
 
+
+    @Test
+    fun `plan revisions and apply cannot attach projects outside the selected user activity`() = testApplication {
+        val h = Harness()
+        val guard = enforceGuard()
+        val projects = InMemoryProjectStore()
+        projects.put(
+            Project(
+                id = ProjectId(PROJECT_BY_ACTIVITY),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = ActivityId(USER_A),
+            ),
+        )
+        projects.put(
+            Project(
+                id = ProjectId(PROJECT_OUTSIDE),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = ActivityId(USER_B),
+            ),
+        )
+        val plans = PlanManager(
+            plans = InMemoryPlanStore(),
+            planners = InMemoryPlannerStore(),
+            invitations = InMemoryPlanInvitationStore(),
+            revisions = InMemoryPlanRevisionStore(),
+            projects = projects,
+            activities = h.activities,
+        )
+        application {
+            install(ContentNegotiation) { json() }
+            routing { configurePlanRoutes(plans, projects, h.activities, opIdentity, guard, h.operations) }
+        }
+        val normalHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "normal",
+            OPERATION_ACTING_HEADER to USER_A,
+        )
+        val token = h.operations.issuePrivileged(ADMIN_OWNER).token
+        val privilegedHeaders = arrayOf(
+            "X-Auth-Request-Email" to ADMIN_OWNER,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to token,
+        )
+        suspend fun createPlanningPlan(name: String): Pair<String, String> {
+            val created = client.post("/api/plans") {
+                normalHeaders.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"$USER_A","name":"$name","description":""}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val planId = created.jsonObject().getValue("id").jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                normalHeaders.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"$USER_A"}""")
+            }
+            assertEquals(HttpStatusCode.Created, invited.status)
+            val invitationId = invited.jsonObject().getValue("id").jsonPrimitive.content
+            val accepted = client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                normalHeaders.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody("""{}""")
+            }
+            assertEquals(HttpStatusCode.OK, accepted.status)
+            val planners = client.get("/api/plans/$planId/planners") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+            assertEquals(HttpStatusCode.OK, planners.status)
+            val plannerId = Json.parseToJsonElement(planners.bodyAsText()).let { it as kotlinx.serialization.json.JsonArray }
+                .first().jsonObject.getValue("id").jsonPrimitive.content
+            return planId to plannerId
+        }
+
+        val (planId, plannerId) = createPlanningPlan("Scoped plan")
+        suspend fun addRevision(headers: Array<Pair<String, String>>, definition: String): HttpResponse = client.post("/api/plans/$planId/revisions") {
+            headers.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"plannerId":"$plannerId","definition":$definition,"rationale":"test"}""")
+        }
+        // 範囲外の親 Activity / 親 Project を定義に指定した改訂は通常モードで拒否する。
+        val badActivity = addRevision(normalHeaders, """{"name":"bad","parentActivityId":"$USER_B"}""")
+        assertEquals(HttpStatusCode.Forbidden, badActivity.status)
+        assertTrue(badActivity.bodyAsText().contains("forbidden_scope"), badActivity.bodyAsText())
+        val badProject = addRevision(normalHeaders, """{"name":"bad","parentProjectId":"$PROJECT_OUTSIDE"}""")
+        assertEquals(HttpStatusCode.Forbidden, badProject.status)
+        assertTrue(badProject.bodyAsText().contains("forbidden_scope"), badProject.bodyAsText())
+        // 範囲内の親 Activity は通る。
+        val good = addRevision(normalHeaders, """{"name":"good","parentActivityId":"$USER_A"}""")
+        assertEquals(HttpStatusCode.Created, good.status)
+
+        // 特権で範囲外の親を付けた改訂が既にある場合でも、通常モードの apply は範囲外なので拒否する。
+        val (plan2, planner2) = createPlanningPlan("Out-of-scope plan")
+        val privilegedRevision = client.post("/api/plans/$plan2/revisions") {
+            privilegedHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"plannerId":"$planner2","definition":{"name":"bad","parentActivityId":"$USER_B"},"rationale":"test"}""")
+        }
+        assertEquals(HttpStatusCode.Created, privilegedRevision.status)
+        val revisionId = privilegedRevision.jsonObject().getValue("id").jsonPrimitive.content
+        val review = client.post("/api/plans/$plan2/review") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{}""")
+        }
+        assertEquals(HttpStatusCode.OK, review.status)
+        val finalize = client.post("/api/plans/$plan2/finalize") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"revisionId":"$revisionId"}""")
+        }
+        assertEquals(HttpStatusCode.OK, finalize.status)
+        val apply = client.post("/api/plans/$plan2/apply") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, apply.status)
+        assertTrue(apply.bodyAsText().contains("forbidden_scope"), apply.bodyAsText())
+        // Project は作られていない。
+        assertTrue(projects.all().none { it.id.value != PROJECT_BY_ACTIVITY && it.id.value != PROJECT_OUTSIDE })
+        assertTrue(planId.isNotBlank())
+    }
+
 }

@@ -37,6 +37,7 @@ import net.kigawa.kivra.core.hierarchy.InMemoryTaskStore
 import net.kigawa.kivra.core.hierarchy.OperationDefinition
 import net.kigawa.kivra.core.hierarchy.ScopedBindPerm
 import net.kigawa.kivra.db.ProjectRepository
+import net.kigawa.kivra.db.TaskRequestRepository
 import net.kigawa.kivra.db.TaskSubmitResult
 import net.kigawa.kivra.db.TestDb
 import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
@@ -100,6 +101,8 @@ class LegacyOperationScopeTest {
                 routing {
                     configureTaskApiRoutes(db.runs, identity, guard = g, projectRepo = projects, operations = operations)
                     configureRunViewRoutes(db.runs, identity, SelfDevSettings.disabled(), g, projects, operations)
+                    configureTaskRequestRoutes(TaskRequestRepository(db.database), db.runs, identity, g, projects, operations)
+                    configureOperationApiRoutes(db.runs, db.journal, identity, g, operations)
                 }
             }
             fun normalHeaders(builder: io.ktor.client.request.HttpRequestBuilder) {
@@ -141,6 +144,31 @@ class LegacyOperationScopeTest {
             assertEquals(HttpStatusCode.Forbidden, deniedAdminRun.status)
             assertTrue(deniedAdminRun.bodyAsText().contains("FORBIDDEN_SCOPE"), deniedAdminRun.bodyAsText())
             assertEquals(HttpStatusCode.OK, client.get("/api/selfdev/status") { normalHeaders(this) }.status)
+
+            // 承認依頼 (TaskRequest) は範囲内 Project だけ。範囲外の一覧・投入は 403。
+            val visibleRequest = client.post("/api/projects/$visible/requests") {
+                normalHeaders(this)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"Visible request","idempotencyKey":"req-vis"}""")
+            }
+            assertEquals(HttpStatusCode.Created, visibleRequest.status)
+            val outsideRequest = client.post("/api/projects/$outside/requests") {
+                normalHeaders(this)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"Outside request","idempotencyKey":"req-out"}""")
+            }
+            assertEquals(HttpStatusCode.Forbidden, outsideRequest.status)
+            assertTrue(outsideRequest.bodyAsText().contains("FORBIDDEN_SCOPE"), outsideRequest.bodyAsText())
+            assertEquals(HttpStatusCode.OK, client.get("/api/projects/$visible/requests") { normalHeaders(this) }.status)
+            val outsideList = client.get("/api/projects/$outside/requests") { normalHeaders(this) }
+            assertEquals(HttpStatusCode.Forbidden, outsideList.status)
+            assertTrue(outsideList.bodyAsText().contains("FORBIDDEN_SCOPE"), outsideList.bodyAsText())
+
+            // Run の操作履歴 (OperationApi) も範囲内 Run だけ。
+            assertEquals(HttpStatusCode.OK, client.get("/api/runs/$visibleRun/operations") { normalHeaders(this) }.status)
+            val deniedOps = client.get("/api/runs/$outsideRun/operations") { normalHeaders(this) }
+            assertEquals(HttpStatusCode.Forbidden, deniedOps.status)
+            assertTrue(deniedOps.bodyAsText().contains("FORBIDDEN_SCOPE"), deniedOps.bodyAsText())
 
             // 特権モードは従来どおり全対象を扱える。
             val token = operations.issuePrivileged("operator").token

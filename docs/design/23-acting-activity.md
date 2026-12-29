@@ -63,7 +63,9 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
   承認者一致・通信制限だけを上書きし、参照・循環・Revision の検証はそのまま残す。
 - `PlanRoutes.kt`: 通常モードで選択中 Activity の作成/参加 Plan に制限し、Plan 本人操作は選択中 Activity と一致必須。
   招待先 Activity も通常モードは選択中 Activity の配下に限る。招待 JSON に `planName` を追加し、招待対象者に最小メタデータだけを返す。
-  `/api/plan-projects/{id}` 系も Project scope を検査する。
+  `/api/plan-projects/{id}` 系も Project scope を検査する。通常モードの Revision 追加と apply では Plan の `targetProjectId` と
+  定義の `parentActivityId` / `parentProjectId` も選択中 User Activity の scope 内であることを検査し、範囲外は 403 `forbidden_scope`。
+  特権で範囲外の親を持つ定義を作成してあっても通常モードでは apply できない。
 - `HierarchyCommsRoutes.kt` / `HierarchyBudgetRoutes.kt`: 通常モードでは対象に加えて承認者も選択中 User Activity の配下に限る
   (境界の自己改変・予算増額を範囲外の親を名乗って承認できない)。
 - `Application.kt`: `OperationContextService` を DB Store で配線し、`configureOidcSessionRoutes` のログアウトで
@@ -112,6 +114,12 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
   - Project scope: 通常モードの Project 集合が `Activity.projectId` と Plan 由来 Project の `parentActivityId` の和になること。
 - `kivra-app` `ProjectRoutesTest` / `LegacyOperationScopeTest`: 旧来 API (`/api/projects`、`/api/plan-projects`、`/api/tasks`、
   `/api/runs`、`/api/admin/runs`、`/api/selfdev/status`) の通常モード一覧絞り込み・直接参照 403・全対象操作拒否、特権互換。
+- `kivra-app` `LegacySelfDevScopeTest`: `/api/selfdev/*` と Project 配下の selfdev 系 API (`tasks` / `runs` / `memory` /
+  `assignees` / 自律運転) の通常モード一覧絞り込み・範囲外 403・全体操作拒否。
+- `kivra-app` `LegacyOperationScopeTest` / `RunExecutionRoutesTest`: Project 配下の承認依頼 (`/api/projects/{id}/requests`)、
+  Run の操作履歴 (`/api/runs/{id}/operations`)、実行詳細 (`/api/admin/runs/{id}/execution*`) も通常モードで範囲外を 403 にする。
+- `kivra-app` `OperationContextTest`: Plan の Revision 追加と apply が範囲外の親 Activity / 親 Project を通常モードで拒否し、
+  特権で作られた範囲外定義も通常モードで適用できないこと (Project 未生成)。
 - `kivra-app` `RolesCoverageArchitectureTest`: 新ルートの権限表と認証入口の固定リストを更新。
 - `kivra-app` `MigrationChainTest`: V87 を追加。
 - `kivra-compose-ui` `OperationContextUiTest`: 候補が対応付け済み User Activity だけ、特権開始権限 (SHADOW を含む)、

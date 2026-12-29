@@ -269,7 +269,7 @@ internal fun Route.configureHierarchyRoutes(
                 else activities.ofProject(projectId)
             else -> activities.all()
         }
-        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsActivity(it.id) } } ?: rows
+        val scopedRows = call.operationScopeOrNull(operations, operation)?.let { s -> rows.filter { s.allowsActivityView(it.id) } } ?: rows
         call.respond(HttpStatusCode.OK, scopedRows.map { it.toJson() })
     }
 
@@ -385,7 +385,7 @@ internal fun Route.configureHierarchyRoutes(
             return@get
         }
         val operation = call.resolveOperation(principal, guard, operations) ?: return@get
-        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityViewRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -410,7 +410,7 @@ internal fun Route.configureHierarchyRoutes(
             return@get
         }
         val operation = call.resolveOperation(principal, guard, operations) ?: return@get
-        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityViewRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))
@@ -434,7 +434,7 @@ internal fun Route.configureHierarchyRoutes(
             return@get
         }
         val operation = call.resolveOperation(principal, guard, operations) ?: return@get
-        if (!call.scopeAllows(operations, operation) { it.allowsActivityRaw(call.pathParam("id")) }) return@get
+        if (!call.scopeAllows(operations, operation) { it.allowsActivityViewRaw(call.pathParam("id")) }) return@get
         val id = call.pathParam("id").orEmpty()
         if (!HIERARCHY_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, HierarchyApiError("invalid id"))

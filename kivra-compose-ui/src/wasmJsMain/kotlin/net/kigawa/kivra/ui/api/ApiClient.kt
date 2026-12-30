@@ -1600,7 +1600,8 @@ private class HierarchyCreateTaskBody(
 
     /**
      * 計画の作成。`POST /api/plans` (201)。[type] は "CREATE" / "REPLAN"。
-     * REPLAN は対象 Project と基準 Revision が必須 (409 は競合・404 は無い Project)。
+     * REPLAN は対象 Project が必須で、基準 Revision は対象の現在 Revision と一致させる (不一致は 409、無い Project は 404)。
+     * Revision を持たない既存 Project は基準を省略できる (適用で Revision 1 が作られる、docs/design/28)。
      * [createdBy] は作成する Activity (存在しないと 404)。
      */
     suspend fun createPlan(
@@ -1812,7 +1813,7 @@ private class HierarchyCreateTaskBody(
 @Serializable private class ExtendOrderBody(val version: Long, val addCycles: Int? = null, val extendDays: Int? = null)
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
-/** 計画の作成の本文 (server `CreatePlanRequest`)。REPLAN は targetProjectId と baseProjectRevisionId が必須。 */
+/** 計画の作成の本文 (server `CreatePlanRequest`)。REPLAN は targetProjectId が必須 (baseProjectRevisionId は Revision を持たない Project では省略)。 */
 @Serializable
 private class CreatePlanBody(
     val type: String,

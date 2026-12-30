@@ -375,6 +375,53 @@ class PlanDbTest {
     }
 
     @Test
+    fun `a project row without a revision gets revision 1 from a replan without a base`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+        // Plan を経ずに作られた既存の行 (V38 の INSERT。V84 の列は既定値: Revision なし・ACTIVE)。
+        val legacy = ProjectRepository(db.database, db.clock).create("Legacy", "既存")
+
+        val plans = manager(db)
+        val replan = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(
+                ActivityId("act-creator"), PlanType.REPLAN, "再計画", "",
+                targetProjectId = ProjectId(legacy.projectId),
+            ),
+        ).plan
+        plans.invite(replan.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.acceptInvitation(plans.invitationsOf(replan.id).single().id)
+        val planner = plans.plannersOf(replan.id).single()
+        val revision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(replan.id, planner.id, definition("Legacy 改訂"), "初回の再計画"),
+        ).revision
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.openReview(replan.id))
+        assertEquals(net.kigawa.kivra.core.hierarchy.Decision.Allowed, plans.finalize(replan.id, revision.id))
+        val applied = assertIs<PlanApplyResult.Applied>(plans.apply(replan.id))
+
+        // 行は更新される (新規作成ではない)。ID・状態・作成時刻はそのまま。
+        assertFalse(applied.created)
+        assertEquals(ProjectId(legacy.projectId), applied.project.id)
+        assertEquals(1L, applied.revision.revision)
+        assertNull(applied.revision.previousRevisionId)
+        val store = DbProjectStore(db.database)
+        val after = assertNotNull(store.get(ProjectId(legacy.projectId)))
+        assertEquals(ProjectStatus.ACTIVE, after.status)
+        assertEquals(applied.revision.id, after.currentRevisionId)
+        assertNull(after.parentId)
+        val rows = store.revisionsOf(ProjectId(legacy.projectId))
+        assertEquals(listOf(1L), rows.map { it.revision })
+        assertNull(rows.single().previousRevisionId)
+        assertEquals("Legacy 改訂", rows.single().definition.name)
+        // 従来画面向けの name / description は Definition から写す。
+        val renamed = assertNotNull(ProjectRepository(db.database, db.clock).get(legacy.projectId))
+        assertEquals("Legacy 改訂", renamed.name)
+        assertEquals(legacy.createdAt, renamed.createdAt)
+        // Plan の行は基準 null のまま読める。
+        assertNull(DbPlanStore(db.database).get(replan.id)?.baseProjectRevisionId)
+    }
+
+    @Test
     fun `putWithRevision refuses a second revision for the same plan revision`() = TestDb().use { db ->
         val activities = DbActivityStore(db.database, db.clock)
         activities.put(activity("act-creator"))

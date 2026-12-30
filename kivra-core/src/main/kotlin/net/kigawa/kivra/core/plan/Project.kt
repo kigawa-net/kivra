@@ -30,7 +30,7 @@ data class PlanRevision(
  *
  * Plan そのものが Project の親になることはない。親子は [parentId] のみで表す。
  * [currentRevisionId] が null なのは、Plan を経ずに作られた既存の `projects` 行である
- * (REPLAN の対象にはできるが、基準 Revision を持たないため再計画の開始時には選べない)。
+ * (基準 Revision を持たない REPLAN として再計画でき、適用で Revision 1 が作られる。docs/design/28)。
  */
 data class Project(
     val id: ProjectId,

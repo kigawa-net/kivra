@@ -33,6 +33,9 @@ enum class InvitationStatus { PENDING, ACCEPTED, DECLINED, REVOKED }
  *
  * [createdBy] と [targetProjectId] は参照関係であり、親子関係ではない。
  * 作成者は Plan の所有者ではなく、Planner として参加するかも独立して管理する。
+ *
+ * REPLAN の [baseProjectRevisionId] は対象 Project の作成時点の現在 Revision と一致する。対象が Revision を
+ * 持たない (Plan を経ていない既存行) ときは null で、適用で Revision 1 を作る (docs/design/28-first-replan.md)。
  */
 data class Plan(
     val id: PlanId,
@@ -57,7 +60,8 @@ data class Plan(
             }
             PlanType.REPLAN -> {
                 require(targetProjectId != null) { "a REPLAN plan must have a target project" }
-                require(baseProjectRevisionId != null) { "a REPLAN plan must have a base revision" }
+                // baseProjectRevisionId が null は、Revision を持たない既存 Project の初回 Replan (docs/design/28)。
+                // 一致は PlanManager が対象 Project の現在 Revision と突き合わせて検査する。
             }
         }
     }

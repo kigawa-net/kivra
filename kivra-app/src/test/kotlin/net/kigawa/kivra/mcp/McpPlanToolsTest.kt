@@ -429,6 +429,80 @@ class McpPlanToolsTest {
     }
 
     @Test
+    fun `a project without a revision is replanned over MCP and gets revision 1`() {
+        val f = fixture()
+        try {
+            testApplication {
+                setUp(deps(f, plan = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner)))
+                // A project made outside any plan (a V38 row: no revision yet).
+                val legacyId = ProjectRepository(f.db.database, clock).create("Legacy", null).projectId
+                val created = callTool(
+                    "kivra_plan_create",
+                    """{"type":"REPLAN","created_by":"act-creator","name":"replan","target_project_id":"$legacyId"}""",
+                    writeToken,
+                )
+                assertFalse(created.isError(), created.toString())
+                val planId = created.structured()["id"]!!.jsonPrimitive.content
+                val got = callTool("kivra_plan_get", """{"id":"$planId"}""", readToken).structured()["plan"]!!.jsonObject
+                assertEquals(legacyId, got["target_project_id"]!!.jsonPrimitive.content)
+                assertFalse(got.containsKey("base_project_revision_id"))
+                // An unknown base revision is INVALID_TARGET.
+                val badBase = callTool(
+                    "kivra_plan_create",
+                    """{"type":"REPLAN","created_by":"act-creator","name":"x","target_project_id":"$legacyId",""" +
+                        """"base_project_revision_id":"no-such"}""",
+                    writeToken,
+                )
+                assertEquals("INVALID_TARGET", badBase.errorCode())
+
+                val invitationId = callTool(
+                    "kivra_plan_invite", """{"plan_id":"$planId","activity_id":"act-backend"}""", writeToken,
+                ).structured()["invitation"]!!.jsonObject["id"]!!.jsonPrimitive.content
+                assertFalse(
+                    callTool(
+                        "kivra_plan_invitation_accept",
+                        """{"plan_id":"$planId","invitation_id":"$invitationId","role":"backend"}""",
+                        writeToken,
+                    ).isError(),
+                )
+                val plannerId = callTool("kivra_plan_planners", """{"plan_id":"$planId"}""", readToken)
+                    .structured()["planners"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+                val planRevisionId = callTool(
+                    "kivra_plan_revision_add",
+                    """{"plan_id":"$planId","planner_id":"$plannerId","rationale":"first",""" +
+                        """"definition":{"name":"Legacy revised","requirements":[{"title":"OIDC"}]}}""",
+                    writeToken,
+                ).structured()["revision"]!!.jsonObject["id"]!!.jsonPrimitive.content
+                assertFalse(callTool("kivra_plan_review", """{"plan_id":"$planId"}""", writeToken).isError())
+                assertFalse(
+                    callTool("kivra_plan_finalize", """{"plan_id":"$planId","revision_id":"$planRevisionId"}""", writeToken).isError(),
+                )
+                val applied = callTool("kivra_plan_apply", """{"plan_id":"$planId"}""", writeToken)
+                assertFalse(applied.isError(), applied.toString())
+                assertEquals(legacyId, applied.structured()["project_id"]!!.jsonPrimitive.content)
+                assertEquals("false", applied.structured()["created"]!!.jsonPrimitive.content)
+                // The existing row keeps its id and status and now carries revision 1 (previous: none).
+                val projectId = net.kigawa.kivra.core.plan.ProjectId(legacyId)
+                val project = f.projectStore.get(projectId)
+                assertTrue(project != null)
+                assertEquals(net.kigawa.kivra.core.plan.ProjectStatus.ACTIVE, project?.status)
+                val rows = f.projectStore.revisionsOf(projectId)
+                assertEquals(listOf(1L), rows.map { it.revision })
+                assertEquals(null, rows.single().previousRevisionId)
+                // A later replan must name the current revision: an omitted base is a mismatch.
+                val stale = callTool(
+                    "kivra_plan_create",
+                    """{"type":"REPLAN","created_by":"act-creator","name":"again","target_project_id":"$legacyId"}""",
+                    writeToken,
+                )
+                assertEquals("REVISION_MISMATCH", stale.errorCode())
+            }
+        } finally {
+            f.db.close()
+        }
+    }
+
+    @Test
     fun `invitations can be declined and revoked, and planners can leave or be removed`() {
         val f = fixture()
         try {

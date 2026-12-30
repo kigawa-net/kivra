@@ -111,9 +111,16 @@ fun checkProjectParent(
 fun checkFinalizedRevision(plan: Plan, finalizedRevisionId: PlanRevisionId): Decision =
     if (plan.activeRevisionId == finalizedRevisionId) allowed() else refused(Refusal.REVISION_MISMATCH)
 
-/** Replan の基準 Revision が Project の現在 Revision と一致するか (§19 Revision の競合検知)。 */
-fun checkReplanBase(plan: Plan, currentProjectRevisionId: ProjectRevisionId?): Decision {
-    if (plan.type != PlanType.REPLAN) return allowed()
-    val base = plan.baseProjectRevisionId ?: return refused(Refusal.INVALID_TARGET)
+/**
+ * Replan の基準 Revision が Project の現在 Revision と一致するか (§19 Revision の競合検知)。
+ * 作成時・確定時・適用時のすべてで使い、基準が古ければ `REVISION_MISMATCH` で拒否する。
+ * 両方 null は Revision を持たない既存 Project の初回 Replan だけ (docs/design/28)。基準を省いたのに
+ * Project が Revision を持つときも不一致 (現在 Revision を基準に指定し直す必要がある)。
+ */
+fun checkReplanBase(type: PlanType, base: ProjectRevisionId?, currentProjectRevisionId: ProjectRevisionId?): Decision {
+    if (type != PlanType.REPLAN) return allowed()
     return if (base == currentProjectRevisionId) allowed() else refused(Refusal.REVISION_MISMATCH)
 }
+
+fun checkReplanBase(plan: Plan, currentProjectRevisionId: ProjectRevisionId?): Decision =
+    checkReplanBase(plan.type, plan.baseProjectRevisionId, currentProjectRevisionId)

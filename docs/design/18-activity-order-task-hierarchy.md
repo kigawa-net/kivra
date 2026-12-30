@@ -10,12 +10,13 @@
 | # | 項目 | 判断 |
 |---|---|---|
 | 1 | CREATE_CHILD | JSON形式を採用。`parentId` / `activityId` / `orderId` は改変対象からサーバー側で導出し、要求には含めない。親種別ごとの固定スキーマ。子の生成と検証は通常の作成処理と共通化。子 Task への Exec 付与は Order のみ (親 Task は行わない) |
-| 2 | manual / reactive | 未登録のハンドラは拒否 (fail-closed)。振る舞い本体は後続 |
+| 2 | manual / reactive | 未登録のハンドラは拒否 (fail-closed)。振る舞い本体は後続。ハンドラ登録 (`OperationController` への注入) が唯一の拡張点であり、コアは `PassiveActivityOperation` (何もしない) を標準添付する。振る舞いはコアの種別定義ではなく配線で与える |
 | 3 | Domain / Scoped Bind | 独立した権限集合。Scoped ⊆ Domain の制約なし。自身の Domain と Scoped の相互変換も不可。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する |
 | 4 | Task への Bind Perm | 付与しない (Exec のみ) |
 | 5 | 予算上限 | Activity 単位のみ。Order・Task は消費額の集計のみ可、上限は持たない |
 | 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。exkes アダプタは実装済み (`KIVRA_EXKES_BASE_URL` 設定時。未設定は未連携) |
 | 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
+| 8 | 値域 | ActivityStatus = ACTIVE / SUSPENDED / ARCHIVED、OrderStatus = OPEN / IN_PROGRESS / COMPLETED / CANCELLED、MessageType = INFO_SHARE / QUESTION / RESPONSE / REQUEST / PROPOSAL / REPORT / NOTIFY (§6.3 の 7 用途)。値の追加は将来の仕様変更として扱う |
 
 - `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
   子 Task の Exec 付与は Order (`ORDER_TO_OWN_TASK_EXEC`) のみが行う。
@@ -381,8 +382,11 @@
 
 ## 暫定事項 (仕様 §13 未確定のため)
 
-- ActivityStatus / OrderStatus / MessageType の値は最小の暫定値。Activity・Order の遷移表は確定済み (上記)。
-  TaskStatus は実行イベント駆動で確定済み (PENDING→RUNNING→COMPLETED/FAILED/CANCELLED、再実行で RUNNING に戻る)。
+- ActivityStatus / OrderStatus / MessageType の値域は確定済み (2026-12-31。§19 の一部。遷移表は 2026-12-10 に確定):
+  ActivityStatus = ACTIVE / SUSPENDED / ARCHIVED、OrderStatus = OPEN / IN_PROGRESS / COMPLETED / CANCELLED、
+  MessageType = INFO_SHARE / QUESTION / RESPONSE / REQUEST / PROPOSAL / REPORT / NOTIFY (§6.3 の 7 用途)。
+  値の追加は将来の仕様変更として扱う。TaskStatus は実行イベント駆動で確定済み
+  (PENDING→RUNNING→COMPLETED/FAILED/CANCELLED、再実行で RUNNING に戻る)。
 - Task の改変権限は確定済み (2026-12-09。Activity/Order と同型): 子は親 Task が `updateChild` で改変 (CAS 付き、付け替え不可)、
   自己改変は `updateSelf` で親の承認が必須。承認者は親 Task、トップレベル Task は所属 Order。
   適用は `ModificationApplier` の閉じたパス集合 (title/description/status)。永続化は V79 (`revision` 列)。
@@ -394,7 +398,7 @@
   自身の Domain と Scoped の相互変換も許可しない。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する。
   (`checkBindConsistency` は 2026-12-19 に廃止)。
 - Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V73・V74) を実装済み。
-  未確定なのは値域 (status 等の暫定値) と振る舞い本体であり、永続化の仕組み自体は後続ではない。
+  値域は確定済み (上記)。未確定なのは振る舞い本体のみであり、永続化の仕組み自体は後続ではない。
 - Operation の種類は定義済み (`noop` / `manual` / `polling` / `reactive` / `Custom`)。`polling` は内部ポーラで駆動する。
   `intervalSeconds` は作成・更新時に検証し (5〜3600 の整数。2026-12-09 に確定)、範囲外・非数値は拒否する。
   実行側は従来通り、不正な既存値を既定間隔へ倒して warn する (防御の多層化)。

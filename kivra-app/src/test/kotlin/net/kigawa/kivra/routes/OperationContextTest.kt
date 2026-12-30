@@ -3,6 +3,7 @@ package net.kigawa.kivra.routes
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -305,6 +306,14 @@ class OperationContextTest {
         assertFalse(scope.allowsActivity(ActivityId(ROOT_ID)))
         assertFalse(scope.allowsActivity(ActivityId(USER_B)))
         assertFalse(scope.allowsActivity(ActivityId(CHILD_B)))
+        // 閲覧はすべての Activity に許す (操作範囲とは別)。
+        assertTrue(scope.allowsActivityView(ActivityId(USER_A)))
+        assertTrue(scope.allowsActivityView(ActivityId(CHILD_A)))
+        assertTrue(scope.allowsActivityView(ActivityId(ROOT_ID)))
+        assertTrue(scope.allowsActivityView(ActivityId(USER_B)))
+        assertTrue(scope.allowsActivityView(ActivityId(CHILD_B)))
+        assertTrue(scope.allowsActivityViewRaw(ROOT_ID))
+        assertFalse(scope.allowsActivityViewRaw("bad/id"))
         assertFalse(scope.fullAccess)
 
         // delegated user-b は user-a の配下を見られない。
@@ -432,18 +441,30 @@ class OperationContextTest {
         assertEquals(HttpStatusCode.Created, created.status)
         val createdId = created.jsonObject().getValue("id").jsonPrimitive.content
 
-        // 通常モードの一覧は選択中 User Activity の配下だけ (root / user-b / child-b は見えない)。
+        // 通常モードでも Activity の閲覧は全 Activity に許す (操作範囲は選択中 User Activity の配下のまま)。
         val list = client.get("/api/hierarchy/activities") { normalHeaders.forEach { (k, v) -> header(k, v) } }
         assertEquals(HttpStatusCode.OK, list.status)
         val ids = Json.parseToJsonElement(list.bodyAsText()).let { element ->
             (element as kotlinx.serialization.json.JsonArray).map { it.jsonObject.getValue("id").jsonPrimitive.content }
         }
         assertTrue(USER_A in ids && CHILD_A in ids && createdId in ids)
-        assertFalse(ROOT_ID in ids || USER_B in ids || CHILD_B in ids)
+        assertTrue(ROOT_ID in ids && USER_B in ids && CHILD_B in ids)
 
-        // 範囲外の直接参照・変更・作成は 403。
+        // 範囲外の Activity も閲覧 (詳細・子・割当) はできる。
         val outside = client.get("/api/hierarchy/activities/$USER_B") { normalHeaders.forEach { (k, v) -> header(k, v) } }
-        assertEquals(HttpStatusCode.Forbidden, outside.status)
+        assertEquals(HttpStatusCode.OK, outside.status)
+        val outsideChildren = client.get("/api/hierarchy/activities/$USER_B/children") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, outsideChildren.status)
+        val outsideBindings = client.get("/api/hierarchy/activities/$USER_B/bindings") { normalHeaders.forEach { (k, v) -> header(k, v) } }
+        assertEquals(HttpStatusCode.OK, outsideBindings.status)
+
+        // 範囲外の変更・作成は従来どおり 403。
+        val outsideUpdate = client.patch("/api/hierarchy/activities/$USER_B") {
+            normalHeaders.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"bad-rename","expectedRevision":0}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, outsideUpdate.status)
         val outsideCreate = client.post("/api/hierarchy/activities") {
             normalHeaders.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)

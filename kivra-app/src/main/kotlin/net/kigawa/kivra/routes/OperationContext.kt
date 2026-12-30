@@ -286,10 +286,18 @@ class OperationContextService(
         /** 通常モードの Project 絞り込み。特権 / LEGACY は [ProjectFilter.All]。 */
         fun projectFilter(): ProjectFilter = projectIds?.let { ProjectFilter.Within(it) } ?: ProjectFilter.All
 
+        /** 通常モードで操作・変更できる Activity の範囲 (選択中 User Activity の部分木)。 */
         fun allowsActivity(id: ActivityId): Boolean {
             val ids = activityIds ?: return true
             return id in ids
         }
+
+        /**
+         * Activity の閲覧。通常モードでもすべての Activity を閲覧できる (docs/design/23)。
+         * 変更・操作は [allowsActivity] の部分木に限る。存在確認はルート側で行う。
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun allowsActivityView(id: ActivityId): Boolean = true
 
         fun allowsOrder(id: OrderId): Boolean {
             val ids = activityIds ?: return true
@@ -337,6 +345,12 @@ class OperationContextService(
             if (activityIds == null) return true
             val id = raw?.takeIf { ACTIVITY_ID_SHAPE.matches(it) }?.let(::ActivityId) ?: return false
             return allowsActivity(id)
+        }
+
+        /** Activity 閲覧の raw ID 検査。形式が正しければ全 Activity を閲覧できる (存在はルートが 404 にする)。 */
+        fun allowsActivityViewRaw(raw: String?): Boolean {
+            if (activityIds == null) return true
+            return raw != null && ACTIVITY_ID_SHAPE.matches(raw)
         }
 
         fun allowsOrderRaw(raw: String?): Boolean {

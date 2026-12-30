@@ -393,10 +393,12 @@ class McpHierarchyToolsTest {
             val legacyGet = callTool("kivra_hierarchy_activity_get", """{"id":"$outsider"}""", writeToken)
             assertFalse(legacyGet.isError(), legacyGet.toString())
 
-            // 通常モード: 選択中 User Activity の部分木の外は読み取り・作成・実行のすべてで拒否。
-            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_activity_get", """{"id":"$outsider"}""", writeToken, user).errorCode())
+            // 通常モードでも Activity の閲覧 (詳細・子・割当) は全 Activity に許す。操作範囲は部分木のまま。
+            assertFalse(normalCall("kivra_hierarchy_activity_get", """{"id":"$outsider"}""", writeToken, user).isError())
             assertFalse(normalCall("kivra_hierarchy_activity_get", """{"id":"$child"}""", writeToken, user).isError())
-            assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_activity_children", """{"id":"$outsider"}""", writeToken, user).errorCode())
+            assertFalse(normalCall("kivra_hierarchy_activity_children", """{"id":"$outsider"}""", writeToken, user).isError())
+            assertFalse(normalCall("kivra_hierarchy_activity_binding_list", """{"id":"$outsider"}""", writeToken, user).isError())
+            // Activity 以外 (Order/Task) の読み取り・範囲外の作成・実行は従来どおり拒否。
             assertEquals("FORBIDDEN_SCOPE", normalCall("kivra_hierarchy_order_get", """{"id":"$orderOut"}""", writeToken, user).errorCode())
             assertEquals(
                 "FORBIDDEN_SCOPE",

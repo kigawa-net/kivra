@@ -20,7 +20,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 | 通常モード (既定) | 認証ユーザーは、自分に対応付けられた ACTIVE な `USER` Activity だけを操作主体として選べる。1 つも無ければ操作できない (権限エラー / 空状態) |
 | 認証ユーザーと主体の対応 | `hierarchy_user_activity_members (activity_id, owner_key)`。`GET /api/operation-context/user-activities` が対応付け済みの ACTIVE な USER Activity を返す。USER Activity 作成時は作成者を自動対応付け。管理者 (`ASSIGNEE_MANAGE`) は `GET /api/operation-context/activities/{id}/members` (owner key は返さず `memberRef` のみ)、`GET /api/operation-context/member-candidates` (担当に紐付く認証ユーザーと要求者本人の候補を `memberRef` + 表示名・ロール・状態 + `self` で返し owner key は返さない)、`POST/DELETE .../members` (`principal` = owner key そのまま、`sub` = Keycloak の sub (サーバが `KIVRA_OIDC_ISSUER` から owner key に組み立てる)、`memberRef` = 候補一覧の ref のどれか 1 つ)、`DELETE .../members/{memberRef}` で対応付けを操作できる。UI は特権モード + `ASSIGNEE_MANAGE` のときだけ Activity Permissions タブ内に出す |
 | リクエストの伝え方 | `X-Kivra-Operation-Mode: normal` + `X-Acting-Activity: <selected User Activity id>`。ENFORCE ではヘッダ無しも通常モードで、主体が無ければ 403 `ACTING_REQUIRED` (fail-closed) |
-| 通常モードの権限 | 選択中 User Activity の配下 (subtree) だけを閲覧・操作できる。認証ユーザーが Root や ADMIN でも、それだけで配下外を操作できない (範囲外は 403 `FORBIDDEN_SCOPE`)。既存の自己改変・承認者・Message 送信権限・Bind・Budget・Revision のドメイン規則はそのまま適用する |
+| 通常モードの権限 | 操作・変更は選択中 User Activity の配下 (subtree) だけ。認証ユーザーが Root や ADMIN でも、それだけで配下外を操作できない (範囲外は 403 `FORBIDDEN_SCOPE`)。ただし **Activity の閲覧はすべての Activity に許す** (一覧・詳細・子・割当の読み取り。2026-12-29)。既存の自己改変・承認者・Message 送信権限・Bind・Budget・Revision のドメイン規則はそのまま適用する |
 | 通常モードの Plan | 選択中 User Activity を作成者 / Planner として扱う。Plan の作成 (`createdBy`)・招待 (`invitedBy`)・招待応答・離脱・Revision 提案・議論送信は選択中 Activity と一致必須 (不一致 403 `ACTING_MISMATCH`)。招待先 Activity も選択中 User Activity の配下に限る (範囲外は 403 `forbidden_scope`)。読み取りは作成者または Planner の Plan に限り、参加していない Plan の直接参照は 403 `forbidden_scope` |
 | 通常モードの承認 | Modification の `decide` と Budget 追加申請の `decide` は、対象だけでなく承認者 (親 Activity / Order / Task / Root 自身) も選択中 User Activity の配下に限る。範囲外の承認者を名乗る操作は 403 `FORBIDDEN_SCOPE`。特権モードだけが承認者一致・範囲を上書きする |
 | 特権モード | 明示的な開始/終了。`POST /api/operation-context/privileged/start` はサーバ側で `PRIVILEGED_MODE` を持つ者だけ (ENFORCE では ADMIN のみ)。30 分の不透明トークンを発行し、DB には SHA-256 ハッシュだけを保存する。`X-Kivra-Operation-Mode: privileged` + `X-Kivra-Privileged-Token` で使う |
@@ -31,7 +31,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 | 失敗時の扱い | 未知のモード・未対応付け・不一致・非 USER・非 ACTIVE・期限切れ・失効・権限剥奪はすべて fail-closed。UI の出し分けは UX のみで、サーバが最終判定する |
 | 通常モードの旧来 API | `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、`/api/runs*`、`/api/tasks`、`/api/admin/runs*`、`/api/selfdev/*`、Project 配下画面向け API も通常モードの対象範囲に従う。見える Project は、選択中 User Activity 部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ Plan 由来 Project の和。一覧は ReadScope と `ProjectFilter.Within` の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE` (既存の隠蔽経路は 404)、全対象操作 (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理) は通常モード拒否。特権 / LEGACY は従来どおり |
 | 招待待ちの Plan 名 | 招待 JSON (`GET /api/invitations?activityId=`、`GET /api/invitations/{id}`、招待作成応答) に任意の `planName` を付け、招待対象者 (通常モードは招待先本人または Plan 参加者のみ単体取得可) に Plan 名だけを最小メタデータとして返す。Plan の説明・Definition は返さず、範囲外の単体取得は 403 `forbidden_scope` |
-| 境界 Activity の Permissions | 通常モードで選択中 User Activity 自身の Permissions タブでは親 Activity を取得せず、親からの未割当権限は「通常モードの操作範囲外」と明示する。親の権限内容は開示せず、自分の割当済み権限・割当記録だけを表示する |
+| 境界 Activity の Permissions | Activity の閲覧は全 Activity に許すため、通常モードでも選択中 User Activity 自身の Permissions タブで親 Activity を取得して表示する (2026-12-29 変更。以前は親を取得せず範囲外と明示していた) |
 | 互換 | 権限モード OFF の開発用で明示的な操作ヘッダの無い従来要求だけ `LEGACY` として全対象を許す。SHADOW/ENFORCE ではヘッダ無しも通常会話として扱う。MCP は操作ヘッダ付きの要求だけ操作コンテキストを解決し、`message_send` / `modification_decide` が範囲を検証する (docs/design/18「MCP の操作コンテキスト」) |
 
 ## 3. 実装
@@ -86,7 +86,7 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
   期限切れの自動終了、切替時の再取得と `safeRouteOnContextChange` による詳細画面からの退避。画面の作り直し (`contextEpoch`) は
   特権の開始・終了 API と状態反映が終わってから行い、`refreshCount` もここでは進めない。終了直後に失効済みトークンや
   範囲外の旧詳細 (例: 特権中に見ていた Kivra Root) で旧画面が読み直して 403 になる競合を避ける。
-- `HierarchyScreens.kt` / `HierarchyGrant.kt`: 通常モードの境界 Activity の Permissions タブは親を取得せず範囲外と明示する。
+- `HierarchyScreens.kt` / `HierarchyGrant.kt`: Activity の閲覧は全 Activity に許すため、通常モードでも Permissions タブで親 Activity を取得して表示する。
   特権モード + `ASSIGNEE_MANAGE` のときだけ USER Activity の Permissions タブに「認証ユーザーの対応付け」節 (候補一覧からの追加・`memberRef` 一覧・
   principal 追加・解除) を出す。
 - `ActivityTreeSidebar.kt` / `HierarchyScreens.kt`: 操作コンテキストごとに Activity Tree を読み直す。`#/activities` の Root は
@@ -136,7 +136,8 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
   Activity に紐づかない Project を通常モードでどう扱うかは未確定のまま (現状は通常モードでは見えず、特権 / LEGACY のみ)。
   通常モードでは全体状態の自律運転 API・画面は隠す (特権中だけ取得する)。
 - 通常モードの権限は、認証ユーザーのロール権限 (`PermissionGuard`) と選択中 User Activity の配下スコープの組み合わせで判定する。
-  User Activity ごとに独立した権限表を持つわけではない。Hierarchy の Domain/Scoped Bind と自己改変・承認規則は既存どおり適用される。
+  User Activity ごとに独立した権限表を持つわけではない。Activity の閲覧だけは部分木スコープを適用せず全 Activity を読める
+  (2026-12-29)。Hierarchy の Domain/Scoped Bind と自己改変・承認規則は既存どおり適用される。
 - Plan の Project 側 (`/api/plan-projects/{id}`) は Plan 参加者判定の対象外で、通常モードでは選択中 User Activity の Project 集合
   (Parent Activity が部分木内か、Activity.projectId が一致するか) で scope を判定する。Plan 本体の操作・閲覧は上記の主体一致・
   参加範囲で制限する。

@@ -168,7 +168,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
-        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityViewRaw(id) }) return@McpTool scopeOutcome()
         val found = deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "activity $id", buildJsonObject {
@@ -777,7 +777,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
-        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityViewRaw(id) }) return@McpTool scopeOutcome()
         deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         val withText = withText(caller)
@@ -986,7 +986,7 @@ class McpHierarchyTools(private val deps: McpHierarchyDeps) {
     ) { caller, args ->
         args.requireOnly("id")
         val id = args.requiredString("id", HIERARCHY_ID_SHAPE)
-        if (!caller.allowsScope(deps.operations) { it.allowsActivityRaw(id) }) return@McpTool scopeOutcome()
+        if (!caller.allowsScope(deps.operations) { it.allowsActivityViewRaw(id) }) return@McpTool scopeOutcome()
         deps.activities.get(ActivityId(id))
             ?: return@McpTool ToolOutcome(true, "activity not found", reasonCode("NOT_FOUND"), "NOT_FOUND")
         ToolOutcome(false, "activity bindings", buildJsonObject {

@@ -13,6 +13,25 @@ const val MESSAGE_TEXT_LIMIT = 256
 /** 一覧の上限(サーバーが take(50) で切る)。それ以上は返らない。 */
 const val MESSAGE_LIST_LIMIT = 50
 
+/**
+ * Message Workspace の見る主体 (docs/design/19 §4.3)。常にヘッダーの現在の操作主体 (User Activity)。
+ * 選択中の User Activity が無い (id が空) ときと特権モードは null で、空状態の案内を出す。
+ */
+fun messageViewerIdOf(acting: ActingIdentity): String? =
+    if (acting.kind == ActingKind.ACTIVITY && acting.id.isNotBlank()) acting.id else null
+
+/** 見る主体が定まらないときの案内文。定まるときは null。 */
+fun messageViewerGuidance(acting: ActingIdentity): String? {
+    if (messageViewerIdOf(acting) != null) return null
+    return when (acting.kind) {
+        ActingKind.PRIVILEGED ->
+            "特権モードでは操作主体の User Activity が無いため、ここには出せません。" +
+                "各 Activity / Order / Task 詳細の Messages タブから見てください。"
+        else ->
+            "現在の操作主体の User Activity がありません。ヘッダーの「操作:」で選んでください。"
+    }
+}
+
 /** 本文の検査。空と 256 文字超を弾く(サーバーと同じ基準)。通れば null。 */
 fun messageTextError(content: String): String? = when {
     content.isBlank() -> "入力してください。"

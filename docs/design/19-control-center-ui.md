@@ -183,6 +183,10 @@ URL 追加案 (hash、16 §3 の流儀):
 
 - Slack 型の会話 UI は Compose `LazyColumn` で実装。送信主体 (Activity/Order/Task) を明示し、送信可否はサーバの送信権限 (§6.2 `resolveMessageRelation`) に従う。UI 側で勝手に許可しない。
 - `conversationId` / `recipientKind+recipientId` の 50件上限をページング表示する。
+- **見る主体は常にヘッダーの現在の操作主体 (User Activity)** (2026-12-31)。`#/messages` の ID 自由入力と
+  ACTIVITY / ORDER / TASK の切替・「最近の Activity から選ぶ」は廃止 (`messageViewerIdOf` / `messageViewerGuidance`)。
+  選択中の User Activity が無いとき・特権モードのときは案内を出して空にする。ORDER / TASK 宛の Message は
+  各 Activity / Order / Task 詳細の Messages タブ (`HierarchyMessagesSection`) から見る。
 
 ### 4.4 権限エディタ
 

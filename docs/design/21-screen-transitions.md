@@ -371,7 +371,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 1. **order / 承認の画面は P4c で退役済み**。`Route.ProjectPage(Orders|Approvals)` と `Route.OrderDetail` / `Route.OrderCycles` は URL として解釈できる。**解決**（2026-12-25）: 検索ダイアログの Order は Hierarchy Order の一覧 (`GET /api/hierarchy/orders`) を引き、`Route.HierarchyOrderDetail` へ開くように読み替えた。プロジェクトのリンク列からは `retiredProjectPages`（Orders / Approvals）を外し (`projectLinksFor`)、退役画面の URL は空白ではなく「Activity から開く」案内を出す。ヘッダーの承認待ちも Activities 画面へ繋いだ。
 2. **ダッシュボードの「Activity を見る」が Route の不変条件に反する**。**解決**（2026-12-19）: `Route.Page(NavDestination.Activities)`（全体の Activity 一覧）に変更した。クリック時の `IllegalArgumentException` は解消。
-3. **`#/messages` は実装済み**（2026-12-25）。`Route.Page(NavDestination.Messages)` と `MessagesScreen` を接続した。サイドナビには出さない URL のみの全体画面。Activities の Messages タブと各詳細の Messages タブもそのまま使える。
+3. **`#/messages` は実装済み**（2026-12-25）。`Route.Page(NavDestination.Messages)` と `MessagesScreen` を接続した。サイドナビには出さない URL のみの全体画面。Activities の Messages タブと各詳細の Messages タブもそのまま使える。**2026-12-31: 見る主体はヘッダーの「操作:」で選んだ User Activity に固定**（ID 入力と ACTIVITY/ORDER/TASK の切替は廃止、docs/design/19 §4.3）。ORDER / TASK 宛の Message は各詳細の Messages タブから見る。
 4. **サイドナビは 2 項目だけ**（Root Operation = Activity の木、計画）。2026-12-23 にトップレベルを Root Operation と独立した Plans のみにした (`docs/design/19 §3.0`)。ホーム・プロジェクト・全体の予算・Operation・自動化・担当・Messages (`#/messages`) は URL のみ (旧 URL の互換は残す)。Plan 以外はすべて Activity 配下から辿り、Order / Task / Run は所属 Activity から開く。
 5. **実プロジェクトの記憶・担当・Operation への画面内リンク**。**解決**（2026-12-25）: 未分類だけでなくすべてのプロジェクト画面の上にプロジェクトのリンク列 (`ProjectLinks`) を出し、記憶・担当・Operation・履歴・予算・設定・タスクへ画面内から開けるようにした。
 

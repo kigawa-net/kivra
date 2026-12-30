@@ -5,6 +5,7 @@ import net.kigawa.kivra.ui.api.ApiHierarchyMessage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MessageRulesTest {
 
@@ -57,5 +58,21 @@ class MessageRulesTest {
     @Test
     fun listLimitMatchesTheServer() {
         assertEquals(50, MESSAGE_LIST_LIMIT)
+    }
+
+    @Test
+    fun viewerIsAlwaysTheCurrentActivity() {
+        // 見る主体は現在の操作主体 (User Activity)。ID が空のときと特権モードは出さない (docs/design/19 §4.3)。
+        assertEquals("act-1", messageViewerIdOf(ActingIdentity(ActingKind.ACTIVITY, "act-1", "A")))
+        assertNull(messageViewerIdOf(ActingIdentity(ActingKind.ACTIVITY, "", "操作主体なし")))
+        assertNull(messageViewerIdOf(ActingIdentity(ActingKind.PRIVILEGED, "privileged", "特権モード")))
+        assertEquals(
+            "現在の操作主体の User Activity がありません。ヘッダーの「操作:」で選んでください。",
+            messageViewerGuidance(ActingIdentity(ActingKind.ACTIVITY, "", "操作主体なし")),
+        )
+        assertTrue(
+            messageViewerGuidance(ActingIdentity(ActingKind.PRIVILEGED, "privileged", "特権モード"))!!.contains("Messages タブ"),
+        )
+        assertNull(messageViewerGuidance(ActingIdentity(ActingKind.ACTIVITY, "act-1", "A")))
     }
 }

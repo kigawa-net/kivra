@@ -163,29 +163,6 @@ object ApiClient {
     suspend fun getTask(taskId: String): ApiTaskDetail =
         getJson("/api/selfdev/tasks/${percentEncode(taskId)}")
 
-    /** order の詳細。`GET /api/selfdev/orders/{id}`。 */
-    suspend fun getOrder(orderId: String): ApiOrderDetail =
-        getJson("/api/selfdev/orders/${percentEncode(orderId)}")
-
-    /** 子 order の提案の一覧。`GET /api/selfdev/orders/{id}/split-proposals`(読むのは READ)。 */
-    suspend fun getSplitProposals(orderId: String): List<ApiSplitProposal> =
-        getJson("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals")
-
-    /**
-     * 提案の承認。`POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/approve`、本文は空の JSON。子 order は提案の題名・方針・周の上限で
-     * サーバーが作る(画面からは何も送らない)。409 は PROPOSAL_* や上限の code、403 は ORDER_MANAGE の無い利用者。
-     */
-    suspend fun approveSplitProposal(orderId: String, proposalId: String) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals/${percentEncode(proposalId)}/approve", EmptyJsonBody())
-
-    /** 提案の却下。`POST /api/selfdev/orders/{id}/split-proposals/{proposalId}/reject`、本文は空の JSON。 */
-    suspend fun rejectSplitProposal(orderId: String, proposalId: String) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/split-proposals/${percentEncode(proposalId)}/reject", EmptyJsonBody())
-
-    /** order の周の一覧(周番号順)。`GET /api/selfdev/orders/{id}/cycles`。 */
-    suspend fun getOrderCycles(orderId: String): List<ApiOrderCycle> =
-        getJson("/api/selfdev/orders/${percentEncode(orderId)}/cycles")
-
     /**
      * Task を投入する。種別 [SubmitKind.SIMULATED] は `POST /api/tasks`(本文とプロジェクトは送らない。旧 UI と同じ)。
      * [SubmitKind.SELF_DEV] は `POST /api/projects/{id}/runs`(別名。未分類は旧ルート `POST /api/selfdev/tasks`。本文は空なら送らない。
@@ -394,20 +371,6 @@ object ApiClient {
         writeWith(HttpMethod.Delete, "/api/projects/${percentEncode(projectId)}", EmptyJsonBody())
 
     /**
-     * order の作成(ルートの order)。`POST /api/projects/{projectId}/orders`(別名)、本文 `{title, policy, maxCycles, projectId}`。
-     * 冪等キーは送らない(サーバーの本文は厳密で、知らないフィールドは 400 になる)。ルートは複数作れる(2 つ目も受け付ける。ADR 0015 追補 2026-11-11)。
-     */
-    suspend fun createOrder(title: String, policy: String, maxCycles: Int, projectId: String, assigneeId: String? = null) =
-        postWrite(ProjectApi.orderCreate(projectId), CreateOrderBody(title, policy, maxCycles, projectId, assigneeId))
-
-    /** order の担当を設定する(null で解除)。`PUT`/`DELETE /api/projects/{projectId}/orders/{orderId}/assignee`(ADR 0024)。 */
-    suspend fun setOrderAssignee(projectId: String, orderId: String, assigneeId: String?) {
-        val path = "/api/projects/${percentEncode(projectId)}/orders/${percentEncode(orderId)}/assignee"
-        if (assigneeId == null) writeWith(HttpMethod.Delete, path, EmptyJsonBody())
-        else writeWith(HttpMethod.Put, path, OrderAssigneeBody(assigneeId))
-    }
-
-    /**
      * 呼び出し者の役割と権限。`GET /api/selfdev/me`。どの運用者にも 200 で返る。失敗は [ApiException]
      * (呼び出し側は [net.kigawa.kivra.ui.CallerPermissions.UNKNOWN] として扱う)。
      * 旧 UI の loadMe と同じく quiet。401 でもセッション切れの案内は出さない。
@@ -567,18 +530,6 @@ private class HierarchyCreateTaskBody(
         } catch (e: Exception) {
             false
         }
-
-    /** Orders. [projectId] が null なら `GET /api/selfdev/orders`、あれば別名 `GET /api/projects/{id}/orders`。503 while the autopilot is off. */
-    suspend fun getOrders(projectId: String? = null): List<ApiOrder> =
-        getJson(ProjectApi.orders(projectId))
-
-    /**
-     * The approvals page's data: the pending stop requests of the orders. `GET /api/selfdev/stop-requests?state=PENDING`,
-     * or with [projectId] the alias `GET /api/projects/{id}/approvals?state=PENDING` (the project's orders' requests).
-     * 403 when the caller is not the root approver (the old UI hides the page then).
-     */
-    suspend fun getApprovals(projectId: String? = null): List<ApiStopRequest> =
-        getJson(ProjectApi.approvals(projectId))
 
     /** Memory notes (first page, up to the server's maximum of 100 items). `GET /api/selfdev/memory`. 503 while memory is off. */
     suspend fun getMemories(): List<ApiMemory> =
@@ -1030,20 +981,6 @@ private class HierarchyCreateTaskBody(
     }
 
     /**
-     * 停止要求の承認。`POST /api/selfdev/stop-requests/{id}/approve`、本文 `{"digest": "..."}`(一覧で読んだ digest をそのまま返す)。
-     * 応答は order の要約(使わない)。409 は状態の競合、403 は権限(root 承認者でない / 自分の要求)。
-     */
-    suspend fun approveStopRequest(requestId: String, digest: String) =
-        postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/approve", DigestRequest(digest))
-
-    /**
-     * 停止要求の却下。`POST /api/selfdev/stop-requests/{id}/reject`、本文は空の JSON オブジェクト `{}`(JSON の Content-Type が必須)。
-     * 理由は取らない(app.js と同じ)。
-     */
-    suspend fun rejectStopRequest(requestId: String) =
-        postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/reject", EmptyJsonBody())
-
-    /**
      * 失敗・解放されたタスクの再投入。`POST /api/selfdev/tasks/{id}/requeue`、本文 `{"version": n}`。新しい Run が 1 つ作られる(費用が発生する)。
      * 409 は version の競合、再投入できない状態、または計画が決着済み。403 は権限(GOAL_WRITE)。
      */
@@ -1063,41 +1000,6 @@ private class HierarchyCreateTaskBody(
 
     /** サーキットブレーカーの手動再開(連続失敗の数を 0 に戻す)。`POST /api/selfdev/autopilot/reset-breaker`、本文 `{}`。 */
     suspend fun resetAutopilotBreaker() = postWrite("/api/selfdev/autopilot/reset-breaker", EmptyJsonBody())
-
-    /**
-     * order の一時停止。`POST /api/selfdev/orders/{id}/pause`、本文 `{"version": n}`(読んだ version)。
-     * 409 は状態・version の競合、403 は権限(ORDER_MANAGE)。
-     */
-    suspend fun pauseOrder(orderId: String, version: Long) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/pause", VersionRequest(version))
-
-    /**
-     * order の再開。`POST /api/selfdev/orders/{id}/resume`、本文 `{"version": n}`。LIMIT_REACHED / EXPIRED の一時停止は 409。
-     */
-    suspend fun resumeOrder(orderId: String, version: Long) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/resume", VersionRequest(version))
-
-    /**
-     * order の延長(運用者のみ)。`POST /api/selfdev/orders/{id}/extend`、本文 `{"version": n, "addCycles": 1.., "extendDays": 1..14}`。
-     * 読んだ version を送る。どちらかは null でよい(その項目は延ばさない)。400 は上限・期限の超過(MAX_CYCLES_INVALID など)、
-     * 409 は版の競合(STALE)や延長できない状態(NOT_ROOT など)。判定の詳細は OrderExtendRules.kt。
-     */
-    suspend fun extendOrder(orderId: String, version: Long, addCycles: Int?, extendDays: Int?) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/extend", ExtendOrderBody(version, addCycles, extendDays))
-
-    /**
-     * order の停止要求。`POST /api/selfdev/orders/{id}/stop-requests`、本文 `{"version": n, "reasonCode": "..."}`。
-     * reasonCode は要求できる 4 種のいずれか(一覧から選ぶ)。承認されるまで order は止まらない。403 は権限(STOP_REQUEST)。
-     */
-    suspend fun requestOrderStop(orderId: String, version: Long, reasonCode: String) =
-        postWrite("/api/selfdev/orders/${percentEncode(orderId)}/stop-requests", OrderStopRequest(version, reasonCode))
-
-    /**
-     * 待っている停止要求の取り消し。`POST /api/selfdev/stop-requests/{id}/cancel`、本文 `{}`。
-     * 403 は要求者でも停止の判断者でもない時。取り消すと order は一時停止中になる。
-     */
-    suspend fun cancelOrderStopRequest(requestId: String) =
-        postWrite("/api/selfdev/stop-requests/${percentEncode(requestId)}/cancel", EmptyJsonBody())
 
     /**
      * Task への依頼の一覧(ADR 0025)。`GET /api/projects/{id}/requests`。自分の依頼と、判断者なら他人の PENDING も含む
@@ -1783,8 +1685,6 @@ private class HierarchyCreateTaskBody(
 
 @Serializable private class OperationUserActivityMemberRefBody(val memberRef: String)
 
-@Serializable private class DigestRequest(val digest: String)
-
 @Serializable private class ReasonRequest(val reason: String)
 
 
@@ -1802,15 +1702,6 @@ private class HierarchyCreateTaskBody(
 @Serializable private class ProjectClaudeAccountBody(val accountId: String)
 
 @Serializable private class DrainBody(val targetProjectId: String)
-
-/** order の作成の本文(server `CreateOrderRequest`)。冪等キーは持たない(サーバーは知らないフィールドを拒否する)。 */
-@Serializable private class CreateOrderBody(val title: String, val policy: String, val maxCycles: Int, val projectId: String, @kotlinx.serialization.SerialName("assignee_id") val assigneeId: String? = null)
-
-/** order の停止要求の本文(server `RequestStopRequest`)。フィールドは厳密に検査されるので、この二つだけ送る。 */
-@Serializable private class OrderStopRequest(val version: Long, val reasonCode: String)
-
-/** order の延長の本文(server `ExtendOrderRequest`)。フィールドは厳密に検査されるので、この三つだけ送る。 */
-@Serializable private class ExtendOrderBody(val version: Long, val addCycles: Int? = null, val extendDays: Int? = null)
 
 /** 本文が空の JSON オブジェクト `{}`(フィールドなし)。 */
 /** 計画の作成の本文 (server `CreatePlanRequest`)。REPLAN は targetProjectId が必須 (baseProjectRevisionId は Revision を持たない Project では省略)。 */
@@ -1893,8 +1784,6 @@ private data class ApiMemoryList(val items: List<ApiMemory>)
 /** `POST /api/projects/{id}/chat` の本文(server `ChatSendMessageRequest`)。 */
 @Serializable
 private class ChatSendMessageRequest(val content: String, val title: String)
-
-@Serializable private class OrderAssigneeBody(@kotlinx.serialization.SerialName("assignee_id") val assigneeId: String)
 
 /** Hierarchy Activity の作成の本文 (server `HierarchyCreateActivityRequest`)。binds は送らない。 */
 /** Hierarchy Order の作成の本文 (server `HierarchyCreateOrderRequest`)。子 Order の指定は送らない。 */

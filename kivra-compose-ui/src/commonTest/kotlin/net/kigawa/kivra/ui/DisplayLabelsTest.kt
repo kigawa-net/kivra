@@ -121,6 +121,27 @@ class DisplayLabelsTest {
     }
 
     @Test
+    fun autoMergeReasonsSeenInTheDevDbHaveJapaneseLabels() {
+        val seen = listOf(
+            "CHECK_PENDING", "PR_NOT_OPEN", "PATH_OUT_OF_SCOPE", "NOT_AUTO_APPROVED", "PR_UNREADABLE",
+            "INCIDENT_FIX", "REVIEW_PENDING", "OPERATOR_APPROVED_TASK", "CHECK_PENDING_TIMEOUT",
+            "MAIN_CI_NOT_GREEN", "DAILY_LIMIT", "REVIEW_NOT_PASS", "CONCURRENCY_LIMIT",
+            "REBOUND_NOT_ELIGIBLE", "HEAD_MISMATCH", "FILES_OUT_OF_RANGE", "STATUS_NOT_ALLOWED",
+            "MODE_NOT_REGULAR", "CHECK_MISSING", "CHECK_NOT_SUCCESS", "TOO_MANY_FILES",
+        )
+        for (code in seen) {
+            assertEquals(false, autoMergeReasonShortText(code) == code, "$code has a Japanese label")
+            assertEquals("${autoMergeReasonShortText(code)}（$code）", autoMergeReasonText(code))
+        }
+        assertEquals("チェックの実行待ち", autoMergeReasonShortText("CHECK_PENDING"))
+        assertEquals("PR が開いていない", autoMergeReasonShortText("PR_NOT_OPEN"))
+        assertEquals("不明な理由（NEW_REASON）", autoMergeReasonText("NEW_REASON"))
+        assertEquals("NEW_REASON", autoMergeReasonShortText("NEW_REASON"))
+        assertEquals("", autoMergeReasonText(null))
+        assertEquals("", autoMergeReasonShortText(""))
+    }
+
+    @Test
     fun githubAuthHasAnExplanation() {
         assertEquals("GitHub の認証に失敗した（運用者が確認する）（GITHUB_AUTH）", runReasonText("GITHUB_AUTH"))
     }

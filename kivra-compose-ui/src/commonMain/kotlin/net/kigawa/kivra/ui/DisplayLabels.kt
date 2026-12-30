@@ -261,6 +261,69 @@ fun runReasonShortText(code: String?): String {
     return code
 }
 
+/**
+ * 自動マージの判定(AUTO_MERGE_JUDGED)の理由(reason)。サーバーの AutoMergeReason と、PR を読めなかったときの固定コード。
+ * 利用データ(dev DB、2026-12 時点)では CHECK_PENDING 61・PR_NOT_OPEN 56・PATH_OUT_OF_SCOPE 56・NOT_AUTO_APPROVED 53・
+ * PR_UNREADABLE 41・INCIDENT_FIX 33 などが記録されていたが、UI には結果(対象外/保留)しか出ていなかった。
+ */
+private val AUTO_MERGE_REASONS = mapOf(
+    "INVALID_FACTS" to "判定の入力が不正",
+    "NOT_BOT_AUTHOR" to "ボットの PR でない",
+    "BRANCH_NOT_RUN" to "Run のブランチでない",
+    "RUN_NOT_PULL_REQUEST" to "PR を作る Run でない",
+    "BINDING_MISMATCH" to "PR と Run の結び付きが違う",
+    "OPERATOR_APPROVED_TASK" to "運用者が承認したタスク",
+    "NOT_AUTO_APPROVED" to "自動承認のタスクでない",
+    "INCIDENT_FIX" to "障害対応の修正",
+    "FILES_OUT_OF_RANGE" to "変更ファイルが無い",
+    "TOO_MANY_FILES" to "変更ファイルが多すぎる",
+    "TOO_MANY_LINES" to "変更行数が多すぎる",
+    "STATUS_NOT_ALLOWED" to "許可されない変更の種類",
+    "PATH_UNSAFE" to "安全でないパス",
+    "PATH_OUT_OF_SCOPE" to "変更が計画の範囲外",
+    "MODE_NOT_REGULAR" to "通常ファイル以外の変更",
+    "POLICY_VIOLATION" to "変更ポリシーに違反",
+    "HEAD_MISMATCH" to "PR の head が一致しない",
+    "REBOUND_NOT_ELIGIBLE" to "リベースで結び直した PR",
+    "REVIEW_PENDING" to "AI レビューの待ち",
+    "REVIEW_NOT_PASS" to "AI レビューが通過していない",
+    "CHECK_MISSING" to "必須チェックが無い",
+    "CHECK_NOT_SUCCESS" to "必須チェックが成功していない",
+    "CHECK_PENDING" to "チェックの実行待ち",
+    "CHECK_PENDING_TIMEOUT" to "チェックの待ち時間切れ",
+    "DRAFT" to "下書きの PR",
+    "NOT_MERGEABLE" to "マージできない状態",
+    "MERGEABLE_UNKNOWN" to "マージ可否が不明",
+    "HOLD_LABEL" to "保留ラベルが付いている",
+    "FLAG_OFF" to "自動マージが無効",
+    "PAUSED" to "一時停止中",
+    "BREAKER_OPEN" to "連続失敗で停止中",
+    "MAIN_CI_NOT_GREEN" to "main の CI が成功でない",
+    "CONCURRENCY_LIMIT" to "同時実行の上限",
+    "HOURLY_LIMIT" to "1 時間の上限",
+    "DAILY_LIMIT" to "1 日の上限",
+    "PR_UNREADABLE" to "PR を読めない",
+    "PR_NOT_OPEN" to "PR が開いていない",
+    "FILES_UNREADABLE" to "変更ファイルを読めない",
+    "TREE_UNREADABLE" to "ファイル一覧を読めない",
+    "CHECKS_UNREADABLE" to "チェックを読めない",
+    "MAIN_CI_UNREADABLE" to "main の CI を読めない",
+    "READ_BUDGET_EXHAUSTED" to "読み取りの上限に達した",
+)
+
+/** 自動マージの判定の理由の文言。説明があれば「説明（コード）」、無ければ「不明な理由（コード）」。空・null は空文字。 */
+fun autoMergeReasonText(code: String?): String {
+    if (code.isNullOrEmpty()) return ""
+    AUTO_MERGE_REASONS[code]?.let { return "$it（$code）" }
+    return "不明な理由（$code）"
+}
+
+/** 自動マージの判定の理由の短い表示(1 行に複数並べるとき用)。知らないコードはコードそのまま。空・null は空文字。 */
+fun autoMergeReasonShortText(code: String?): String {
+    if (code.isNullOrEmpty()) return ""
+    return AUTO_MERGE_REASONS[code] ?: code
+}
+
 /** PR の表示(旧 UI の prNode の文字の部分): 「リポジトリ #番号」。番号が正の整数でなければ「-」。 */
 fun pullRequestText(repository: String?, number: Long?): String {
     if (number == null || number <= 0) return "-"

@@ -828,7 +828,7 @@ data class ProjectSpendResponse(
     val totalJpy: String,
 )
 
-/** One audit event of a Run of the dashboard. Only fixed codes; no actor and no free text. */
+/** One audit event of a Run of the dashboard. Only fixed codes (including an automatic-merge judgement reason in [reasonCode]); no actor and no free text. */
 @Serializable
 data class ProjectActivityResponse(
     val runId: String,

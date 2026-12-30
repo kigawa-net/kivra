@@ -83,7 +83,7 @@ data class TaskRunResponse(
 @Serializable
 data class TaskRunPrReview(val state: String, val verdict: String? = null, val findingCount: Int = 0)
 
-/** One audit event of a run. [toState] and [reasonCode] are set only for a state transition. Actors and payloads are not shown. */
+/** One audit event of a run. [toState] is set only for a state transition, [reasonCode] for a state transition or an automatic-merge judgement. Actors and payloads are not shown. */
 @Serializable
 data class RunEventResponse(
     val seq: Long,

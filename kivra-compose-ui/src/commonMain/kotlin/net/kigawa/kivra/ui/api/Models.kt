@@ -119,7 +119,7 @@ data class ApiRun(
 @Serializable
 data class ApiPrReview(val state: String, val verdict: String? = null, val findingCount: Int = 0)
 
-/** Server `RunEventResponse`: one audit event of a run. [toState] and [reasonCode] are set only for a state transition. */
+/** Server `RunEventResponse`: one audit event of a run. [toState] is set only for a state transition; [reasonCode] for a state transition or an automatic-merge judgement. */
 @Serializable
 data class ApiRunEvent(
     val seq: Long,

@@ -98,7 +98,10 @@ fun projectActivityText(event: ApiProjectActivity): String {
     val action = runActionText(event.action)
     var text = "Run ${event.runId}  ${event.occurredAt}  $action"
     event.toState?.takeIf { it.isNotEmpty() }?.let { text += " → $it" }
-    event.reasonCode?.takeIf { it.isNotEmpty() }?.let { text += "（${reasonText(it)}）" }
+    event.reasonCode?.takeIf { it.isNotEmpty() }?.let {
+        val label = if (event.action == AUTO_MERGE_JUDGED_ACTION) autoMergeReasonText(it) else reasonText(it)
+        text += "（$label）"
+    }
     return "$text  [${runResultText(event.result)}]"
 }
 

@@ -89,7 +89,7 @@ data class ApiProjectSpend(
     val totalJpy: String,
 )
 
-/** 活動の 1 件(固定の code だけ。担当者と自由文は無い)。 */
+/** 活動の 1 件(固定の code だけ。担当者と自由文は無い)。[reasonCode] は状態遷移の理由か、自動マージの判定の理由。 */
 @Serializable
 data class ApiProjectActivity(
     val runId: String,

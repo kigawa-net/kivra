@@ -209,7 +209,7 @@ flowchart TD
   Plans -->|"招待待ちの行"| Invitation
 
   PlansNew -->|"CREATE: 作成"| Plan
-  PlansNew -->|"REPLAN: 対象 Project と基準 Revision を固定して作成"| Plan
+  PlansNew -->|"REPLAN: 対象 Project と基準 Revision (Revision が無ければ省略) を固定して作成"| Plan
 
   Plan -->|"タブの切替（URL は変えない）"| Plan
   Plan -->|"Revisions タブの行"| Revision
@@ -314,7 +314,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 | 画面 | 主操作 | HTTP API | ドメインの処理 | 主な拒否理由 |
 |---|---|---|---|---|
-| 計画の作成 | 作成 | `POST /api/plans` | `PlanManager.createPlan` | `INVALID_TARGET`（REPLAN の対象・基準 Revision）、`REVISION_MISMATCH`（基準が現在 Revision と違う）、`NOT_FOUND` |
+| 計画の作成 | 作成 | `POST /api/plans` | `PlanManager.createPlan` | `INVALID_TARGET`（REPLAN の対象・基準 Revision）、`REVISION_MISMATCH`（基準が現在 Revision と違う）、`NOT_FOUND`。Revision を持たない Project は基準を省略して作れる (docs/design/28) |
 | 計画一覧 | 開く、招待待ちを開く | `GET /api/plans`、`GET /api/plans/{id}` | `all` / `createdBy` | — |
 | Overview | 招待 | `POST /api/plans/{id}/invitations` | `invite` | `WRONG_STATUS`（SUSPENDED・確定後）、`ALREADY_EXISTS` |
 | Planners | 一覧、離脱 / 解除 | `GET /api/plans/{id}/planners`、`POST .../planners/{plannerId}/leave` / `remove` | `plannersOf` / `leave` / `remove` | `WRONG_STATUS`（終端からの変更） |
@@ -322,7 +322,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 | Proposal | 一覧、提案 | `GET /api/plans/{id}/revisions`、`POST /api/plans/{id}/revisions` | `revisionsOf` / `addRevision` | `WRONG_STATUS`（PLANNING / REVIEWING 以外）、`NOT_PLANNER`、`INVALID_MODIFICATION`（定義の検証）、`CYCLIC_DEPENDENCY`（親 Project） |
 | Decision | レビューへ | `POST /api/plans/{id}/review` | `openReview` | `WRONG_STATUS`（Active Revision が無い、遷移不可） |
 | Decision | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS` |
-| Apply | 適用 / 再適用 | `POST /api/plans/{id}/apply` | `apply` | `WRONG_STATUS`、`REVISION_MISMATCH`、`NO_BASE_REVISION`、`NOT_FOUND`、`CYCLIC_DEPENDENCY`（親） |
+| Apply | 適用 / 再適用 | `POST /api/plans/{id}/apply` | `apply` | `WRONG_STATUS`、`REVISION_MISMATCH`、`NOT_FOUND`、`CYCLIC_DEPENDENCY`（親） |
 | 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeProjectStatus` | `WRONG_STATUS` |
 | 履歴 (History) / Project 履歴 | 監査ログを読む | `GET /api/plans/{id}/audit`、`GET /api/plan-projects/{id}/audit` | `auditEventsOf` / `projectAuditEvents` (docs/design/24) | — |
@@ -339,7 +339,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 |---|---|---|
 | 計画一覧 | `#/plans` | **実装済み**。サイドナビに「計画」を追加。操作主体が Activity のときは「招待待ち / 参加中 / 作成した」で絞り込み、招待待ちは行の「招待に応える」から応答画面へ（`GET /api/invitations?activityId=`、`GET /api/plans?plannerActivityId=`、2026-12-19）。2026-12-28: まだ参加していないため `GET /api/plans` に出ない PENDING 招待も、招待一覧から「招待待ちの計画」行として表示する。2026-12-29: 招待 JSON の `planName` (最小メタデータ) を「招待待ちの計画」と招待応答画面に表示する |
 | 計画の作成 | `#/plans/new` | **実装済み**。既定は画面内のフォームで CREATE / REPLAN を選ぶ |
-| 再計画 (Project から) | `#/plans/replan/<projectId>` | **実装済み** (2026-12-25)。`PlanNewScreen` を REPLAN・対象 Project 指定で開く。Activity の Project 節と Project 履歴ページから開始 |
+| 再計画 (Project から) | `#/plans/replan/<projectId>` | **実装済み** (2026-12-25)。`PlanNewScreen` を REPLAN・対象 Project 指定で開く。Activity の Project 節と Project 履歴ページから開始。2026-12-31: Revision を持たない Project も基準なしで作成できるようにした (適用で Revision 1 が作られる、`docs/design/28`) |
 | Plan ワークスペース | `#/plans/<planId>` | **実装済み**。既定は概要タブ。タブはローカル状態 |
 | Revision 詳細 | `#/plans/<planId>/revisions/<revisionId>` | **実装済み**（2026-12-19。`PlanRevisionScreen`）。共有・パンくず用に URL を持つ |
 | 招待の応答 | `#/invitations/<invitationId>` | **実装済み**（2026-12-19。`PlanInvitationScreen`。`GET /api/invitations/{id}` で読む）。通知からの入口。承諾すると Plan へ。2026-12-29: 認可された `planName` があれば Plan 名と ID を表示する |
@@ -359,7 +359,7 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 実装時に決めること:
 
-1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行は `current_revision_id = null` のまま REPLAN の対象にできない（`NO_BASE_REVISION`）。
+1. Plan の Project と既存の `projects` テーブルの関係。**決定済み**（`docs/design/20-plan-project.md` §2）: 既存 `projects` を正本とし V84 で `parent_id` / `current_revision_id` / `status` を追加。既存行 (`current_revision_id = null`) は基準を省いた REPLAN で再計画でき、適用で Revision 1 が作られる（2026-12-31、`docs/design/28-first-replan.md`。それ以前は対象にできなかった）。
 2. Plan の議論の会話スコープ。**解決**（2026-12-19）: `docs/design/22-plan-discussion.md` で「同一 Plan 内の Planner 間」と決め、`plan_messages` に保存した（hierarchy Message とは別）。
 3. 操作主体の Activity の決め方。**解決**（2026-12-19、2026-12-27 V87 で更新）: 認証ユーザーに対応付けられた ACTIVE な User Activity だけを通常モードの候補にし、対象との一致で本人操作を出す（`docs/design/23-acting-activity.md`）。認証ユーザー自身 (Operator) は候補にしない。
 4. 計画一覧の「参加中」「招待待ち」を引く API。**解決**（2026-12-19）: `GET /api/plans?plannerActivityId=`（参加中）と `GET /api/invitations?activityId=&pending=`（招待待ち）を追加した。

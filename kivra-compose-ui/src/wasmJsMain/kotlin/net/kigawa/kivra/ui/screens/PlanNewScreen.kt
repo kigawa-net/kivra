@@ -34,13 +34,14 @@ import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
+import net.kigawa.kivra.ui.replanBaseNote
 
 /**
  * 計画の作成 (`#/plans/new`, docs/design/21 §2.2)。
  *
  * CREATE は新しい Project を作り、REPLAN は既存 Project を改変する (docs/design/20 §4)。
  * REPLAN は対象 Project の現在 Revision を基準として固定する。Plan を経ていない既存 Project
- * (`currentRevisionId` が null) は基準を持てないので選べない。
+ * (`currentRevisionId` が null) は基準なしで作り、適用で Revision 1 を作る (docs/design/28)。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -71,6 +72,7 @@ fun PlanNewScreen(
     val effectiveCreator = if (subjectLocked) acting.id else createdBy ?: activities.value?.firstOrNull()?.id
     val effectiveTarget = targetProjectId ?: projects.firstOrNull()?.projectId
     // REPLAN の対象を選ぶと、その Project の現在 Revision を基準として読む (競合検知はサーバでも行う)。
+    // Revision を持たない Project は基準なしで作れる (初回の再計画。適用で Revision 1 が作られる)。
     val target = effectiveTarget
     val baseProject: Loaded<net.kigawa.kivra.ui.api.ApiPlanProject>? = if (type == "REPLAN" && target != null) {
         rememberLoad(target to reload) { ApiClient.getPlanProject(target) }
@@ -81,8 +83,8 @@ fun PlanNewScreen(
     val baseMessage: String? = when {
         baseProject == null -> null
         baseProject.error != null -> "対象 Project を読み込めませんでした: ${baseProject.error}"
-        baseProject.value != null && baseRevisionId == null ->
-            "この Project は Plan を経ていないため、再計画の基準 Revision がありません。"
+        // 読み込み中 (value が null) は出さない。
+        baseProject.value != null -> replanBaseNote(baseProject.value.currentRevisionId)
         else -> null
     }
 
@@ -174,14 +176,15 @@ fun PlanNewScreen(
                         baseMessage != null -> SelectableText(
                             baseMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (baseRevisionId == null) MaterialTheme.colorScheme.error
+                            color = if (baseProject?.error != null) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        baseRevisionId != null -> SelectableText(
-                            "基準 Revision: ${baseRevisionId.take(12)}…",
+                        baseProject?.value == null && baseProject?.error == null -> SelectableText(
+                            "対象 Project を読み込み中…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        else -> null
                     }
                 }
             }
@@ -203,8 +206,8 @@ fun PlanNewScreen(
                     onClick = {
                         val creator = effectiveCreator ?: return@Button
                         val base = baseRevisionId
-                        if (type == "REPLAN" && (target == null || base == null)) {
-                            error = "REPLAN には対象 Project と基準 Revision が必要です。"
+                        if (type == "REPLAN" && (target == null || baseProject?.value == null)) {
+                            error = "REPLAN には対象 Project が必要です。"
                             return@Button
                         }
                         submitting = true
@@ -232,7 +235,7 @@ fun PlanNewScreen(
                         }
                     },
                     enabled = canManage && !submitting && name.isNotBlank() && effectiveCreator != null &&
-                        (type != "REPLAN" || (effectiveTarget != null && baseRevisionId != null)),
+                        (type != "REPLAN" || (effectiveTarget != null && baseProject?.value != null)),
                 ) {
                     SelectableText(if (submitting) "作成中…" else "計画を作成")
                 }

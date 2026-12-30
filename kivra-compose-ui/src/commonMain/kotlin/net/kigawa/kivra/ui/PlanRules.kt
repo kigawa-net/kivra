@@ -132,6 +132,28 @@ fun planTypeLabel(type: String): String = when (type) {
     else -> type
 }
 
+/**
+ * REPLAN の基準の説明 (作成画面、docs/design/28-first-replan.md)。
+ * Revision を持たない Project は基準なしで再計画でき、適用で Revision 1 が作られる。
+ */
+fun replanBaseNote(currentRevisionId: String?): String =
+    if (currentRevisionId == null) {
+        "この Project はまだ Revision を持っていません。この Plan の適用で Revision 1 が作られます " +
+            "(Project の ID は変わりません。名前と説明は Revision の定義で置き換わります)。"
+    } else {
+        "基準 Revision: ${currentRevisionId.take(12)}…"
+    }
+
+/** REPLAN の対象と基準の説明 (Plan の概要・Apply タブ)。基準が無いのは Revision を持たない既存 Project の初回 Replan。 */
+fun replanTargetNote(targetProjectId: String?, baseProjectRevisionId: String?): String =
+    if (baseProjectRevisionId == null) {
+        "対象 Project ${targetProjectId ?: "—"} はまだ Revision を持っていません。適用で Revision 1 が作られます " +
+            "(Project の ID は変わりません)。適用に失敗しても既存の行は変わりません。"
+    } else {
+        "対象 Project ${targetProjectId ?: "—"} を、基準 Revision $baseProjectRevisionId から改変します。" +
+            "適用に失敗しても既存の Revision は変わりません。"
+    }
+
 fun plannerStatusLabel(status: String): String = when (status) {
     "ACTIVE" -> "参加中"
     "THINKING" -> "検討中"

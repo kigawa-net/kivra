@@ -37,6 +37,7 @@ import net.kigawa.kivra.db.DbPlanAuditStore
 import net.kigawa.kivra.db.DbPlanInvitationStore
 import net.kigawa.kivra.db.DbPlanJudgementStore
 import net.kigawa.kivra.db.DbPlannerMemoryStore
+import net.kigawa.kivra.db.ProjectRepository
 import net.kigawa.kivra.db.DbPlanRevisionStore
 import net.kigawa.kivra.db.DbPlanStore
 import net.kigawa.kivra.db.DbPlannerStore
@@ -205,6 +206,98 @@ class PlanRoutesTest {
                 "act-creator",
                 json.parseToJsonElement(appliedProject.bodyAsText()).jsonObject["parentActivityId"]!!.jsonPrimitive.content,
             )
+        }
+    }
+
+    @Test
+    fun `a project without a revision is replanned over REST and gets revision 1`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            // Plan を経ずに作られた既存 Project (Revision なし)。
+            val legacy = ProjectRepository(db.database, clock).create("Legacy", "既存")
+            val operator = PLAN_OPERATOR
+            fun replanBody(name: String, base: String? = null): String {
+                val baseJson = base?.let { ""","baseProjectRevisionId":"$it"""" } ?: ""
+                return """{"type":"REPLAN","createdBy":"act-creator","name":"$name","description":"",""" +
+                    """"targetProjectId":"${legacy.projectId}"$baseJson}"""
+            }
+            suspend fun replan(name: String, base: String? = null) = client.post("/api/plans") {
+                header("X-Auth-Request-Email", operator)
+                contentType(ContentType.Application.Json)
+                setBody(replanBody(name, base))
+            }
+            // 基準を省略した REPLAN は作れる。存在しない基準は 409 INVALID_TARGET。
+            val created = replan("再計画")
+            assertEquals(HttpStatusCode.Created, created.status)
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val badBase = replan("x", base = "no-such")
+            assertEquals(HttpStatusCode.Conflict, badBase.status)
+            assertEquals("INVALID_TARGET", json.parseToJsonElement(badBase.bodyAsText()).jsonObject["error"]!!.jsonPrimitive.content)
+
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", operator)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", operator)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerId = json.parseToJsonElement(
+                client.get("/api/plans/$planId/planners") { header("X-Auth-Request-Email", operator) }.bodyAsText(),
+            ).jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+            val revised = client.post("/api/plans/$planId/revisions") {
+                header("X-Auth-Request-Email", operator)
+                header("X-Acting-Activity", "act-backend")
+                contentType(ContentType.Application.Json)
+                setBody("""{"plannerId":"$plannerId","rationale":"初回","definition":{"name":"Legacy 改訂"}}""")
+            }
+            assertEquals(HttpStatusCode.Created, revised.status)
+            val revisionId = json.parseToJsonElement(revised.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/review") { header("X-Auth-Request-Email", operator) }.status,
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/finalize") {
+                    header("X-Auth-Request-Email", operator)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"revisionId":"$revisionId"}""")
+                }.status,
+            )
+            // REPLAN の適用は 200 (新規作成ではない)。
+            val applied = client.post("/api/plans/$planId/apply") { header("X-Auth-Request-Email", operator) }
+            assertEquals(HttpStatusCode.OK, applied.status)
+            val appliedJson = json.parseToJsonElement(applied.bodyAsText()).jsonObject
+            assertEquals(legacy.projectId, appliedJson["projectId"]!!.jsonPrimitive.content)
+            assertEquals("1", appliedJson["revision"]!!.jsonPrimitive.content)
+            assertEquals("false", appliedJson["created"]!!.jsonPrimitive.content)
+
+            val project = client.get("/api/plan-projects/${legacy.projectId}") {
+                header("X-Auth-Request-Email", operator)
+            }
+            assertEquals(HttpStatusCode.OK, project.status)
+            val projectJson = json.parseToJsonElement(project.bodyAsText()).jsonObject
+            assertEquals("ACTIVE", projectJson["status"]!!.jsonPrimitive.content)
+            assertEquals(appliedJson["projectRevisionId"], projectJson["currentRevisionId"])
+            val revisions = client.get("/api/plan-projects/${legacy.projectId}/revisions") {
+                header("X-Auth-Request-Email", operator)
+            }
+            val row = json.parseToJsonElement(revisions.bodyAsText()).jsonArray.single().jsonObject
+            assertEquals("1", row["revision"]!!.jsonPrimitive.content)
+            assertEquals("null", row["previousRevisionId"]!!.jsonPrimitive.content)
+            assertEquals("Legacy 改訂", row["definition"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+            // 既存 Project API 側の名前も置き換わる。
+            assertEquals("Legacy 改訂", ProjectRepository(db.database, clock).get(legacy.projectId)?.name)
+
+            // Revision を持ったら、基準を省いた REPLAN は 409 REVISION_MISMATCH。
+            val stale = replan("もう一度")
+            assertEquals(HttpStatusCode.Conflict, stale.status)
+            assertEquals("REVISION_MISMATCH", json.parseToJsonElement(stale.bodyAsText()).jsonObject["error"]!!.jsonPrimitive.content)
+            // 現在 Revision を基準にすれば作れる。
+            assertEquals(HttpStatusCode.Created, replan("2 回目", base = appliedJson["projectRevisionId"]!!.jsonPrimitive.content).status)
         }
     }
 

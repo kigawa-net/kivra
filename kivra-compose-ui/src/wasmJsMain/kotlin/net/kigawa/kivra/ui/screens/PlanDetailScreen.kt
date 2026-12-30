@@ -68,6 +68,7 @@ import net.kigawa.kivra.ui.planStatusNote
 import net.kigawa.kivra.ui.planTypeLabel
 import net.kigawa.kivra.ui.plannerStatusLabel
 import net.kigawa.kivra.ui.projectStatusLabel
+import net.kigawa.kivra.ui.replanTargetNote
 
 private val PLAN_TABS = listOf("概要", "Planners", "Invitations", "Discussion", "Proposal", "Decision", "History", "Apply")
 
@@ -479,7 +480,12 @@ private fun PlanOverviewTab(
         overviewRow("種別", planTypeLabel(plan.type))
         overviewRow("作成 Activity", plan.createdBy)
         plan.targetProjectId?.let { overviewRow("対象 Project", it) }
-        plan.baseProjectRevisionId?.let { overviewRow("基準 Revision", it) }
+        val baseRevisionId = plan.baseProjectRevisionId
+        when {
+            baseRevisionId != null -> overviewRow("基準 Revision", baseRevisionId)
+            // 基準が無い REPLAN は Revision を持たない既存 Project の初回 Replan (docs/design/28)。
+            plan.type == "REPLAN" -> overviewRow("基準 Revision", "なし (適用で Revision 1 を作る)")
+        }
         overviewRow("Active Revision", active?.let { "Revision ${it.revision} (${it.id.take(12)}…)" } ?: "未作成")
         overviewRow("Planner", planners?.let { "${it.count { p -> p.status != "LEFT" && p.status != "REMOVED" }} 人参加" } ?: "読み込み中")
         // 計画策定費用 (docs/design/25-plan-cost.md)。未取得は「読み込み中」、記録なしは「未記録」。
@@ -1185,8 +1191,7 @@ private fun PlanApplyTab(plan: ApiPlan, onNavigate: (Route) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             else -> SelectableText(
-                "対象 Project ${plan.targetProjectId ?: "—"} を、基準 Revision ${plan.baseProjectRevisionId ?: "—"} から改変します。" +
-                    "適用に失敗しても既存の Revision は変わりません。",
+                replanTargetNote(plan.targetProjectId, plan.baseProjectRevisionId),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -685,6 +685,7 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         name = "kivra_plan_create",
         description = "Create a plan (CREATED). Plan has no parent: created_by is the Activity that creates it (not an owner). " +
             "type=CREATE takes no target; type=REPLAN needs target_project_id and base_project_revision_id (the project's current revision). " +
+            "A project that has no revision yet (made outside a plan) is replanned without base_project_revision_id; applying creates its revision 1. " +
             "Returns the server-generated plan id.",
         inputSchema = objectSchema(
             "type" to buildJsonObject { put("type", "string") },

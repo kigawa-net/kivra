@@ -309,6 +309,11 @@ data class RecordPlannerCostRequest(
     val note: String = "",
 )
 
+/**
+ * Plan 作成の本文。CREATE は `targetProjectId` / `baseProjectRevisionId` を持たない。REPLAN は `targetProjectId` が必須で、
+ * `baseProjectRevisionId` は対象 Project の現在 Revision と一致する必要がある (不一致は 409 `REVISION_MISMATCH`)。
+ * Revision を持たない既存 Project は基準を省略でき、適用で Revision 1 が作られる (docs/design/28)。
+ */
 @Serializable
 data class CreatePlanRequest(
     val type: String,
@@ -681,6 +686,7 @@ internal fun Route.configurePlanRoutes(
     guard: PermissionGuard = offPermissionGuard(),
     operations: OperationContextService? = null,
 ) {
+    /** Plan 作成 (§5.1)。REPLAN の基準 Revision の一致はサーバで検査する (docs/design/20 §4.2、docs/design/28)。 */
     post("/api/plans") {
         if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_create", operations)) return@post
         val operation = call.operationContextOrLegacy()

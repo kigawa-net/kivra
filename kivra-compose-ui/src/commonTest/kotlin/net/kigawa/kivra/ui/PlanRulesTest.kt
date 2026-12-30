@@ -102,6 +102,19 @@ class PlanRulesTest {
     }
 
     @Test
+    fun replanNotesExplainAProjectWithoutARevision() {
+        // Revision を持たない Project は基準なしで再計画できる (docs/design/28)。エラー扱いにしない。
+        assertTrue(replanBaseNote(null).contains("Revision 1"), replanBaseNote(null))
+        assertEquals("基準 Revision: 01ABCDEFGHJK…", replanBaseNote("01ABCDEFGHJKMNPQRSTVWXYZ012345"))
+        assertTrue(replanTargetNote("p1", null).contains("Revision 1"), replanTargetNote("p1", null))
+        assertTrue(replanTargetNote("p1", null).contains("対象 Project p1"))
+        assertEquals(
+            "対象 Project p1 を、基準 Revision r1 から改変します。適用に失敗しても既存の Revision は変わりません。",
+            replanTargetNote("p1", "r1"),
+        )
+    }
+
+    @Test
     fun judgementRulesMatchTheServer() {
         // 判断は提案と同じ ACTIVE 系の Planner だけ (SUSPENDED / LEFT / REMOVED は不可)。
         for (status in listOf("ACTIVE", "THINKING", "WAITING")) assertTrue(canJudgeAsPlanner(status), status)

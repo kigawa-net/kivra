@@ -2,7 +2,7 @@
 
 - 対応: 全体設計仕様「Kivra Plan / Project 設計仕様」(2026-12-15) §1〜§21
 - 前提: `docs/design/18-activity-order-task-hierarchy.md` (Activity / Order / Task 階層) の実装
-- 状態: 実装済み (kivra-core のドメイン・Manager、V84、REST、テスト)。UI・MCP・Budget 連動・議論/提案の永続化は後続
+- 状態: 実装済み (core・V84〜V91・REST・MCP・UI・テスト)。残るのは §10 の未確定事項のみ (2026-12-31 時点)
 - 日付: 2026-12-18 (仕様は 2026-12-15)
 
 本書は、Plan を Activity / Project の階層から独立させ、確定した Plan だけが Project を
@@ -27,6 +27,7 @@
 | Project の親 Activity (確定 UI 仕様 2026-12-25) | `ProjectDefinition.parentActivityId` → 適用時に `projects.parent_activity_id` (V86) へ写す。存在しない Activity は `NOT_FOUND` で拒否。未指定は null | docs/design/19 §3.0 |
 | Project からの再計画 (確定 UI 仕様 2026-12-25) | UI は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 指定済みで開く。ドメイン/API は既存の REPLAN (`targetProjectId` + `baseProjectRevisionId`) のまま | docs/design/19 §3.0 |
 | Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
+| 既存 Project の初回 Replan | Revision を持たない Project は基準なしで REPLAN を作り、適用で Revision 1 を作る (ID・状態・作成時刻は不変) | 仕様 §10, §10.3、`docs/design/28-first-replan.md` |
 
 ## 2. Project の同一性 (既存 `projects` との統合)
 
@@ -47,8 +48,8 @@ Project の正本とし、V84 で列を追加する**。
 どちらの順でも挿入できないためである。Project と Revision は同じトランザクションで書き
 (`DbProjectStore.putWithRevision`)、Revision 側の FK が実在を保証する。
 
-既存 Project は Revision を持たないため、REPLAN の対象には選べない (`NO_BASE_REVISION`)。
-最初の REPLAN は Plan から作った Project、または何らかの Plan で Revision を得た Project に対して行う。
+既存 Project は Revision を持たない。2026-12-31 からは基準 Revision を省いた REPLAN で再計画でき、適用で Revision 1
+(`previous_revision_id = NULL`) が作られる (`docs/design/28-first-replan.md`)。それ以前は REPLAN の対象に選べなかった。
 
 ## 3. ドメインモデル
 
@@ -100,6 +101,10 @@ apply                           → Plan(APPLYING → APPLIED), Project(CREATED)
 `baseProjectRevisionId` は対象 Project の `currentRevisionId` と一致しなければならず、
 一致しなければ `REVISION_MISMATCH` で作成を拒否する (競合検知)。
 
+対象 Project が Revision を持たない (Plan を経ずに作られた既存行) ときは `baseProjectRevisionId` を省略して作る
+(2026-12-31、`docs/design/28-first-replan.md`)。基準「なし」が現在 Revision (なし) と一致することを、作成時・確定時・適用時の
+すべてで検査する。適用では Revision 1 を作り、Project の ID・状態・作成時刻は変えない。
+
 確定時 (`finalize`) にも基準 Revision を検査し、競合は評価の段階で知らせる (2026-12-19)。適用時にもう一度検査する。適用できた場合、Project の ID を維持したまま
 Revision を 1 つ追加し、`parentId`・`status`・Definition を更新する。以前の Revision は残す。
 
@@ -124,12 +129,12 @@ Revision の提案にだけ適用している)。確定と適用は別エンド�
 | 検証 | 実装 |
 |---|---|
 | Finalization | `finalize` で Active Revision との一致を検査。`apply` は確定済み (FINALIZED / APPLY_FAILED) の Plan だけを受け付ける |
-| Revision | REPLAN の base と現在 Revision の一致を、作成時と適用時の両方で検査 |
+| Revision | REPLAN の base (省略時は null) と現在 Revision の一致を、作成時・確定時・適用時で検査 (docs/design/28) |
 | Hierarchy | 親の存在を検査。自己・子孫を親にする変更は `checkProjectParent` が `CYCLIC_DEPENDENCY` で拒否 (提案時と適用時の両方) |
 | Idempotency | `project_revisions.source_plan_revision_id` の UNIQUE と `putWithRevision` の false で、同じ確定 Plan から Project を二重に作らない。再適用は既存を返す |
 | 失敗時 | 適用は Project と Revision を同一トランザクションで書く。失敗すると Plan は APPLY_FAILED、Project の Revision は変わらない |
 | Definition | 空の名前・長すぎる名前 (128) / 説明 (512)・空の requirement などを `validateProjectDefinition` で拒否 |
-| Permission / Budget | 未実装 (§11)。Planner の計画策定費用の Activity 予算からの消費は実装済み (docs/design/25-plan-cost.md) |
+| Permission / Budget | Permission は未実装、Project の独立予算・適用時の予算確保は未確定 (§10)。Planner の計画策定費用の Activity 予算からの消費は実装済み (docs/design/25-plan-cost.md) |
 | Audit | Plan / Project の監査ログ (V88、`docs/design/24-plan-audit.md`) を実装済み (2026-12-30)。生成・改変の理由・状態変更の理由・操作主体を `plan_audit_events` に追記専用で残す |
 
 ## 6. 永続化 (V84)
@@ -154,7 +159,7 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 
 | メソッド / パス | 内容 |
 |---|---|
-| `POST /api/plans` | Plan 作成 (`type`, `createdBy`, `name`, `description`, `targetProjectId`, `baseProjectRevisionId`) |
+| `POST /api/plans` | Plan 作成 (`type`, `createdBy`, `name`, `description`, `targetProjectId`, `baseProjectRevisionId`)。REPLAN の `baseProjectRevisionId` は Revision を持たない Project では省略可 (docs/design/28) |
 | `GET /api/plans?createdBy=` | Plan 一覧 |
 | `GET /api/plans/{id}` | Plan |
 | `POST /api/plans/{id}/invitations` | 招待 (`activityId`, 任意の `invitedByActivityId`。省略時は作成者) |
@@ -217,10 +222,11 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - Planner は Plan ごとに独立し、対応する Activity を持つ (§6)。
 - 計画段階では Project / Order / Task を作らない (§8)。Project の生成は `apply` だけ。
 - Project の親は Plan 内の Definition で決め、Plan 自身は親にならない (§9.1)。
-- 既存 Project への Replan と Revision の追加 (§10)。
+- 既存 Project への Replan と Revision の追加 (§10)。Revision を持たない既存 Project も、基準なしの REPLAN で
+  再計画できる (2026-12-31、`docs/design/28-first-replan.md`)。
 - Project の ID を維持し、Revision を追加する (§10.3)。
 - Plan への参加で Activity の権限・通信境界は変わらない (§12)。
-- Activity の Budget は Plan 間で複製しない (§13)。Planner の費用計上は未実装 (§11)。
+- Activity の Budget は Plan 間で複製しない (§13)。Planner の費用計上は Activity 予算からの消費として実装済み (docs/design/25)。
 
 ### 設計案として実装したもの
 
@@ -266,7 +272,8 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   (`selfdev_*`) は `projects.project_id` を共有するため、Plan が作った Project でもそのまま使える。
 - **複数 Replan の競合**: base revision の一致で 1 つだけ勝つ。敗者の Plan を自動で止める処理は無いが、
   **確定時 (`finalize`) に基準の一致を検査する**ので (2026-12-19)、古い基準のまま確定できず `REVIEWING` に残る
-  (§4.2)。適用時の `REVISION_MISMATCH` → `APPLY_FAILED` の検査も維持。
+  (§4.2)。適用時の `REVISION_MISMATCH` → `APPLY_FAILED` の検査も維持。Revision を持たない Project への基準なしの
+  REPLAN が 2 つある場合も同じ (先に適用した方だけが通る、docs/design/28)。
 - **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
 - **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
   出すかは未確定。

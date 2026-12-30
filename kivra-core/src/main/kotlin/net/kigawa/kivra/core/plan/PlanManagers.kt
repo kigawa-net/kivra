@@ -361,7 +361,8 @@ class PlanManager(
 
     /**
      * Plan の作成 (§5.1)。Plan は親を持たず、Activity / Project に所属しない。
-     * REPLAN は対象 Project の現在 Revision を基準として固定する。
+     * REPLAN は対象 Project の現在 Revision を基準として固定する。対象が Revision を持たない
+     * (Plan を経ていない既存行) ときは基準を省略でき、適用で Revision 1 を作る (docs/design/28)。
      */
     fun createPlan(
         createdBy: ActivityId,
@@ -380,13 +381,15 @@ class PlanManager(
             }
             PlanType.REPLAN -> {
                 val target = targetProjectId ?: return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
-                if (baseProjectRevisionId == null) return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
                 val project = projects.get(target) ?: return PlanCreationResult.Refused(Refusal.NOT_FOUND)
-                val base = projects.revision(baseProjectRevisionId) ?: return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
-                if (base.projectId != target) return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
-                if (project.currentRevisionId != baseProjectRevisionId) {
-                    return PlanCreationResult.Refused(Refusal.REVISION_MISMATCH)
+                if (baseProjectRevisionId != null) {
+                    val base = projects.revision(baseProjectRevisionId) ?: return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
+                    if (base.projectId != target) return PlanCreationResult.Refused(Refusal.INVALID_TARGET)
                 }
+                // 基準 (省略時は null) は対象 Project の現在 Revision と一致する必要がある。
+                // 両方 null は Revision を持たない既存 Project の初回 Replan。
+                val baseCheck = checkReplanBase(type, baseProjectRevisionId, project.currentRevisionId)
+                if (baseCheck is Decision.Refused) return PlanCreationResult.Refused(baseCheck.reason)
             }
         }
         val now = clock.instant()
@@ -665,6 +668,7 @@ class PlanManager(
      * - CREATE: Project を新規作成し、Revision 1 を書く。
      * - REPLAN: 基準 Revision が現在 Revision と一致するときだけ Revision を追加し、
      *   親・状態を更新する。失敗した場合は既存 Project の Revision を維持する。
+     *   Revision を持たない既存 Project への初回 Replan は Revision 1 を作る (Project の ID・状態は変えない)。
      * - 同じ Plan Revision の再適用は既存の Project Revision を返す (Idempotency)。
      */
     fun apply(planId: PlanId, actorActivityId: String? = null): PlanApplyResult {
@@ -768,7 +772,9 @@ class PlanManager(
                 if (baseCheck is Decision.Refused) return Prepared.Failed(baseCheck.reason)
                 val parentCheck = checkProjectParent(targetId, definition.parentProjectId, projects::get)
                 if (parentCheck is Decision.Refused) return Prepared.Failed(parentCheck.reason)
-                val previousId = current.currentRevisionId ?: return Prepared.Failed(Refusal.NO_BASE_REVISION)
+                // Revision を持たない既存 Project の初回 Replan は previousRevisionId = null の Revision 1 を作る
+                // (checkReplanBase を通っているので、plan.baseProjectRevisionId と currentRevisionId は同じ値か両方 null)。
+                val previousId = current.currentRevisionId
                 val nextNo = (projects.revisionsOf(targetId).maxOfOrNull { it.revision } ?: 0L) + 1
                 val projectRevision = ProjectRevision(
                     id = ProjectRevisionId(newProjectRevisionId()),

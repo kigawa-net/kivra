@@ -44,6 +44,8 @@ import net.kigawa.kivra.ui.displayTime
 import net.kigawa.kivra.ui.displayUtcTime
 import net.kigawa.kivra.ui.prReviewText
 import net.kigawa.kivra.ui.pullRequestText
+import net.kigawa.kivra.ui.autoMergeReasonText
+import net.kigawa.kivra.ui.autoMergeReasonsText
 import net.kigawa.kivra.ui.runActionText
 import net.kigawa.kivra.ui.runKindText
 import net.kigawa.kivra.ui.runReasonText
@@ -295,7 +297,9 @@ private fun PullRequestSection(run: ApiRun) {
 @Composable
 private fun EventLine(event: ApiRunEvent) {
     val transition = event.toState?.let { " → $it" } ?: ""
-    val reason = runReasonText(event.reasonCode).takeIf { it.isNotEmpty() }?.let { "（$it）" } ?: ""
+    // 自動マージの判定の reasonCode は判定の理由なので、状態遷移の理由とは別の表で訳す。
+    val reasonLabel = if (event.action == AUTO_MERGE_JUDGED_ACTION) autoMergeReasonText(event.reasonCode) else runReasonText(event.reasonCode)
+    val reason = reasonLabel.takeIf { it.isNotEmpty() }?.let { "（$it）" } ?: ""
     SelectableText(
         text = "${displayTime(event.occurredAt)}  ${runActionText(event.action)}$transition$reason  [${runResultText(event.result)}]",
         style = MaterialTheme.typography.bodySmall,
@@ -303,12 +307,13 @@ private fun EventLine(event: ApiRunEvent) {
     )
 }
 
-/** まとめた自動マージの判定の 1 行。件数・結果の内訳・期間を出す。 */
+/** まとめた自動マージの判定の 1 行。件数・結果の内訳・主な理由・期間を出す。 */
 @Composable
 private fun AutoMergeJudgementLine(entry: RunTimelineEntry.AutoMergeJudgements) {
     val results = entry.results.joinToString("・") { (code, count) -> "${runResultText(code)} $count 回" }
+    val reasons = autoMergeReasonsText(entry.reasons).takeIf { it.isNotEmpty() }?.let { "、理由: $it" } ?: ""
     SelectableText(
-        text = "${displayTime(entry.lastAt)}  ${runActionText(AUTO_MERGE_JUDGED_ACTION)} ${entry.count} 回（$results、${displayTime(entry.firstAt)} から）",
+        text = "${displayTime(entry.lastAt)}  ${runActionText(AUTO_MERGE_JUDGED_ACTION)} ${entry.count} 回（$results$reasons、${displayTime(entry.firstAt)} から）",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(vertical = 2.dp),
     )

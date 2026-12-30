@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.core.RunId
+import net.kigawa.kivra.db.AuditEntry
 import net.kigawa.kivra.db.AuditRepository
 import net.kigawa.kivra.db.DevelopmentRunsTable
 import net.kigawa.kivra.db.SelfDevOperatorRepository
@@ -285,6 +286,46 @@ class RunViewRoutesTest {
             assertEquals(listOf("RUN_CREATED", "RUN_RELEASED"), actions)
             // The release is an audit event of its own; its free-text reason is not read out, so no code is shown for it.
             assertIs<JsonNull>(obj["events"]!!.jsonArray[1].jsonObject["toState"])
+        }
+    }
+
+    @Test
+    fun `an automatic merge judgement shows its fixed reason code, never the actor or extra payload`() = TestDb().use { db ->
+        testApplication {
+            setUp(db, enabledSettings())
+            val runId = db.selfDev("alice", "k1")
+            transaction(db.database) {
+                AuditRepository().append(this, RunId(runId), AuditEntry(
+                    actor = "SECRET-ACTOR-MARKER",
+                    action = "AUTO_MERGE_JUDGED",
+                    result = "REFUSE",
+                    payload = """{"prNumber":7,"reason":"NOT_AUTO_APPROVED","note":"SECRET-NOTE-MARKER"}""",
+                ))
+                AuditRepository().append(this, RunId(runId), AuditEntry(
+                    actor = "SECRET-ACTOR-MARKER",
+                    action = "AUTO_MERGE_JUDGED",
+                    result = "ELIGIBLE",
+                    payload = """{"prNumber":7}""",
+                ))
+                AuditRepository().append(this, RunId(runId), AuditEntry(
+                    actor = "SECRET-ACTOR-MARKER",
+                    action = "AUTO_MERGE_JUDGED",
+                    result = "HOLD",
+                    payload = """{"prNumber":7,"reason":"free text reason"}""",
+                ))
+            }
+            val text = read("/api/runs/$runId", "alice").bodyAsText()
+            assertFalse("SECRET-ACTOR-MARKER" in text)
+            assertFalse("SECRET-NOTE-MARKER" in text)
+            val judged = Json.parseToJsonElement(text).jsonObject.getValue("events").jsonArray
+                .map { it.jsonObject }
+                .filter { it["action"]!!.jsonPrimitive.content == "AUTO_MERGE_JUDGED" }
+            assertEquals(3, judged.size)
+            assertEquals("NOT_AUTO_APPROVED", judged[0]["reasonCode"]!!.jsonPrimitive.content)
+            assertIs<JsonNull>(judged[0]["toState"])
+            // A judgement without a reason and one with a value that is not a fixed code carry no reason code.
+            assertIs<JsonNull>(judged[1]["reasonCode"])
+            assertIs<JsonNull>(judged[2]["reasonCode"])
         }
     }
 

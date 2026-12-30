@@ -215,7 +215,7 @@ data class AuditTrailEntry(
     val result: String,
     /** The state a RUN_TRANSITION moved the run to (a fixed code), else null. */
     val toState: String?,
-    /** The fixed reason code of a RUN_TRANSITION, else null. Never free text. */
+    /** The fixed reason code of a RUN_TRANSITION, or the judgement reason of an AUTO_MERGE_JUDGED, else null. Never free text. */
     val reasonCode: String?,
 )
 
@@ -584,7 +584,8 @@ class DevelopmentRunRepository(
 
     /**
      * The audit events of one run, oldest first. Only the time, the action, the result and the fixed codes of a state
-     * transition are returned. The actor and the free-text payload (for example an operator's release reason) are never read out.
+     * transition or an automatic-merge judgement are returned. The actor and the free-text payload (for example an
+     * operator's release reason) are never read out.
      */
     fun auditTrail(runId: RunId, limit: Int = 100): List<AuditTrailEntry> = transaction(database) {
         AuditEventsTable.selectAll()
@@ -593,7 +594,7 @@ class DevelopmentRunRepository(
             .limit(limit)
             .map { row ->
                 val action = row[AuditEventsTable.action]
-                val codes = if (action == "RUN_TRANSITION") transitionCodes(row[AuditEventsTable.payload]) else TransitionCodes(null, null)
+                val codes = eventCodes(action, row[AuditEventsTable.payload])
                 AuditTrailEntry(
                     seq = row[AuditEventsTable.seq],
                     occurredAt = row[AuditEventsTable.occurredAt],
@@ -638,7 +639,7 @@ class DevelopmentRunRepository(
             .limit(limit)
             .map { row ->
                 val action = row[AuditEventsTable.action]
-                val codes = if (action == "RUN_TRANSITION") transitionCodes(row[AuditEventsTable.payload]) else TransitionCodes(null, null)
+                val codes = eventCodes(action, row[AuditEventsTable.payload])
                 ProjectActivityEntry(
                     runId = row[DevelopmentRunsTable.runId],
                     occurredAt = row[AuditEventsTable.occurredAt],
@@ -655,14 +656,21 @@ class DevelopmentRunRepository(
         return if (principal == null) inProject else inProject and (DevelopmentRunsTable.principal eq principal)
     }
 
-    private data class TransitionCodes(val toState: String?, val reasonCode: String?)
+    private data class EventCodes(val toState: String?, val reasonCode: String?)
 
-    /** Only the fixed state and reason codes of a transition payload are kept. Anything else (or a malformed payload) is dropped. */
-    private fun transitionCodes(payload: String?): TransitionCodes {
-        if (payload == null) return TransitionCodes(null, null)
-        val obj = try { Json.parseToJsonElement(payload).jsonObject } catch (_: Exception) { return TransitionCodes(null, null) }
+    /**
+     * Only the fixed codes of a payload are kept: the state and reason of a state transition, and the judgement reason
+     * (`reason`) of an automatic-merge judgement. Anything else (or a malformed payload) is dropped.
+     */
+    private fun eventCodes(action: String, payload: String?): EventCodes {
+        if (payload == null) return EventCodes(null, null)
+        val obj = try { Json.parseToJsonElement(payload).jsonObject } catch (_: Exception) { return EventCodes(null, null) }
         fun code(key: String): String? = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { CODE_SHAPE.matches(it) }
-        return TransitionCodes(code("to"), code("reasonCode"))
+        return when (action) {
+            "RUN_TRANSITION" -> EventCodes(code("to"), code("reasonCode"))
+            "AUTO_MERGE_JUDGED" -> EventCodes(null, code("reason"))
+            else -> EventCodes(null, null)
+        }
     }
 
     /**

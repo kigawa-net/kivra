@@ -300,6 +300,9 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   403 `forbidden_scope`。`/api/plan-projects/{id}` 系も通常モードでは選択中 User Activity の Project 集合に従う (範囲外は 403)。
   通常モードの Project 集合は、部分木の Activity の `Activity.projectId` と、部分木の Activity を `parentActivityId` に持つ
   Plan 由来 Project の和 (特権 / LEGACY は全対象)。
+- (2026-12-31 追補) 既存 Project は V92 で Root Activity 直下へ一括移行した (`parent_activity_id` の backfill、
+  無い場合は `v92-proj-<projectId>` の SYSTEM Activity 補完)。通常モードの Project 集合は「部分木内の親 Activity」に加えて
+  「Root 直下」を共有範囲として含む。Plan で作る Project の `parentActivityId` 未指定は null のまま (自動的に Root にはしない)。
 - (2026-12-29 追補) 通常モードの Revision 追加と apply は、Plan の `targetProjectId` と Definition の
   `parentActivityId` / `parentProjectId` が選択中 User Activity の scope 内であることを検査し、範囲外は 403 `forbidden_scope`。
   特権モードで範囲外の親を持つ Revision を作成してあっても、通常モードでは apply できない。

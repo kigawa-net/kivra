@@ -270,6 +270,14 @@ data class ApiOperationMemberCandidate(
     val self: Boolean = false,
 )
 
+/** Keycloak ユーザー検索の候補 1 件 (`GET /api/operation-context/keycloak-users?query=`)。owner key / email は返らない。 */
+@Serializable
+data class ApiKeycloakUserCandidate(
+    val sub: String,
+    val displayName: String,
+    val username: String? = null,
+)
+
 /** 特権モード開始の応答。トークンはこの応答でのみ返る。 */
 @Serializable
 data class ApiPrivilegedGrant(

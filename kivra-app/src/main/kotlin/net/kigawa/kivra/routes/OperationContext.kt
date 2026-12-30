@@ -211,8 +211,9 @@ class OperationContextService(
 
     /**
      * 通常モードで見える Project。選択中 User Activity の部分木に属する Activity の `projectId` と、
-     * その部分木の Activity を親に持つ Plan 由来 Project (`parentActivityId`) の和。
-     * 特権 / LEGACY は null (全対象)。通常モードで 1 つも無ければ空集合。
+     * その部分木の Activity または Root Activity を親に持つ Project (`parentActivityId`) の和。
+     * Root 直下は既存 Project の移行先および共有 Project の置き場。特権 / LEGACY は null (全対象)。
+     * 通常モードで 1 つも無ければ空集合。
      */
     internal fun visibleProjectIds(context: OperationContext): Set<String>? {
         if (context.isPrivileged) return null
@@ -221,9 +222,12 @@ class OperationContextService(
         activities.all().forEach { activity ->
             if (activity.id in ids) activity.projectId?.let { result.add(it) }
         }
+        // Root 直下の Project は移行済みの既存 Project と Root に紐づく共有 Project。Root は選択中の User Activity の
+        // 祖先であり部分木には入らないため、parentActivityId == Root を別に共有範囲として扱う。
+        val rootId = activities.findRoot()?.id
         planProjects?.all()?.forEach { project ->
             val parentActivity = project.parentActivityId
-            if (parentActivity != null && parentActivity in ids) result.add(project.id.value)
+            if (parentActivity != null && (parentActivity in ids || parentActivity == rootId)) result.add(project.id.value)
         }
         return result
     }

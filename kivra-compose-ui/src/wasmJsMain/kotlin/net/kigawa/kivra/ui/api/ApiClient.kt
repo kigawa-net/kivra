@@ -1524,6 +1524,29 @@ private class HierarchyCreateTaskBody(
     suspend fun getPlanRevisions(planId: String): List<ApiPlanRevision> =
         getJson("/api/plans/${percentEncode(planId)}/revisions")
 
+    /** Revision への Planner の判断 (docs/design/27)。`GET /api/plans/{id}/revisions/{revisionId}/judgements`。 */
+    suspend fun getPlanJudgements(planId: String, revisionId: String): ApiPlanJudgements =
+        getJson("/api/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}/judgements")
+
+    /**
+     * Planner の判断 (賛同・反対) を Revision に記録する。`POST .../revisions/{revisionId}/judgements` (201)。
+     * 書き込みはその Planner の本人操作なので [actingActivityId] を送る (docs/design/23)。
+     */
+    suspend fun judgePlanRevision(
+        planId: String,
+        revisionId: String,
+        plannerId: String,
+        verdict: String,
+        comment: String = "",
+        actingActivityId: String? = null,
+    ): ApiPlanJudgement = replyJson.decodeFromString(
+        postWriteText(
+            "/api/plans/${percentEncode(planId)}/revisions/${percentEncode(revisionId)}/judgements",
+            JudgePlanRevisionBody(plannerId, verdict, comment),
+            actingActivityId,
+        ),
+    )
+
     /** Planner のコンテキスト (docs/design/26)。`GET /api/plans/{id}/planners/{plannerId}/context`。 */
     suspend fun getPlanPlannerContext(planId: String, plannerId: String): ApiPlanPlannerContext =
         getJson("/api/plans/${percentEncode(planId)}/planners/${percentEncode(plannerId)}/context")
@@ -1811,6 +1834,10 @@ private class CreatePlanBody(
 
 /** 確定の本文 (server `FinalizePlanRequest`)。Active Revision の id。 */
 @Serializable private class FinalizePlanBody(val revisionId: String)
+
+/** 判断の記録の本文 (server `JudgePlanRevisionRequest`、docs/design/27)。 */
+@Serializable
+private class JudgePlanRevisionBody(val plannerId: String, val verdict: String, val comment: String = "")
 
 /** 作業メモの追加の本文 (server `SavePlannerMemoryRequest`、docs/design/26)。 */
 @Serializable private class SavePlanMemoryBody(val content: String)

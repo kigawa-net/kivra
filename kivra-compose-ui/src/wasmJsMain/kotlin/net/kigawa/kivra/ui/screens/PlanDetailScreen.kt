@@ -45,6 +45,7 @@ import net.kigawa.kivra.ui.api.ApiPlanCosts
 import net.kigawa.kivra.ui.api.ApiPlanCostTotal
 import net.kigawa.kivra.ui.api.ApiPlanDefinition
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
+import net.kigawa.kivra.ui.api.ApiPlanJudgements
 import net.kigawa.kivra.ui.api.ApiPlanMessage
 import net.kigawa.kivra.ui.api.ApiPlanPlanner
 import net.kigawa.kivra.ui.api.ApiPlanPlannerContext
@@ -53,10 +54,12 @@ import net.kigawa.kivra.ui.api.ApiPlanProjectRevision
 import net.kigawa.kivra.ui.api.ApiPlanRevision
 import net.kigawa.kivra.ui.canDiscuss
 import net.kigawa.kivra.ui.canInvitePlan
+import net.kigawa.kivra.ui.canJudgeAsPlanner
 import net.kigawa.kivra.ui.canSpeakInDiscussion
 import net.kigawa.kivra.ui.canProposeRevision
 import net.kigawa.kivra.ui.formatPlanCostTotals
 import net.kigawa.kivra.ui.invitationStatusLabel
+import net.kigawa.kivra.ui.judgementVerdictLabel
 import net.kigawa.kivra.ui.planActionLabel
 import net.kigawa.kivra.ui.planAuditActionLabel
 import net.kigawa.kivra.ui.planActions
@@ -316,7 +319,26 @@ fun PlanDetailScreen(planId: String, onNavigate: (Route) -> Unit) {
                         }
                     },
                 )
-                "Decision" -> PlanReviewTab(plan = p, revisions = revisions.value)
+                "Decision" -> PlanReviewTab(
+                    plan = p,
+                    revisions = revisions.value,
+                    planners = planners.value,
+                    canManage = canManage,
+                    canActAs = ::canActAs,
+                    reloadKey = reload,
+                    onJudge = { revisionId, plannerId, verdict, comment ->
+                        write("判断の記録") {
+                            ApiClient.judgePlanRevision(
+                                planId,
+                                revisionId,
+                                plannerId,
+                                verdict,
+                                comment,
+                                activityOfPlanner[plannerId],
+                            )
+                        }
+                    },
+                )
                 "History" -> PlanHistoryTab(plan = p, revisions = revisions, audit = audit, onNavigate = onNavigate)
                 "Apply" -> PlanApplyTab(plan = p, onNavigate = onNavigate)
             }
@@ -944,20 +966,104 @@ private fun PlanRevisionsTab(
 
 /** Review: Active Revision の内容 (§8)。ここで見て、確定する。 */
 @Composable
-private fun PlanReviewTab(plan: ApiPlan, revisions: List<ApiPlanRevision>?) {
+private fun PlanReviewTab(
+    plan: ApiPlan,
+    revisions: List<ApiPlanRevision>?,
+    planners: List<ApiPlanPlanner>?,
+    canManage: Boolean,
+    canActAs: (String?) -> Boolean,
+    reloadKey: Int,
+    onJudge: (revisionId: String, plannerId: String, verdict: String, comment: String) -> Unit,
+) {
     val active = revisions?.firstOrNull { it.id == plan.activeRevisionId }
     if (active == null) {
         SelectableText(
-            "Active Revision がありません。Revisions タブから提案してください。",
+            "Active Revision がありません。Proposal タブから提案してください。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else {
+        // Active Revision への Planner の判断 (docs/design/27)。賛同・反対の集計と履歴。確定条件には影響しない記録。
+        val judgements = rememberLoad<ApiPlanJudgements>(plan.id to active.id to reloadKey) {
+            ApiClient.getPlanJudgements(plan.id, active.id)
+        }
+        val activityOf: (String) -> String = { plannerId ->
+            planners?.firstOrNull { it.id == plannerId }?.activityId ?: plannerId
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SelectableText("Revision ${active.revision} をレビュー中", style = MaterialTheme.typography.titleMedium)
             DefinitionView(active.definition)
             if (active.rationale.isNotBlank()) {
                 SelectableText("根拠: ${active.rationale}", style = MaterialTheme.typography.bodySmall)
+            }
+            SelectableText(
+                "Planner の判断 (賛同・反対)",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            LoadedView(judgements) { data ->
+                val summary = data.summary
+                SelectableText(
+                    "賛同 ${summary.approved.size} · 反対 ${summary.rejected.size} · 未判断 ${summary.pending.size}" +
+                        " (確定の条件には影響しない記録です)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                data.judgements.groupBy { it.plannerId }.forEach { (plannerId, rows) ->
+                    val latest = rows.last()
+                    val note = latest.comment.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                    SelectableText(
+                        "${activityOf(plannerId)}: ${judgementVerdictLabel(latest.verdict)}$note",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            // 判断の記録フォーム。判断は提案と同じ状態の Planner の本人操作 (docs/design/23)。
+            val eligible = planners?.filter { canJudgeAsPlanner(it.status) } ?: emptyList()
+            if (canManage && canProposeRevision(plan.status) && eligible.isNotEmpty()) {
+                val ids = eligible.map { it.id }
+                var pickedRaw by remember(plan.id, active.id) { mutableStateOf("") }
+                val picked = pickedRaw.takeIf { it in ids } ?: ids.first()
+                val pickedPlanner = eligible.first { it.id == picked }
+                var approve by remember(plan.id, active.id) { mutableStateOf(true) }
+                var comment by remember(plan.id, active.id) { mutableStateOf("") }
+                OptionPicker(
+                    label = "判断する Planner",
+                    options = eligible.map { it.id to it.activityId },
+                    selected = picked,
+                    onSelect = { pickedRaw = it ?: picked },
+                    enabled = true,
+                )
+                OptionPicker(
+                    label = "判断",
+                    options = listOf("approve" to "賛同", "reject" to "反対"),
+                    selected = if (approve) "approve" else "reject",
+                    onSelect = { approve = it != "reject" },
+                    enabled = true,
+                )
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it.take(2000) },
+                    label = { SelectableText("コメント (任意・2000 文字まで)") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    minLines = 2,
+                )
+                val allowed = canActAs(pickedPlanner.activityId)
+                Button(
+                    onClick = {
+                        onJudge(active.id, picked, if (approve) "APPROVE" else "REJECT", comment.trim())
+                        comment = ""
+                    },
+                    enabled = allowed,
+                    modifier = Modifier.padding(top = 4.dp),
+                ) { SelectableText("判断を記録") }
+                if (!allowed) {
+                    SelectableText(
+                        "判断は ${pickedPlanner.activityId} として行います (ヘッダの「操作:」で切り替え)。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

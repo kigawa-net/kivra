@@ -18,15 +18,22 @@ import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.core.hierarchy.Refusal
+import net.kigawa.kivra.core.plan.JudgementSummary
+import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanApplyResult
+import net.kigawa.kivra.core.plan.PlanAuditEvent
+import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanCreationResult
 import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
 import net.kigawa.kivra.core.plan.PlanInvitationId
+import net.kigawa.kivra.core.plan.PlanJudgement
+import net.kigawa.kivra.core.plan.PlanJudgementResult
 import net.kigawa.kivra.core.plan.PlanManager
+import net.kigawa.kivra.core.plan.PlanMemoryResult
 import net.kigawa.kivra.core.plan.PlanMessage
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
@@ -34,18 +41,15 @@ import net.kigawa.kivra.core.plan.PlanRevisionResult
 import net.kigawa.kivra.core.plan.PlanStatus
 import net.kigawa.kivra.core.plan.PlanType
 import net.kigawa.kivra.core.plan.Planner
+import net.kigawa.kivra.core.plan.PlannerContext
+import net.kigawa.kivra.core.plan.PlannerCost
 import net.kigawa.kivra.core.plan.PlannerId
+import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.Project
 import net.kigawa.kivra.core.plan.ProjectDefinition
 import net.kigawa.kivra.core.plan.ProjectId
 import net.kigawa.kivra.core.plan.ProjectRevision
 import net.kigawa.kivra.core.plan.ProjectRevisionId
-import net.kigawa.kivra.core.plan.PlanAuditEvent
-import net.kigawa.kivra.core.plan.PlanCostResult
-import net.kigawa.kivra.core.plan.PlanMemoryResult
-import net.kigawa.kivra.core.plan.PlannerContext
-import net.kigawa.kivra.core.plan.PlannerCost
-import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.ProjectStatus
 import net.kigawa.kivra.core.plan.ProjectStore
 import net.kigawa.kivra.core.plan.Requirement
@@ -200,6 +204,41 @@ data class PlanAuditEventJson(
     /** 通常モードの操作主体 (User Activity)。特権モード・LEGACY は null。 */
     val actorActivityId: String? = null,
     val occurredAt: String,
+)
+
+/** Planner の判断 1 件 (docs/design/27-plan-judgement.md)。verdict は APPROVE / REJECT。 */
+@Serializable
+data class PlanJudgementJson(
+    val id: String,
+    val planId: String,
+    val revisionId: String,
+    val plannerId: String,
+    val verdict: String,
+    val comment: String,
+    val createdAt: String,
+)
+
+/** Revision への判断の集計。判断できる状態の Planner ごとの最新の判断で数える。 */
+@Serializable
+data class PlanJudgementSummaryJson(
+    val revisionId: String,
+    val approved: List<String> = emptyList(),
+    val rejected: List<String> = emptyList(),
+    val pending: List<String> = emptyList(),
+)
+
+@Serializable
+data class PlanJudgementsJson(
+    val summary: PlanJudgementSummaryJson,
+    val judgements: List<PlanJudgementJson> = emptyList(),
+)
+
+/** 判断の記録の本文 (server `JudgePlanRevisionRequest`)。comment は任意。 */
+@Serializable
+data class JudgePlanRevisionRequest(
+    val plannerId: String,
+    val verdict: String,
+    val comment: String = "",
 )
 
 /** Planner の作業メモ 1 件 (docs/design/26-plan-context-memory.md)。 */
@@ -428,6 +467,23 @@ private fun ProjectRevision.toJson(): PlanProjectRevisionJson = PlanProjectRevis
     revision = revision,
     definition = definition.toJson(),
     createdAt = createdAt.toString(),
+)
+
+private fun PlanJudgement.toJson(): PlanJudgementJson = PlanJudgementJson(
+    id = id.value,
+    planId = planId.value,
+    revisionId = revisionId.value,
+    plannerId = plannerId.value,
+    verdict = verdict.name,
+    comment = comment,
+    createdAt = createdAt.toString(),
+)
+
+private fun JudgementSummary.toJson(): PlanJudgementSummaryJson = PlanJudgementSummaryJson(
+    revisionId = revisionId.value,
+    approved = approved.map { it.value },
+    rejected = rejected.map { it.value },
+    pending = pending.map { it.value },
 )
 
 private fun PlannerMemory.toJson(): PlannerMemoryJson = PlannerMemoryJson(
@@ -1121,6 +1177,73 @@ internal fun Route.configurePlanRoutes(
         }
         if (!call.planScopeAllows(operation, plans, plan)) return@get
         call.respond(plans.revisionsOf(planId).map { it.toJson() })
+    }
+
+    /** Revision への Planner の判断 (docs/design/27-plan-judgement.md)。集計と履歴を返す。 */
+    get("/api/plans/{id}/revisions/{revisionId}/judgements") {
+        if (!call.authorized(identity, guard, Permission.READ, "plan_judgements", operations)) return@get
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@get
+        val revisionId = PlanRevisionId(call.pathParam("revisionId").orEmpty())
+        if (plans.revisionsOf(planId).none { it.id == revisionId }) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@get
+        }
+        call.respond(
+            PlanJudgementsJson(
+                summary = plans.judgementSummary(planId, revisionId).toJson(),
+                judgements = plans.judgementsOf(planId, revisionId).map { it.toJson() },
+            ),
+        )
+    }
+
+    /**
+     * Planner の判断を Revision に記録する (docs/design/27)。書き込みはその Planner の本人操作 (docs/design/23)。
+     * 一時停止中・確定後の Plan、提案できない状態の Planner は拒否する。
+     */
+    post("/api/plans/{id}/revisions/{revisionId}/judgements") {
+        if (!call.authorized(identity, guard, Permission.ORDER_MANAGE, "plan_judge", operations)) return@post
+        val operation = call.operationContextOrLegacy()
+        val planId = call.planId()
+        val plan = plans.get(planId)
+        if (plan == null) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        if (!call.planScopeAllows(operation, plans, plan)) return@post
+        val revisionId = PlanRevisionId(call.pathParam("revisionId").orEmpty())
+        if (plans.revisionsOf(planId).none { it.id == revisionId }) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val body = runCatching { call.receive<JudgePlanRevisionRequest>() }.getOrNull()
+        if (body == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("invalid body"))
+            return@post
+        }
+        val plannerId = runCatching { PlannerId(body.plannerId) }.getOrNull()
+        val planner = plannerId?.let { plans.planner(it) }
+        if (planner == null || planner.planId != planId) {
+            call.respond(HttpStatusCode.NotFound, PlanApiError(Refusal.NOT_FOUND.name))
+            return@post
+        }
+        val verdict = runCatching { JudgementVerdict.valueOf(body.verdict.uppercase()) }.getOrNull()
+        if (verdict == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown verdict"))
+            return@post
+        }
+        // 判断はその Planner の意思 (docs/design/23)。
+        if (!call.checkPlanActing(operation, planner.activityId.value)) return@post
+        when (val result = plans.judge(planId, revisionId, planner.id, verdict, body.comment)) {
+            is PlanJudgementResult.Created -> call.respond(HttpStatusCode.Created, result.judgement.toJson())
+            is PlanJudgementResult.Refused -> call.refuse(result.reason)
+        }
     }
 
     post("/api/plans/{id}/review") {

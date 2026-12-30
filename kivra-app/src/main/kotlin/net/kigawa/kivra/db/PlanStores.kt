@@ -12,12 +12,16 @@ import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.hierarchy.HierarchyChangeHub
 import net.kigawa.kivra.core.plan.InvitationStatus
+import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanAuditAction
 import net.kigawa.kivra.core.plan.PlanCostId
 import net.kigawa.kivra.core.plan.PlanCostStore
+import net.kigawa.kivra.core.plan.PlanJudgement
+import net.kigawa.kivra.core.plan.PlanJudgementId
+import net.kigawa.kivra.core.plan.PlanJudgementStore
 import net.kigawa.kivra.core.plan.PlannerCost
 import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.PlannerMemoryId
@@ -28,11 +32,11 @@ import net.kigawa.kivra.core.plan.PlanAuditEventId
 import net.kigawa.kivra.core.plan.PlanAuditStore
 import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
+import net.kigawa.kivra.core.plan.PlanInvitationId
+import net.kigawa.kivra.core.plan.PlanInvitationStore
 import net.kigawa.kivra.core.plan.PlanMessage
 import net.kigawa.kivra.core.plan.PlanMessageId
 import net.kigawa.kivra.core.plan.PlanMessageStore
-import net.kigawa.kivra.core.plan.PlanInvitationId
-import net.kigawa.kivra.core.plan.PlanInvitationStore
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
 import net.kigawa.kivra.core.plan.PlanRevisionStore
@@ -440,6 +444,48 @@ private fun ResultRow.toPlannerMemory(): PlannerMemory = PlannerMemory(
     content = this[PlannerMemoriesTable.content],
     createdAt = this[PlannerMemoriesTable.createdAt].toInstantUtc(),
 )
+
+private fun ResultRow.toPlanJudgement(): PlanJudgement = PlanJudgement(
+    id = PlanJudgementId(this[PlanJudgementsTable.id]),
+    planId = PlanId(this[PlanJudgementsTable.planId]),
+    revisionId = PlanRevisionId(this[PlanJudgementsTable.revisionId]),
+    plannerId = PlannerId(this[PlanJudgementsTable.plannerId]),
+    verdict = JudgementVerdict.valueOf(this[PlanJudgementsTable.verdict]),
+    comment = this[PlanJudgementsTable.comment],
+    createdAt = this[PlanJudgementsTable.createdAt].toInstantUtc(),
+)
+
+/** Planner の判断の DB Store (V91)。追記専用で、書き換え・削除は実装しない (docs/design/27-plan-judgement.md)。 */
+class DbPlanJudgementStore(private val database: Database) : PlanJudgementStore {
+    override fun ofRevision(planId: PlanId, revisionId: PlanRevisionId): List<PlanJudgement> = transaction(database) {
+        PlanJudgementsTable.selectAll().where {
+            (PlanJudgementsTable.planId eq planId.value) and (PlanJudgementsTable.revisionId eq revisionId.value)
+        }.orderBy(
+            PlanJudgementsTable.createdAt to SortOrder.ASC,
+            PlanJudgementsTable.id to SortOrder.ASC,
+        ).map { it.toPlanJudgement() }
+    }
+
+    override fun ofPlan(planId: PlanId): List<PlanJudgement> = transaction(database) {
+        PlanJudgementsTable.selectAll().where { PlanJudgementsTable.planId eq planId.value }
+            .orderBy(
+                PlanJudgementsTable.createdAt to SortOrder.ASC,
+                PlanJudgementsTable.id to SortOrder.ASC,
+            ).map { it.toPlanJudgement() }
+    }
+
+    override fun put(judgement: PlanJudgement): Unit = writeTransaction(database) {
+        PlanJudgementsTable.insert {
+            it[id] = judgement.id.value
+            it[planId] = judgement.planId.value
+            it[revisionId] = judgement.revisionId.value
+            it[plannerId] = judgement.plannerId.value
+            it[verdict] = judgement.verdict.name
+            it[comment] = judgement.comment
+            it[createdAt] = judgement.createdAt.toDb()
+        }
+    }
+}
 
 /** 作業メモの DB Store (V90)。追記専用で、書き換え・削除は実装しない (docs/design/26-plan-context-memory.md)。 */
 class DbPlannerMemoryStore(private val database: Database) : PlannerMemoryStore {

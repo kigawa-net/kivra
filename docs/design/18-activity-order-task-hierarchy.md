@@ -416,14 +416,16 @@
   両 API は移行完了まで併存する。現行側は `orderSettings.enabled` で 503 gate 済みのため、無効化は設定でできる。
 - 前提: Order の状態遷移表は確定済み (OPEN→IN_PROGRESS→COMPLETED/CANCELLED、終端あり、スキップ不可)。
   現行の状態・停止要求は下表のとおり hierarchy の既存機構に載せる。一時停止/再開・期限延長は廃止 (2026-12-10 決定)。
-  残る未確定はサイクル予算のみ (P3)。
+  サイクル予算は廃止で確定 (2026-12-19 確定表 #5: 予算上限は Activity 単位のみ)。現行の金額ガード
+  (orderBudget/allocated/spent/cycleBudget) は移植せず、Activity Budget (P3 S1〜S4b 済) に置き換えた。
+  cycle 単位の上限は持たず、消費額の集計は S3b の costs API (`GET /api/hierarchy/orders|tasks/{id}/costs`) で行う。
 
 | 現行 (SelfDev order) | hierarchy での表現 |
 |---|---|
 | Order (project 直結、ACTIVE/PAUSED/STOP_REQUESTED/STOPPED) | Order (Activity 所属。project は Activity 鎖で解決、V78)。STOP_REQUESTED→Modification の REQUESTED、STOPPED→CANCELLED。PAUSED は廃止のため対応なし |
 | 停止要求 (作成/一覧/承認/却下/取消) | 改変フロー (request/decide/apply、REQUESTED→APPROVED/REJECTED→APPLIED) + 承認キュー UI。取消は却下で代用 |
 | 一時停止/再開 | 廃止 (2026-12-10 決定)。中断は CANCELLED、再開は新規 Order で行う |
-| サイクル (開始/一覧/破棄) | TaskRun (start/finish)。破棄は停止要求 (`requestStop`、RUNNING → CANCELLING。停止確認は exkes 連携・別途)。サイクル予算は P3 で確定 |
+| サイクル (開始/一覧/破棄) | TaskRun (start/finish)。破棄は停止要求 (`requestStop`、RUNNING → CANCELLING。停止確認は exkes 連携・別途)。cycle 単位の予算上限は廃止 (2026-12-19 確定表 #5。消費額の集計は S3b costs API) |
 | 子 order・分割提案 | 子 Order + CREATE_CHILD 改変 |
 | 担当割当 (bind/unbind/assignments) | 割当記録 (grant/bindings 一覧) + 失効 (revoke)。UI の Perms タブに接続済み |
 | 期限延長 | 廃止 (2026-12-10 決定)。期限・上限の語彙は持たない |

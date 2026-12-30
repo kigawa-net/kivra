@@ -236,15 +236,13 @@ fun KivraApp() {
                 AutopilotAvailability.HIDDEN
             }
             autopilot = autopilotNow
-            // 承認の件数。自律運転が有効なときだけ読む(旧 UI の ORD と同じ。読めない・403・503 は null で出さない)。
-            pendingApprovals = if (autopilotNow != AutopilotAvailability.ENABLED) {
+            // 承認待ちの件数。改変の承認キュー (Activities 画面と同じ源) から数える。読めないときは null で出さない。
+            pendingApprovals = try {
+                ApiClient.getHierarchyModifications().count { it.status == "REQUESTED" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 null
-            } else {
-                try {
-                    ApiClient.getApprovals().size
-                } catch (e: Exception) {
-                    null
-                }
             }
             budgetVisible = try {
                 loadBudgetOrHidden() != null
@@ -642,9 +640,8 @@ private fun KivraAppContent(
                                     modifier = Modifier.padding(horizontal = 8.dp)
                                 )
                             }
-                            // 承認待ちの件数(1 件以上のとき)。プロジェクトの中なら、そのプロジェクトの承認へ。全体ならホームの要対応へ。
+                            // 改変の承認待ちの件数(1 件以上のとき)。承認キューは Activities 画面にある。
                             headerApprovalsText(pendingApprovals)?.let { text ->
-                                // 改変の承認キューは Activities 画面にある (旧プロジェクトの承認画面は P4c で退役)。
                                 TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) { Text(text) }
                             }
                             // 役割と、判定の状態の補足(読めた時だけ)。スマートフォンでは省略する。
@@ -846,8 +843,16 @@ private fun KivraAppContent(
                             is Route.RunDetail -> RunDetailScreen(r.runId, navigate)
                             is Route.OperationChildren -> OperationsScreen(navigate, NodeRef(r.operationId, NodeKind.OPERATION))
                             is Route.OperationDetail -> OperationDashboardScreen(r.operationId, r.operationParent, navigate)
-                            is Route.OrderDetail -> Unit
-                            is Route.OrderCycles -> Unit
+                            // 退役した旧 order の詳細 URL。案内を出す (ProjectPage の退役画面と同じ趣旨)。
+                            is Route.OrderDetail, is Route.OrderCycles -> Column(modifier = Modifier.padding(16.dp)) {
+                                SelectableText(
+                                    "この画面は退役しました。Order と改変の承認は Activity から開きます。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) {
+                                    Text("Activity を開く")
+                                }
+                            }
                             is Route.ActivityDetail -> ActivityDetailScreen(r.activityId, navigate)
                             is Route.HierarchyOrderDetail -> HierarchyOrderDetailScreen(r.activityId, r.orderId, navigate)
                             is Route.HierarchyTaskDetail -> HierarchyTaskDetailScreen(r.activityId, r.orderId, r.taskId, navigate)

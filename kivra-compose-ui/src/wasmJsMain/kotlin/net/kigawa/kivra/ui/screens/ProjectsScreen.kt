@@ -129,7 +129,7 @@ private fun UnassignedCard(onNavigate: (Route) -> Unit) {
         Column(modifier = Modifier.padding(16.dp)) {
             SelectableText(UNASSIGNED_LABEL, style = MaterialTheme.typography.titleMedium)
             SelectableText(
-                "プロジェクトに属さない既存のデータ(Run・order・記憶)。作成はできません。",
+                "プロジェクトに属さない既存のデータ(Run・記憶)。作成はできません。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -146,7 +146,6 @@ private fun UnassignedCard(onNavigate: (Route) -> Unit) {
 /** 一行の要約の文言。読み込み中・読めなかったものは、その旨を出す。 */
 private fun summaryLine(s: ProjectSummary?): String {
     if (s == null) return "要約: 読み込み中"
-    val approvals = s.approvals?.let { "承認待ち $it" } ?: "承認待ち 取得できません"
     val waiting = s.waitingMerge?.let { "PR 待ち $it" } ?: "PR 待ち 取得できません"
     val running = s.running?.let { "実行中 $it" } ?: "実行中 取得できません"
     val attention = s.attention?.let { "失敗・解放待ち $it" } ?: "失敗・解放待ち 取得できません"
@@ -154,7 +153,7 @@ private fun summaryLine(s: ProjectSummary?): String {
         "今月 ${yenText(b.committedJpy)}" + (b.monthlyLimitJpy?.let { " / 上限 ${yenText(it)}" } ?: "") +
             if (b.softExceeded) "（超過の警告）" else ""
     }
-    return listOfNotNull(approvals, waiting, running, attention, budget).joinToString(" ・ ")
+    return listOfNotNull(waiting, running, attention, budget).joinToString(" ・ ")
 }
 
 /**

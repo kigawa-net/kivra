@@ -3,7 +3,8 @@
 - 対応: ユーザー提案「Kivra UI設計」(2026-12-08) の修正版
 - 状態: **確定 UI 仕様を反映して Compose Multiplatform (Wasm) に実装済み (2026-12-25)**
 - 日付: 2026-12-25 (初版 2026-12-08)
-- 画面の遷移は [21-screen-transitions.md](21-screen-transitions.md) にまとめた（実装済み UI と Plan / Project の設計案）。
+- 画面の遷移は [21-screen-transitions.md](21-screen-transitions.md) にまとめた。
+- サイト構成（URL・ナビゲーション・退役した画面の扱い）の正は [16-site-structure.md](16-site-structure.md) 改訂 3。
 
 本書は提案書のコンセプト (Activity Graph 中心・チャットを主軸にしない・権限/承認の可視化) を維持し、
 技術・API・ナビゲーションの記述を現行実装に合わせて修正する。

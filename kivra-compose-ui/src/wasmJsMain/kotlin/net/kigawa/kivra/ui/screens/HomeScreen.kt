@@ -45,19 +45,17 @@ fun HomeScreen(projects: List<ApiProject>, projectsError: String?, onNavigate: (
         }
         LoadedView(summaries) { byId ->
             val all = targets.map { it to byId[it.id] }
-            val approvals = all.sumOf { (_, s) -> s?.approvals ?: 0 }
             val attention = all.sumOf { (_, s) -> s?.attention ?: 0L }
             val running = all.sumOf { (_, s) -> s?.running ?: 0L }
             val waitingMerge = all.sumOf { (_, s) -> s?.waitingMerge ?: 0L }
             val overBudget = all.count { (_, s) -> s?.budget?.softExceeded == true }
             // マージ待ち PR も人の対応が要る(利用データでは平均 8 時間ここで止まっていた)。
-            val needed = approvals + attention + waitingMerge
+            val needed = attention + waitingMerge
             SelectableText(
                 if (needed == 0L) "対応が必要なものはありません" else "対応が必要: $needed 件",
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.height(12.dp))
-            SummaryCard("承認待ち", "$approvals 件", approvals > 0)
             SummaryCard("マージ待ち PR", "$waitingMerge 件", waitingMerge > 0)
             SummaryCard("失敗 / 要解放の Run", "$attention 件", attention > 0)
             SummaryCard("実行中の Run", "$running 件", false)
@@ -66,7 +64,7 @@ fun HomeScreen(projects: List<ApiProject>, projectsError: String?, onNavigate: (
             SelectableText("プロジェクト別", style = MaterialTheme.typography.titleSmall)
             // 要対応の多いプロジェクトを先に出す(同数は一覧の順。未分類は最後)。
             all.sortedByDescending { (_, s) ->
-                (s?.approvals ?: 0) + (s?.attention ?: 0L) + (s?.waitingMerge ?: 0L)
+                (s?.attention ?: 0L) + (s?.waitingMerge ?: 0L)
             }.forEach { (target, s) ->
                 ProjectHomeRow(target, s, onNavigate)
             }

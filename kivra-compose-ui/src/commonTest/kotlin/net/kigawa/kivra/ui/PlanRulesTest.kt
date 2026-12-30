@@ -102,6 +102,16 @@ class PlanRulesTest {
     }
 
     @Test
+    fun judgementRulesMatchTheServer() {
+        // 判断は提案と同じ ACTIVE 系の Planner だけ (SUSPENDED / LEFT / REMOVED は不可)。
+        for (status in listOf("ACTIVE", "THINKING", "WAITING")) assertTrue(canJudgeAsPlanner(status), status)
+        for (status in listOf("SUSPENDED", "LEFT", "REMOVED")) assertFalse(canJudgeAsPlanner(status), status)
+        assertEquals("賛同", judgementVerdictLabel("APPROVE"))
+        assertEquals("反対", judgementVerdictLabel("REJECT"))
+        assertEquals("OTHER", judgementVerdictLabel("OTHER"))
+    }
+
+    @Test
     fun formatPlanCostTotalsShowsCurrenciesOrUnrecorded() {
         assertEquals("未記録", formatPlanCostTotals(emptyList()))
         assertEquals(

@@ -86,6 +86,9 @@ class PlanManager(
     /** Planner の作業メモ (docs/design/26-plan-context-memory.md)。本番配線は DB Store を渡す。 */
     private val memories: PlannerMemoryStore = InMemoryPlannerMemoryStore(),
     private val newMemoryId: () -> String = { UUID.randomUUID().toString() },
+    /** Planner の判断 (docs/design/27-plan-judgement.md)。本番配線は DB Store を渡す。 */
+    private val judgements: PlanJudgementStore = InMemoryPlanJudgementStore(),
+    private val newJudgementId: () -> String = { UUID.randomUUID().toString() },
 ) {
     fun get(planId: PlanId): Plan? = plans.get(planId)
 
@@ -119,6 +122,69 @@ class PlanManager(
 
     /** Project の監査ログ (生成・改変・状態変更)。順序は (occurredAt, id) 昇順。 */
     fun projectAuditEvents(projectId: ProjectId): List<PlanAuditEvent> = audit.ofProject(projectId)
+
+    /** ある Revision への判断の履歴 (記録順)。判断を変えた Planner の行はすべて残る。 */
+    fun judgementsOf(planId: PlanId, revisionId: PlanRevisionId): List<PlanJudgement> =
+        judgements.ofRevision(planId, revisionId)
+
+    /**
+     * ある Revision への判断の集計 (docs/design/27)。判断できる状態の Planner ごとの最新の判断で数える。
+     * 確定 (`finalize`) はこの集計を見ない (合意形成の方式は未確定。現状は Review 済み + ACTIVE Planner 1 人以上)。
+     */
+    fun judgementSummary(planId: PlanId, revisionId: PlanRevisionId): JudgementSummary {
+        val rows = judgements.ofRevision(planId, revisionId)
+        val eligible = planners.ofPlan(planId).filter { canAuthorRevision(it.status) }
+        val latest = rows.groupBy { it.plannerId }
+            .mapValues { (_, list) -> list.maxWith(compareBy({ it.createdAt }, { it.id.value })) }
+        return JudgementSummary(
+            revisionId = revisionId,
+            approved = eligible.filter { latest[it.id]?.verdict == JudgementVerdict.APPROVE }.map { it.id },
+            rejected = eligible.filter { latest[it.id]?.verdict == JudgementVerdict.REJECT }.map { it.id },
+            pending = eligible.filter { it.id !in latest }.map { it.id },
+        )
+    }
+
+    /**
+     * Planner の判断を Revision に記録する (docs/design/27、仕様 §7.2 の「判断」)。
+     *
+     * - 判断できるのは、その Plan に属し提案できる状態 ([canAuthorRevision]) の Planner。LEFT / REMOVED / SUSPENDED は不可。
+     * - Plan は Revision を提案できる状態 (PLANNING / REVIEWING) のときだけ。一時停止中・確定後は読み取りだけ。
+     * - [revisionId] はその Plan の Revision (別 Plan の Revision は INVALID_TARGET)。
+     * - コメントは任意 (2000 文字まで)。判断を変えた場合は新しい行として残す (上書きしない)。
+     */
+    fun judge(
+        planId: PlanId,
+        revisionId: PlanRevisionId,
+        plannerId: PlannerId,
+        verdict: JudgementVerdict,
+        comment: String = "",
+    ): PlanJudgementResult {
+        val plan = plans.get(planId) ?: return PlanJudgementResult.Refused(Refusal.NOT_FOUND)
+        if (plan.status != PlanStatus.PLANNING && plan.status != PlanStatus.REVIEWING) {
+            return PlanJudgementResult.Refused(Refusal.WRONG_STATUS)
+        }
+        val revision = revisions.get(revisionId) ?: return PlanJudgementResult.Refused(Refusal.NOT_FOUND)
+        if (revision.planId != planId) return PlanJudgementResult.Refused(Refusal.INVALID_TARGET)
+        val planner = planners.get(plannerId) ?: return PlanJudgementResult.Refused(Refusal.NOT_PLANNER)
+        if (planner.planId != planId || !canAuthorRevision(planner.status)) {
+            return PlanJudgementResult.Refused(Refusal.NOT_PLANNER)
+        }
+        val judgement = try {
+            PlanJudgement(
+                id = PlanJudgementId(newJudgementId()),
+                planId = planId,
+                revisionId = revisionId,
+                plannerId = plannerId,
+                verdict = verdict,
+                comment = comment,
+                createdAt = clock.instant(),
+            )
+        } catch (e: IllegalArgumentException) {
+            return PlanJudgementResult.Refused(Refusal.INVALID_MODIFICATION)
+        }
+        judgements.put(judgement)
+        return PlanJudgementResult.Created(judgement)
+    }
 
     /** Plan の作業メモ (全 Planner、記録順 (createdAt, id) 昇順)。 */
     fun memoriesOf(planId: PlanId): List<PlannerMemory> = memories.ofPlan(planId)

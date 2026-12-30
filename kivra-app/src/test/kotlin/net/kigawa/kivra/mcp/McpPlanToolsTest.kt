@@ -277,6 +277,40 @@ class McpPlanToolsTest {
                 assertFalse(revised.isError(), revised.toString())
                 val planRevisionId = revised.structured()["revision"]!!.jsonObject["id"]!!.jsonPrimitive.content
 
+                // Judgements: approve, then change to reject (history keeps both; summary counts the latest). Text is gated.
+                val judged = callTool(
+                    "kivra_plan_judge",
+                    """{"plan_id":"$planId","revision_id":"$planRevisionId","planner_id":"$plannerId","verdict":"APPROVE","comment":"範囲は妥当"}""",
+                    writeToken,
+                )
+                assertFalse(judged.isError(), judged.toString())
+                assertEquals("APPROVE", judged.structured()["judgement"]!!.jsonObject["verdict"]!!.jsonPrimitive.content)
+                assertEquals("範囲は妥当", judged.structured()["judgement"]!!.jsonObject["comment"]!!.jsonPrimitive.content)
+                callTool(
+                    "kivra_plan_judge",
+                    """{"plan_id":"$planId","revision_id":"$planRevisionId","planner_id":"$plannerId","verdict":"REJECT"}""",
+                    writeToken,
+                )
+                val judgements = callTool(
+                    "kivra_plan_judgements",
+                    """{"plan_id":"$planId","revision_id":"$planRevisionId"}""",
+                    readToken,
+                )
+                assertFalse(judgements.isError(), judgements.toString())
+                val summary = judgements.structured()["summary"]!!.jsonObject
+                assertEquals(plannerId, summary["rejected"]!!.jsonArray.single().jsonPrimitive.content)
+                assertEquals(0, summary["approved"]!!.jsonArray.size)
+                assertEquals(2, judgements.structured()["judgements"]!!.jsonArray.size)
+                val aiJudgements = callTool(
+                    "kivra_plan_judgements",
+                    """{"plan_id":"$planId","revision_id":"$planRevisionId"}""",
+                    aiToken,
+                )
+                assertFalse(aiJudgements.isError(), aiJudgements.toString())
+                assertTrue(
+                    aiJudgements.structured()["judgements"]!!.jsonArray.none { it.jsonObject.containsKey("comment") },
+                )
+
                 assertFalse(
                     callTool("kivra_plan_review", """{"plan_id":"$planId"}""", writeToken).isError(),
                 )

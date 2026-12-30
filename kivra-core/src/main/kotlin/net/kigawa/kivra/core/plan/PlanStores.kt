@@ -133,6 +133,25 @@ class InMemoryPlanAuditStore : PlanAuditStore {
 }
 
 /**
+ * Planner の判断の Store (docs/design/27-plan-judgement.md)。追記専用で、書き換え・削除は無い。
+ * 読み出しの順序は (createdAt, id) 昇順。
+ */
+interface PlanJudgementStore {
+    fun ofRevision(planId: PlanId, revisionId: PlanRevisionId): List<PlanJudgement>
+    fun ofPlan(planId: PlanId): List<PlanJudgement>
+    fun put(judgement: PlanJudgement)
+}
+
+class InMemoryPlanJudgementStore : PlanJudgementStore {
+    private val rows = ConcurrentHashMap<PlanJudgementId, PlanJudgement>()
+    override fun ofRevision(planId: PlanId, revisionId: PlanRevisionId): List<PlanJudgement> =
+        ofPlan(planId).filter { it.revisionId == revisionId }
+    override fun ofPlan(planId: PlanId): List<PlanJudgement> =
+        rows.values.filter { it.planId == planId }.sortedWith(compareBy({ it.createdAt }, { it.id.value }))
+    override fun put(judgement: PlanJudgement) { rows[judgement.id] = judgement }
+}
+
+/**
  * Planner の作業メモの Store (docs/design/26-plan-context-memory.md)。追記専用で、書き換え・削除は無い。
  * 読み出しの順序は (createdAt, id) 昇順。
  */

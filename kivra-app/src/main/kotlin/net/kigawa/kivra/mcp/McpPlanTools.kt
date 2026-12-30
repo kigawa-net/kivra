@@ -14,27 +14,30 @@ import net.kigawa.kivra.core.hierarchy.Decision
 import net.kigawa.kivra.core.hierarchy.CostType
 import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
+import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Plan
 import net.kigawa.kivra.core.plan.PlanApplyResult
+import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanCreationResult
 import net.kigawa.kivra.core.plan.PlanId
 import net.kigawa.kivra.core.plan.PlanInvitation
 import net.kigawa.kivra.core.plan.PlanInvitationId
 import net.kigawa.kivra.core.plan.PlanInvitationResult
+import net.kigawa.kivra.core.plan.PlanJudgement
+import net.kigawa.kivra.core.plan.PlanJudgementResult
 import net.kigawa.kivra.core.plan.PlanManager
-import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanMemoryResult
 import net.kigawa.kivra.core.plan.PlanMessage
 import net.kigawa.kivra.core.plan.PlanMessageResult
-import net.kigawa.kivra.core.plan.PlannerCost
-import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.PlanRevision
 import net.kigawa.kivra.core.plan.PlanRevisionId
 import net.kigawa.kivra.core.plan.PlanRevisionResult
 import net.kigawa.kivra.core.plan.PlanStatus
 import net.kigawa.kivra.core.plan.PlanType
 import net.kigawa.kivra.core.plan.Planner
+import net.kigawa.kivra.core.plan.PlannerCost
 import net.kigawa.kivra.core.plan.PlannerId
+import net.kigawa.kivra.core.plan.PlannerMemory
 import net.kigawa.kivra.core.plan.Project
 import net.kigawa.kivra.core.plan.ProjectId
 import net.kigawa.kivra.core.plan.ProjectRevisionId
@@ -76,11 +79,11 @@ class McpPlanDeps(
 class McpPlanTools(private val deps: McpPlanDeps) {
     fun tools(writeEnabled: Boolean): List<McpTool> = listOf(
         planList(), planGet(), planPlanners(), planInvitations(), planRevisions(), planAudit(), planCosts(),
-        planContext(),
+        planContext(), planJudgements(),
     ) + if (writeEnabled) listOf(
         planCreate(), planInvite(), planInvitationAccept(), planInvitationDecline(), planInvitationRevoke(),
         planPlannerLeave(), planPlannerRemove(), planRevisionAdd(), planReview(), planFinalize(), planApply(), planStatus(),
-        planCostAdd(), planMemoryAdd(),
+        planCostAdd(), planMemoryAdd(), planJudge(),
     ) else emptyList()
 
     private fun withText(caller: McpCaller): Boolean = deps.textEnabled && !caller.isAi
@@ -512,6 +515,106 @@ class McpPlanTools(private val deps: McpPlanDeps) {
                 }, "OK")
             }
             is PlanMemoryResult.Refused -> refused(result.reason)
+        }
+    }
+
+    private fun judgementJson(judgement: PlanJudgement, withText: Boolean): JsonObject = buildJsonObject {
+        put("id", judgement.id.value)
+        put("plan_id", judgement.planId.value)
+        put("revision_id", judgement.revisionId.value)
+        put("planner_id", judgement.plannerId.value)
+        put("verdict", judgement.verdict.name)
+        put("created_at", judgement.createdAt.toString())
+        if (withText) put("comment", judgement.comment)
+    }
+
+    private fun planJudgements() = McpTool(
+        name = "kivra_plan_judgements",
+        description = "List the planners' judgements on one revision (docs/design/27): the summary (approved / rejected / pending " +
+            "planner ids) and the append-only history. Comments are returned only when the operator enabled text, and never " +
+            "to the AI principal. Finalization does not depend on these judgements (the agreement rule is undecided).",
+        inputSchema = objectSchema(
+            "plan_id" to idSchema(),
+            "revision_id" to idSchema(),
+            required = listOf("plan_id", "revision_id"),
+        ),
+        scope = SCOPE_PLAN_READ,
+        permission = Permission.READ,
+    ) { caller, args ->
+        args.requireOnly("plan_id", "revision_id")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val revisionId = args.requiredString("revision_id", PLAN_ID_SHAPE)
+        if (deps.plans.revisionsOf(PlanId(planId)).none { it.id.value == revisionId }) {
+            return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        }
+        val withText = withText(caller)
+        val summary = deps.plans.judgementSummary(PlanId(planId), PlanRevisionId(revisionId))
+        ToolOutcome(false, "judgements", buildJsonObject {
+            put("summary", buildJsonObject {
+                put("revision_id", revisionId)
+                putJsonArray("approved") { summary.approved.forEach { add(JsonPrimitive(it.value)) } }
+                putJsonArray("rejected") { summary.rejected.forEach { add(JsonPrimitive(it.value)) } }
+                putJsonArray("pending") { summary.pending.forEach { add(JsonPrimitive(it.value)) } }
+            })
+            putJsonArray("judgements") {
+                deps.plans.judgementsOf(PlanId(planId), PlanRevisionId(revisionId)).forEach { add(judgementJson(it, withText)) }
+            }
+            if (withText) {
+                put("untrusted", true)
+                put("note", PLAN_UNTRUSTED_NOTE)
+            }
+        }, "OK")
+    }
+
+    private fun planJudge() = McpTool(
+        name = "kivra_plan_judge",
+        description = "Record a planner's judgement (APPROVE / REJECT) on one revision (docs/design/27). The planner must be able to " +
+            "propose (ACTIVE / THINKING / WAITING) and the plan must be PLANNING / REVIEWING. A changed judgement is a new row. " +
+            "The comment is untrusted text. Normal mode requires the acting activity to be the planner's activity.",
+        inputSchema = objectSchema(
+            "plan_id" to idSchema(),
+            "revision_id" to idSchema(),
+            "planner_id" to idSchema(),
+            "verdict" to buildJsonObject { put("type", "string") },
+            "comment" to buildJsonObject { put("type", "string") },
+            required = listOf("plan_id", "revision_id", "planner_id", "verdict"),
+        ),
+        scope = SCOPE_PLAN_WRITE,
+        permission = Permission.ORDER_MANAGE,
+        write = true,
+    ) { caller, args ->
+        args.requireOnly("plan_id", "revision_id", "planner_id", "verdict", "comment")
+        val planId = args.requiredString("plan_id", PLAN_ID_SHAPE)
+        val plan = deps.plans.get(PlanId(planId)) ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.planScopeAllows(plan)) return@McpTool forbiddenScope()
+        val revisionId = args.requiredString("revision_id", PLAN_ID_SHAPE)
+        if (deps.plans.revisionsOf(PlanId(planId)).none { it.id.value == revisionId }) {
+            return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        }
+        val plannerId = args.requiredString("planner_id", PLAN_ID_SHAPE)
+        val planner = deps.plans.planner(PlannerId(plannerId))
+            ?: return@McpTool refused(net.kigawa.kivra.core.hierarchy.Refusal.NOT_FOUND)
+        if (!caller.actingAllows(planner.activityId.value)) return@McpTool forbiddenScope()
+        val verdict = runCatching { JudgementVerdict.valueOf(args.requiredString("verdict").uppercase()) }.getOrNull()
+            ?: throw InvalidParamsException("verdict has an invalid format")
+        val comment = args.optionalString("comment") ?: ""
+        if (comment.length > net.kigawa.kivra.core.plan.MAX_JUDGEMENT_COMMENT_LENGTH) {
+            throw InvalidParamsException("comment has an invalid format")
+        }
+        when (val result = deps.plans.judge(PlanId(planId), PlanRevisionId(revisionId), PlannerId(plannerId), verdict, comment)) {
+            is PlanJudgementResult.Created -> {
+                val withText = withText(caller)
+                ToolOutcome(false, "judgement recorded", buildJsonObject {
+                    put("judgement", judgementJson(result.judgement, withText))
+                    if (withText) {
+                        put("untrusted", true)
+                        put("note", PLAN_UNTRUSTED_NOTE)
+                    }
+                }, "OK")
+            }
+            is PlanJudgementResult.Refused -> refused(result.reason)
         }
     }
 

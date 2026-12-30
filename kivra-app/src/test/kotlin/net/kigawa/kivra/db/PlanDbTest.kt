@@ -42,6 +42,7 @@ class PlanDbTest {
     private val clock = Clock.fixed(Instant.parse("2026-12-15T00:00:00Z"), ZoneOffset.UTC)
     private fun ulid(suffix: Char): String = "01J" + "0".repeat(22) + suffix
     private val projectIds = ArrayDeque(listOf(ulid('A'), ulid('B')))
+    private val judgementSeq = java.util.concurrent.atomic.AtomicLong()
 
     private fun manager(db: TestDb) = PlanManager(
         plans = DbPlanStore(db.database),
@@ -55,6 +56,9 @@ class PlanDbTest {
         audit = DbPlanAuditStore(db.database),
         costs = DbPlanCostStore(db.database),
         memories = DbPlannerMemoryStore(db.database),
+        judgements = DbPlanJudgementStore(db.database),
+        // 固定クロックでは createdAt が同値になるため、判断の順序は ID で確定させる (最新の行 = 現在の判断)。
+        newJudgementId = { "judge-%04d".format(judgementSeq.incrementAndGet()) },
     )
 
     private fun activity(id: String): Activity = Activity(
@@ -326,6 +330,48 @@ class PlanDbTest {
         assertEquals(loaded.map { it.id }.toSet(), store.ofPlan(create.id).map { it.id }.toSet())
         // コンテキストにも作業メモが入る。
         assertEquals(2, plans.contextOf(create.id, planner.id)?.memories?.size)
+    }
+
+    @Test
+    fun `judgements round trip through V91`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+        activities.put(activity("act-security"))
+
+        val plans = manager(db)
+        val create = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "SSO Platform", ""),
+        ).plan
+        plans.invite(create.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.invite(create.id, ActivityId("act-security"), EntityRef.Activity(ActivityId("act-creator")))
+        plans.acceptInvitation(plans.invitationsOf(create.id).first().id)
+        plans.acceptInvitation(plans.invitationsOf(create.id).last().id)
+        val planner = plans.plannersOf(create.id).first { it.activityId.value == "act-backend" }
+        val other = plans.plannersOf(create.id).first { it.activityId.value == "act-security" }
+        val revision = assertIs<PlanRevisionResult.Created>(
+            plans.addRevision(create.id, planner.id, definition(), "初版"),
+        ).revision
+        val approve = assertIs<net.kigawa.kivra.core.plan.PlanJudgementResult.Created>(
+            plans.judge(create.id, revision.id, planner.id, net.kigawa.kivra.core.plan.JudgementVerdict.APPROVE, "妥当"),
+        ).judgement
+        assertIs<net.kigawa.kivra.core.plan.PlanJudgementResult.Created>(
+            plans.judge(create.id, revision.id, other.id, net.kigawa.kivra.core.plan.JudgementVerdict.REJECT),
+        )
+        // 判断の変更は新しい行で残る。
+        assertIs<net.kigawa.kivra.core.plan.PlanJudgementResult.Created>(
+            plans.judge(create.id, revision.id, other.id, net.kigawa.kivra.core.plan.JudgementVerdict.APPROVE),
+        )
+
+        val store = DbPlanJudgementStore(db.database)
+        val loaded = store.ofRevision(create.id, revision.id)
+        assertEquals(3, loaded.size)
+        assertEquals(setOf(loaded.map { it.id }), setOf(store.ofPlan(create.id).map { it.id }))
+        assertEquals("妥当", loaded.first { it.id == approve.id }.comment)
+        val summary = plans.judgementSummary(create.id, revision.id)
+        assertEquals(setOf(planner.id, other.id), summary.approved.toSet())
+        assertEquals(emptyList(), summary.rejected)
+        assertEquals(emptyList(), summary.pending)
     }
 
     @Test

@@ -71,6 +71,17 @@ fun canDiscuss(status: String): Boolean =
 fun canSpeakInDiscussion(status: String): Boolean =
     status == "ACTIVE" || status == "THINKING" || status == "WAITING" || status == "SUSPENDED"
 
+/** Revision に判断 (賛同・反対) を記録できる Planner の状態 (サーバ `PlanManager.judge` と同じ。提案と同じ ACTIVE 系)。 */
+fun canJudgeAsPlanner(status: String): Boolean =
+    status == "ACTIVE" || status == "THINKING" || status == "WAITING"
+
+/** 判断の表示名 (docs/design/27-plan-judgement.md)。 */
+fun judgementVerdictLabel(verdict: String): String = when (verdict) {
+    "APPROVE" -> "賛同"
+    "REJECT" -> "反対"
+    else -> verdict
+}
+
 /** Revision の提案フォームを出せるか (サーバ `PlanManager.addRevision` と同じ)。 */
 fun canProposeRevision(status: String): Boolean = status == "PLANNING" || status == "REVIEWING"
 

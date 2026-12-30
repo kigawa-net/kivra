@@ -118,6 +118,34 @@ data class ApiPlanProjectRevision(
     val createdAt: String = "",
 )
 
+/** Planner の判断 1 件 (server `PlanJudgementJson`、docs/design/27-plan-judgement.md)。verdict は APPROVE / REJECT。 */
+@Serializable
+data class ApiPlanJudgement(
+    val id: String,
+    val planId: String,
+    val revisionId: String,
+    val plannerId: String,
+    val verdict: String,
+    val comment: String = "",
+    val createdAt: String = "",
+)
+
+/** Revision への判断の集計 (server `PlanJudgementSummaryJson`)。id は Planner の id。 */
+@Serializable
+data class ApiPlanJudgementSummary(
+    val revisionId: String,
+    val approved: List<String> = emptyList(),
+    val rejected: List<String> = emptyList(),
+    val pending: List<String> = emptyList(),
+)
+
+/** Revision への判断 (server `PlanJudgementsJson`)。集計と履歴。 */
+@Serializable
+data class ApiPlanJudgements(
+    val summary: ApiPlanJudgementSummary,
+    val judgements: List<ApiPlanJudgement> = emptyList(),
+)
+
 /** Planner の作業メモ 1 件 (server `PlannerMemoryJson`、docs/design/26-plan-context-memory.md)。 */
 @Serializable
 data class ApiPlanMemory(

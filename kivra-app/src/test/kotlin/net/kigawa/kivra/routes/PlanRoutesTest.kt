@@ -35,6 +35,7 @@ import net.kigawa.kivra.core.plan.PlanManager
 import net.kigawa.kivra.db.DbActivityStore
 import net.kigawa.kivra.db.DbPlanAuditStore
 import net.kigawa.kivra.db.DbPlanInvitationStore
+import net.kigawa.kivra.db.DbPlanJudgementStore
 import net.kigawa.kivra.db.DbPlannerMemoryStore
 import net.kigawa.kivra.db.DbPlanRevisionStore
 import net.kigawa.kivra.db.DbPlanStore
@@ -67,6 +68,7 @@ class PlanRoutesTest {
             activities = activities,
             audit = DbPlanAuditStore(db.database),
             memories = DbPlannerMemoryStore(db.database),
+            judgements = DbPlanJudgementStore(db.database),
         )
         for (id in listOf("act-creator", "act-backend", "act-security")) {
             activities.put(
@@ -202,6 +204,112 @@ class PlanRoutesTest {
             assertEquals(
                 "act-creator",
                 json.parseToJsonElement(appliedProject.bodyAsText()).jsonObject["parentActivityId"]!!.jsonPrimitive.content,
+            )
+        }
+    }
+
+    @Test
+    fun `judgements are recorded and summed for a revision`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/plans") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"type":"CREATE","createdBy":"act-creator","name":"P","description":""}""")
+            }
+            val planId = json.parseToJsonElement(created.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerJson = json.parseToJsonElement(
+                client.get("/api/plans/$planId/planners") { header("X-Auth-Request-Email", PLAN_OPERATOR) }.bodyAsText(),
+            ).jsonArray.single().jsonObject
+            val plannerId = plannerJson["id"]!!.jsonPrimitive.content
+            val revisionId = json.parseToJsonElement(
+                client.post("/api/plans/$planId/revisions") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-backend")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","rationale":"初版","definition":{"name":"P"}}""")
+                }.bodyAsText(),
+            ).jsonObject["id"]!!.jsonPrimitive.content
+
+            // 判断はその Planner の本人操作: ヘッダなしは 400、別 Activity は 403。
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","verdict":"APPROVE"}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.Forbidden,
+                client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-security")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","verdict":"APPROVE"}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                    header("X-Acting-Activity", "act-backend")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","verdict":"MAYBE"}""")
+                }.status,
+            )
+            val judged = client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+                contentType(ContentType.Application.Json)
+                setBody("""{"plannerId":"$plannerId","verdict":"APPROVE","comment":"範囲は妥当"}""")
+            }
+            assertEquals(HttpStatusCode.Created, judged.status)
+            val judgedJson = json.parseToJsonElement(judged.bodyAsText()).jsonObject
+            assertEquals("APPROVE", judgedJson["verdict"]!!.jsonPrimitive.content)
+            assertEquals("範囲は妥当", judgedJson["comment"]!!.jsonPrimitive.content)
+
+            // 反対に変えると履歴が残り、集計は最新で数える。
+            client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+                header("X-Acting-Activity", "act-backend")
+                contentType(ContentType.Application.Json)
+                setBody("""{"plannerId":"$plannerId","verdict":"REJECT"}""")
+            }
+            val list = client.get("/api/plans/$planId/revisions/$revisionId/judgements") {
+                header("X-Auth-Request-Email", PLAN_OPERATOR)
+            }
+            assertEquals(HttpStatusCode.OK, list.status)
+            val listJson = json.parseToJsonElement(list.bodyAsText()).jsonObject
+            val summary = listJson["summary"]!!.jsonObject
+            assertEquals(revisionId, summary["revisionId"]!!.jsonPrimitive.content)
+            assertEquals(0, summary["approved"]!!.jsonArray.size)
+            assertEquals(listOf(plannerId), summary["rejected"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, summary["pending"]!!.jsonArray.size)
+            assertEquals(2, listJson["judgements"]!!.jsonArray.size)
+
+            // 不明な Revision / Plan は 404。
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/$planId/revisions/no-such/judgements") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.get("/api/plans/no-such/revisions/$revisionId/judgements") {
+                    header("X-Auth-Request-Email", PLAN_OPERATOR)
+                }.status,
             )
         }
     }

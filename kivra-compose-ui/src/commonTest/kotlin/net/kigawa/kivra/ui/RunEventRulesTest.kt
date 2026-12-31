@@ -4,6 +4,7 @@ import net.kigawa.kivra.ui.api.ApiRunEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 class RunEventRulesTest {
 
@@ -91,6 +92,31 @@ class RunEventRulesTest {
         assertEquals("チェックの実行待ち 61 回・PR が開いていない 56 回・自動承認のタスクでない 53 回 ほか 1 種", autoMergeReasonsText(reasons))
         assertEquals("PR が開いていない 1 回", autoMergeReasonsText(listOf("PR_NOT_OPEN" to 1)))
         assertEquals("", autoMergeReasonsText(emptyList()))
+    }
+
+    @Test
+    fun guidanceTellsWaitingAndOperatorDecisionsApart() {
+        // 待ち(自動で再判定する)
+        assertEquals("GitHub のチェックの実行を待っています。終わると自動で再判定します", autoMergeGuidanceText("CHECK_PENDING"))
+        assertEquals(
+            "自動マージの回数の上限で待っています。時間が経つと自動で再判定します",
+            autoMergeGuidanceText("DAILY_LIMIT"),
+        )
+        assertEquals("PR の AI レビューの結果を待っています", autoMergeGuidanceText("REVIEW_PENDING"))
+        // 運用者の判断が必要
+        assertEquals(
+            "自動マージの対象外です。運用者がマージを判断します",
+            autoMergeGuidanceText("NOT_AUTO_APPROVED"),
+        )
+        assertEquals("自動マージの対象外です。運用者がマージを判断します", autoMergeGuidanceText("INCIDENT_FIX"))
+        assertEquals(
+            "チェックの待ち時間が上限を超えたため、自動マージは止まっています。運用者が確認します",
+            autoMergeGuidanceText("CHECK_PENDING_TIMEOUT"),
+        )
+        assertEquals("PR が開いていません（マージ済みかクローズ済みです）", autoMergeGuidanceText("PR_NOT_OPEN"))
+        // 知らない理由と理由が無い判定は案内を出さない
+        assertNull(autoMergeGuidanceText("NEW_REASON"))
+        assertNull(autoMergeGuidanceText(null))
     }
 
     @Test

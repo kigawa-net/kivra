@@ -46,6 +46,7 @@ import net.kigawa.kivra.ui.prReviewText
 import net.kigawa.kivra.ui.pullRequestText
 import net.kigawa.kivra.ui.autoMergeReasonText
 import net.kigawa.kivra.ui.autoMergeReasonsText
+import net.kigawa.kivra.ui.autoMergeGuidanceText
 import net.kigawa.kivra.ui.runActionText
 import net.kigawa.kivra.ui.runKindText
 import net.kigawa.kivra.ui.runReasonText
@@ -305,9 +306,15 @@ private fun EventLine(event: ApiRunEvent) {
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(vertical = 2.dp),
     )
+    // 判定 1 件のときも「待ち」か「運用者の判断」かの案内を出す(まとめた行と同じ)。
+    if (event.action == AUTO_MERGE_JUDGED_ACTION) {
+        autoMergeGuidanceText(event.reasonCode)?.let {
+            SelectableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
-/** まとめた自動マージの判定の 1 行。件数・結果の内訳・主な理由・期間を出す。 */
+/** まとめた自動マージの判定の 1 行。件数・結果の内訳・主な理由・期間と、次に何が起きるかの案内を出す。 */
 @Composable
 private fun AutoMergeJudgementLine(entry: RunTimelineEntry.AutoMergeJudgements) {
     val results = entry.results.joinToString("・") { (code, count) -> "${runResultText(code)} $count 回" }
@@ -317,6 +324,10 @@ private fun AutoMergeJudgementLine(entry: RunTimelineEntry.AutoMergeJudgements) 
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(vertical = 2.dp),
     )
+    // 最も多い理由から「待ち」か「運用者の判断が必要」かの案内を出す。
+    autoMergeGuidanceText(entry.reasons.firstOrNull()?.first)?.let {
+        SelectableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** 詳細画面の外枠。 */

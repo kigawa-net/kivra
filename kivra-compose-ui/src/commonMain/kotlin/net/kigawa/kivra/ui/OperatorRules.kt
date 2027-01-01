@@ -69,6 +69,19 @@ fun canStopGoal(state: String): Boolean = state !in GOAL_TERMINAL_STATES
  */
 fun canRequeueTask(state: String, revision: Int): Boolean = revision == 0 && state in setOf("FAILED", "CANCELLED")
 
+/** 再投入できないときの通知。タスクの状態は和訳する(生のコードを出さない。利用データに QUEUED / COMPLETED などのタスクが 102 件ある)。 */
+fun requeueRefusedText(state: String): String = "依存は再投入できません（状態: ${goalStateText(state).label}）。"
+
+/**
+ * 未確定の予約の状態の表示(サーバーの UnpricedBody.state は UNPRICED / LAPSED)。理由は別の行で訳して出すので、ここは状態だけ。
+ * 利用データ(dev DB、2026-12 時点)では予約は COMMITTED 233・ACKNOWLEDGED 15 で、解除の操作で使われていた。知らない値は「不明」。
+ */
+fun unpricedStateText(state: String): String = when (state) {
+    "UNPRICED" -> "未確定"
+    "LAPSED" -> "期限切れ"
+    else -> "不明"
+}
+
 /** 投入待ち・失敗・解放されたタスクの見送り(`POST /api/selfdev/tasks/{id}/reject`)を出すか。承認待ちの見送りは承認の行が出す。 */
 fun canSkipStuckTask(state: String, revision: Int): Boolean = revision == 0 && state in setOf("QUEUED", "FAILED", "CANCELLED")
 

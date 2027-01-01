@@ -29,6 +29,17 @@ fun isExecutionTerminal(runState: String): Boolean = runState in EXECUTION_TERMI
 /** 試行が動いている状態(進み具合の不確定な棒を出す)。 */
 val EXECUTION_ACTIVE_ATTEMPT_STATES: Set<String> = setOf("QUEUED", "CLAIMED", "RUNNING")
 
+/**
+ * 実行の経過の鮮度の表示。サーバーの ExecutionFreshness は LIVE / STALE。STALE は経過時間つきの専用の行で出すので、
+ * 主に LIVE を和訳する(生のコードを画面に出さない)。知らない値は「不明」。
+ * 利用データ(dev DB、2026-12 時点)では 135 Run 中 117 件が CLI の試行を持ち、この行は実行中の Run 詳細で毎回表示されていた。
+ */
+fun execFreshnessText(code: String): String = when (code) {
+    "LIVE" -> "新しい（受信中）"
+    "STALE" -> "古い（受信が止まっています）"
+    else -> "不明"
+}
+
 private val RUN_ID_SHAPE = Regex("[0-9A-Z]{26}")
 
 /** 実行の節を出すのは、自己開発(SELF_DEV)の Run で id の形が合う時だけ(旧 UI の beginExecution の条件)。 */

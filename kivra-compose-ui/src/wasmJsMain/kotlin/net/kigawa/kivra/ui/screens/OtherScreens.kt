@@ -28,6 +28,7 @@ import net.kigawa.kivra.ui.countText
 import net.kigawa.kivra.ui.assigneeStateText
 import net.kigawa.kivra.ui.clipText
 import net.kigawa.kivra.ui.reservationLabel
+import net.kigawa.kivra.ui.unpricedStateText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiBudget
 import net.kigawa.kivra.ui.api.ApiException
@@ -250,7 +251,7 @@ private fun UnpricedReservationsSection(
             Column(modifier = Modifier.padding(16.dp)) {
                 SelectableText("${reservationLabel(row.reservationKey)}（${budgetPathLabel(row.path)}）", style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(4.dp))
-                SelectableText("金額 ${row.amountJpy} 円、期間 ${row.period}、状態 ${row.state}", style = MaterialTheme.typography.bodySmall)
+                SelectableText("金額 ${row.amountJpy} 円、期間 ${row.period}、状態: ${unpricedStateText(row.state)}", style = MaterialTheme.typography.bodySmall)
                 SelectableText("理由: ${BUDGET_REASON_TEXT[row.reason] ?: row.reason}", style = MaterialTheme.typography.bodySmall)
                 if (mayRelease) OutlinedButton(onClick = { onRelease(row) }) { SelectableText("解除…") }
             }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import net.kigawa.kivra.ui.EXECUTION_ACTIVE_ATTEMPT_STATES
 import net.kigawa.kivra.ui.EXECUTION_ATTEMPT_STATES
+import net.kigawa.kivra.ui.execFreshnessText
 import net.kigawa.kivra.ui.EXECUTION_LOAD_FAILED_TEXT
 import net.kigawa.kivra.ui.EXECUTION_NO_RECEIPT_TEXT
 import net.kigawa.kivra.ui.EXECUTION_PHASES
@@ -227,5 +228,5 @@ private fun StatusLine(snap: ApiRunExecution, watch: ExecutionWatch) {
         return
     }
     val last = parseInstantMillis(snap.lastReceivedAt)
-    SelectableText("鮮度: ${snap.freshness}。最終の受信: " + (last?.let { executionLocalTime(it.toDouble()) } ?: "不明"))
+    SelectableText("鮮度: ${execFreshnessText(snap.freshness)}。最終の受信: " + (last?.let { executionLocalTime(it.toDouble()) } ?: "不明"))
 }

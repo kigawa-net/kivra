@@ -118,6 +118,13 @@ class ExecutionRulesTest {
     }
 
     @Test
+    fun `freshness codes are shown in Japanese and unknown ones are not shown raw`() {
+        assertEquals("新しい（受信中）", execFreshnessText("LIVE"))
+        assertEquals("古い（受信が止まっています）", execFreshnessText("STALE"))
+        assertEquals("不明", execFreshnessText("NEW_FRESHNESS"))
+    }
+
+    @Test
     fun `only a self-development run with a run id of the right shape shows the section`() {
         assertTrue(showsExecutionSection("SELF_DEV", "01ARZ3NDEKTSV4RRFFQ69G5FAV"))
         assertFalse(showsExecutionSection("SIMULATED", "01ARZ3NDEKTSV4RRFFQ69G5FAV"))

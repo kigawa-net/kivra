@@ -136,4 +136,14 @@ class OperatorRulesTest {
         assertFalse(canRequeueTask("COMPLETED", 0))
         assertFalse(canRequeueTask("FAILED", 1))
     }
+
+    @Test
+    fun requeueRefusalAndUnpricedStateTranslateTheCodes() {
+        assertEquals("依存は再投入できません（状態: 承認済み）。", requeueRefusedText("QUEUED"))
+        assertEquals("依存は再投入できません（状態: 完了）。", requeueRefusedText("COMPLETED"))
+        assertEquals("依存は再投入できません（状態: NEW_STATE）。", requeueRefusedText("NEW_STATE"))
+        assertEquals("未確定", unpricedStateText("UNPRICED"))
+        assertEquals("期限切れ", unpricedStateText("LAPSED"))
+        assertEquals("不明", unpricedStateText("NEW_STATE"))
+    }
 }

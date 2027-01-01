@@ -40,6 +40,7 @@ import net.kigawa.kivra.ui.breakerOpenText
 import net.kigawa.kivra.ui.citationsText
 import net.kigawa.kivra.ui.canRequeueDependency
 import net.kigawa.kivra.ui.canRequeueTask
+import net.kigawa.kivra.ui.requeueRefusedText
 import kotlinx.coroutines.launch
 
 /**
@@ -100,7 +101,7 @@ fun AutopilotScreen() {
                                             try {
                                                 val task0 = ApiClient.getTask(dep).task
                                                 if (!canRequeueTask(task0.state, task0.revision)) {
-                                                    requeueNotice = ActionNotice("依存は再投入できません（状態 ${task0.state}）。", ok = false)
+                                                    requeueNotice = ActionNotice(requeueRefusedText(task0.state), ok = false)
                                                 } else {
                                                     ApiClient.requeueTask(task0.taskId, task0.version)
                                                     requeueNotice = ActionNotice("依存を再投入しました（新しい Run の投入を待っています）。", ok = true)

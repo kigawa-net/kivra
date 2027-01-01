@@ -364,12 +364,14 @@ Wasm ビルド (`:kivra-compose-ui:compileKotlinWasmJs`) と UI jvmTest を実�
   招待の応答・離脱・Revision 提案・議論送信は `actingMatches` とサーバの主体一致で判定する。特権中は管理操作として
   `actingMatches` を許可するが、サーバは User Activity を偽装しない。
 
-- **対応付け管理 UI (2026-12-29)**: 特権モード中かつ `ASSIGNEE_MANAGE` を持つときだけ、USER Activity 詳細の Permissions タブに
-  「認証ユーザーの対応付け」節を出す。一覧は `memberRef` だけを表示し、`解除` は `DELETE .../members/{memberRef}`、追加は
-  principal (owner key) 入力で `POST .../members` を呼ぶ。owner key は応答に返らないため一覧には出さない。
-- **境界 Activity の Permissions (2026-12-29)**: 通常モードで選択中 User Activity 自身の Permissions タブを開いたときは、
-  範囲外の親 Activity を取りに行かず、親からの未割当権限は「通常モードの操作範囲外のため表示できない」と明示する。
-  自分の割当済み権限・割当記録はそのまま表示し、親の権限内容は開示しない。
+- **対応付け管理 UI (2026-12-29、2026-12-31 Keycloak 検索)**: 特権モード中かつ `ASSIGNEE_MANAGE` を持つときだけ、USER Activity 詳細の
+  Permissions タブに「認証ユーザーの対応付け」節を出す。一覧は `memberRef` だけを表示し、`解除` は `DELETE .../members/{memberRef}` を呼ぶ。
+  追加は担当に紐付く候補 (`GET /api/operation-context/member-candidates`) か、Keycloak 検索
+  (`GET /api/operation-context/keycloak-users?query=`) で表示名・ユーザー名を選んで `sub` を `POST .../members` に送る。
+  一覧に無い場合は Keycloak の sub 手入力も補助に残す。owner key / email は応答に返らず、UI にも出さない。
+- **境界 Activity の Permissions (2026-12-29)**: 通常モードで選択中 User Activity 自身の Permissions タブは
+  Activity の閲覧が全 Activity に許されるため、親 Activity を取得して表示する (以前は親を取得せず範囲外と明示していた)。
+  自分の割当済み権限・割当記録はそのまま表示する。
 - **招待待ちの Plan 名 (2026-12-29)**: Plans 一覧の招待待ち行と招待応答画面は `planName` があれば Plan 名を表示する。
   これは招待対象者に認可された最小メタデータで、Plan 本体は従来どおり参加まで読めない。
 - **旧来 API 画面の scope (2026-12-29)**: Project 配下の Run/Task/Request/Memory/Assignee 画面や旧 Project 画面は、

@@ -83,6 +83,14 @@ private fun membersGuard(): PermissionGuard = PermissionGuard(
 class OperationContextMembersRouteTest {
     private val activities = InMemoryActivityStore()
     private val members = InMemoryUserActivityMemberStore()
+    private var adminToken = ""
+    private var viewerToken = ""
+
+    private fun privilegedHeaders(principal: String, token: String): Array<Pair<String, String>> = arrayOf(
+        "X-Auth-Request-Email" to principal,
+        "X-Kivra-Operation-Mode" to "privileged",
+        "X-Kivra-Privileged-Token" to token,
+    )
 
     private fun ApplicationTestBuilder.setUp(oidcIssuer: String?, assignees: SelfDevAssigneeRepository? = null) {
         val operations = OperationContextService(
@@ -106,6 +114,9 @@ class OperationContextMembersRouteTest {
                 domainBindPerms = emptySet(), scopedBindPerms = emptySet(), revision = 0, status = ActivityStatus.ACTIVE,
             ),
         )
+        // 対応付け管理は特権モードのみ。テストは認可済み利用者の短期トークンを使う。
+        adminToken = operations.issuePrivileged(OPERATOR).token
+        viewerToken = operations.issuePrivileged(VIEWER).token
     }
 
     private suspend fun HttpResponse.jsonArray() = Json.parseToJsonElement(bodyAsText()).jsonArray
@@ -116,15 +127,16 @@ class OperationContextMembersRouteTest {
     @Test
     fun `a keycloak sub is resolved to its owner key through the configured issuer`() = testApplication {
         setUp(ISSUER)
+        val privileged = privilegedHeaders(OPERATOR, adminToken)
         val added = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.Created, added.status)
 
         val listed = client.get("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertEquals(HttpStatusCode.OK, listed.status)
         val ownerKey = oidcOwnerKey(ISSUER, SUB)!!
@@ -132,25 +144,25 @@ class OperationContextMembersRouteTest {
 
         // The full owner key is accepted as it is (same member).
         val byOwnerKey = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"principal":"$ownerKey"}""")
         }
         assertEquals(HttpStatusCode.Created, byOwnerKey.status)
         val listedAgain = client.get("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertEquals(1, listedAgain.memberRefs().size, "the sub and its owner key are the same member")
 
         // Delete by sub resolves the same owner key.
         val removed = client.delete("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.NoContent, removed.status)
         val empty = client.get("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertTrue(empty.memberRefs().isEmpty())
     }
@@ -158,21 +170,22 @@ class OperationContextMembersRouteTest {
     @Test
     fun `a sub without a configured issuer is refused fail closed`() = testApplication {
         setUp(oidcIssuer = null)
+        val privileged = privilegedHeaders(OPERATOR, adminToken)
         val refused = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":"$SUB"}""")
         }
         assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
         val ownerKey = oidcOwnerKey(ISSUER, SUB)!!
         val listed = client.get("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertTrue(listed.memberRefs().isEmpty(), "nothing is guessed or bound")
 
         // The owner key itself still works without the issuer (it carries the issuer length and value).
         val byOwnerKey = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"principal":"$ownerKey"}""")
         }
@@ -189,9 +202,11 @@ class OperationContextMembersRouteTest {
 
         testApplication {
             setUp(ISSUER, assignees = repo)
+            val privileged = privilegedHeaders(OPERATOR, adminToken)
+            val viewerPrivileged = privilegedHeaders(VIEWER, viewerToken)
 
             val candidates = client.get("/api/operation-context/member-candidates") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
             }
             assertEquals(HttpStatusCode.OK, candidates.status)
             val rows = candidates.jsonArray().map { it.jsonObject }
@@ -210,18 +225,18 @@ class OperationContextMembersRouteTest {
 
             // Add and remove through the memberRef.
             val added = client.post("/api/operation-context/activities/u1/members") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
                 contentType(ContentType.Application.Json)
                 setBody("""{"memberRef":"$personRef"}""")
             }
             assertEquals(HttpStatusCode.Created, added.status)
             val listed = client.get("/api/operation-context/activities/u1/members") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
             }
             assertEquals(listOf(personRef), listed.memberRefs())
 
             val removed = client.delete("/api/operation-context/activities/u1/members") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
                 contentType(ContentType.Application.Json)
                 setBody("""{"memberRef":"$personRef"}""")
             }
@@ -229,17 +244,17 @@ class OperationContextMembersRouteTest {
 
             // A viewer cannot list candidates; an unknown ref or both fields is 400.
             val forbidden = client.get("/api/operation-context/member-candidates") {
-                header("X-Auth-Request-Email", VIEWER)
+                viewerPrivileged.forEach { (k, v) -> header(k, v) }
             }
             assertEquals(HttpStatusCode.Forbidden, forbidden.status)
             val unknownRef = client.post("/api/operation-context/activities/u1/members") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
                 contentType(ContentType.Application.Json)
                 setBody("""{"memberRef":"0000000000000000"}""")
             }
             assertEquals(HttpStatusCode.BadRequest, unknownRef.status)
             val both = client.post("/api/operation-context/activities/u1/members") {
-                header("X-Auth-Request-Email", OPERATOR)
+                privileged.forEach { (k, v) -> header(k, v) }
                 contentType(ContentType.Application.Json)
                 setBody("""{"principal":"$SUB","memberRef":"$personRef"}""")
             }
@@ -250,8 +265,9 @@ class OperationContextMembersRouteTest {
     @Test
     fun `memberRef without the assignee store is refused fail closed`() = testApplication {
         setUp(ISSUER, assignees = null)
+        val privileged = privilegedHeaders(OPERATOR, adminToken)
         val refused = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"memberRef":"0000000000000000"}""")
         }
@@ -259,13 +275,13 @@ class OperationContextMembersRouteTest {
         // 自分自身の memberRef はストア無しでも自分に解決できる (自分を対応付ける導線)。
         val selfRef = SelfDevAssigneeRepository.memberRef(OPERATOR)
         val selfAdded = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"memberRef":"$selfRef"}""")
         }
         assertEquals(HttpStatusCode.Created, selfAdded.status)
         val listed = client.get("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertEquals(listOf(selfRef), listed.memberRefs())
     }
@@ -273,20 +289,21 @@ class OperationContextMembersRouteTest {
     @Test
     fun `invalid input and an unknown activity are refused`() = testApplication {
         setUp(ISSUER)
+        val privileged = privilegedHeaders(OPERATOR, adminToken)
         val badShape = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":"bad sub with spaces"}""")
         }
         assertEquals(HttpStatusCode.BadRequest, badShape.status)
         val blank = client.post("/api/operation-context/activities/u1/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":""}""")
         }
         assertEquals(HttpStatusCode.BadRequest, blank.status)
         val unknown = client.post("/api/operation-context/activities/no-such/members") {
-            header("X-Auth-Request-Email", OPERATOR)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"sub":"$SUB"}""")
         }

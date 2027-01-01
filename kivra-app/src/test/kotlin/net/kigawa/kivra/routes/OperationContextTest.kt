@@ -35,11 +35,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.kigawa.kivra.auth.AssigneeAccess
 import net.kigawa.kivra.auth.AssigneeLookup
+import net.kigawa.kivra.auth.KeycloakUserCandidate
 import net.kigawa.kivra.auth.PermissionMode
 import net.kigawa.kivra.auth.PermissionService
 import net.kigawa.kivra.auth.Role
 import net.kigawa.kivra.auth.RolesDefault
 import net.kigawa.kivra.auth.TaskApiIdentity
+import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.auth.resolveTaskApiIdentity
 import net.kigawa.kivra.core.hierarchy.Activity
 import net.kigawa.kivra.core.hierarchy.ActivityId
@@ -84,6 +86,7 @@ import net.kigawa.kivra.db.SelfDevAssigneeRepository
 import net.kigawa.kivra.hierarchy.InMemoryOperationAuditStore
 import net.kigawa.kivra.hierarchy.InMemoryOperationModeGrantStore
 import net.kigawa.kivra.hierarchy.InMemoryUserActivityMemberStore
+import net.kigawa.kivra.mcp.McpRateLimiter
 
 private val opIdentity: TaskApiIdentity = resolveTaskApiIdentity(
     mapOf("KIVRA_AUTH_MODE" to "oauth2-proxy", "KIVRA_RUNTIME_ENV" to "development"),
@@ -808,19 +811,203 @@ class OperationContextTest {
     }
 
     @Test
+    fun `root parent projects are shared with every normal user activity`() {
+        val planProjects = InMemoryProjectStore()
+        val h = Harness(planProjects = planProjects)
+        val rootProject = "01EEEEEEEEEEEEEEEEEEEEEEEE"
+        val unscopedProject = "01FFFFFFFFFFFFFFFFFFFFFFFF"
+        planProjects.put(
+            Project(
+                id = ProjectId(rootProject),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = ActivityId(ROOT_ID),
+            ),
+        )
+        planProjects.put(
+            Project(
+                id = ProjectId(unscopedProject),
+                parentId = null,
+                currentRevisionId = null,
+                status = ProjectStatus.ACTIVE,
+                createdAt = h.clock.instant(),
+                updatedAt = h.clock.instant(),
+                parentActivityId = null,
+            ),
+        )
+        val guard = enforceGuard()
+        val userA = (h.operations.resolve(
+            ADMIN_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_A),
+        ) as OperationResolution.Ok).context
+        val userB = (h.operations.resolve(
+            OPERATOR_OWNER,
+            guard,
+            headers(OPERATION_MODE_HEADER to "normal", OPERATION_ACTING_HEADER to USER_B),
+        ) as OperationResolution.Ok).context
+        // Root 直下は既存 Project の移行先・共有 Project。どの User Activity の通常モードからも見える。
+        assertTrue(h.operations.scope(userA).allowsProject(rootProject))
+        assertTrue(h.operations.scope(userB).allowsProject(rootProject))
+        // 親 Activity の無い Project は移行前なので見えない (fail-closed)。
+        assertFalse(h.operations.scope(userA).allowsProject(unscopedProject))
+    }
+
+    @Test
+    fun `keycloak user search and add by sub keep owner keys out of responses`() = testApplication {
+        val issuer = "https://user.example/realms/kigawa-net"
+        val sub = "alice-subject-1"
+        val h = Harness()
+        val guard = enforceGuard()
+        val candidate = KeycloakUserCandidate(sub, "Alice Example", "alice")
+        application {
+            install(ContentNegotiation) { json() }
+            routing {
+                configureOperationContextRoutes(
+                    h.operations,
+                    opIdentity,
+                    guard,
+                    oidcIssuer = issuer,
+                    keycloakUsers = { query, limit -> if (query == "alice") listOf(candidate) else emptyList() },
+                    keycloakSearchLimiter = McpRateLimiter(1),
+                )
+            }
+        }
+        val admin = "X-Auth-Request-Email" to ADMIN_OWNER
+        val adminToken = h.operations.issuePrivileged(ADMIN_OWNER).token
+        val privileged = arrayOf(
+            admin,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to adminToken,
+        )
+        // 通常モードは対応付け管理をしない。検索も特権モードだけ。
+        val normalSearch = client.get("/api/operation-context/keycloak-users?query=alice") {
+            header(admin.first, admin.second)
+            header(OPERATION_MODE_HEADER, "normal")
+            header(OPERATION_ACTING_HEADER, USER_A)
+        }
+        assertEquals(HttpStatusCode.Forbidden, normalSearch.status)
+        val found = client.get("/api/operation-context/keycloak-users?query=alice") {
+            privileged.forEach { (k, v) -> header(k, v) }
+        }
+        assertEquals(HttpStatusCode.OK, found.status)
+        val body = found.bodyAsText()
+        assertTrue(body.contains("Alice Example"))
+        assertTrue(body.contains("alice"))
+        assertTrue(body.contains(sub))
+        assertFalse(body.contains(issuer), "issuer/owner key must not be returned")
+        assertFalse(body.contains("email"), "email must not be returned")
+        assertEquals("no-store", found.headers["Cache-Control"])
+
+        // 権限のない利用者は検索できない。
+        val forbidden = client.get("/api/operation-context/keycloak-users?query=alice") {
+            header("X-Auth-Request-Email", OPERATOR_OWNER)
+            header(OPERATION_MODE_HEADER, "privileged")
+            header(OPERATION_PRIVILEGED_TOKEN_HEADER, h.operations.issuePrivileged(OPERATOR_OWNER).token)
+        }
+        assertEquals(HttpStatusCode.Forbidden, forbidden.status)
+        // 入力不備は上流を呼ぶ前に 400。
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            client.get("/api/operation-context/keycloak-users?query=") { privileged.forEach { (k, v) -> header(k, v) } }.status,
+        )
+        assertEquals(
+            HttpStatusCode.TooManyRequests,
+            client.get("/api/operation-context/keycloak-users?query=alice") { privileged.forEach { (k, v) -> header(k, v) } }.status,
+        )
+
+        // 検索結果の sub から owner key を作って対応付ける。応答には memberRef だけが出る。
+        val added = client.post("/api/operation-context/activities/$USER_A/members") {
+            privileged.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"sub":"$sub"}""")
+        }
+        assertEquals(HttpStatusCode.Created, added.status)
+        val expectedRef = SelfDevAssigneeRepository.memberRef(oidcOwnerKey(issuer, sub)!!)
+        val list = client.get("/api/operation-context/activities/$USER_A/members") { privileged.forEach { (k, v) -> header(k, v) } }
+        val listBody = list.bodyAsText()
+        assertTrue(listBody.contains(expectedRef))
+        assertFalse(listBody.contains(issuer))
+        assertFalse(listBody.contains(sub))
+        // 両方指定は 400、issuer 未設定は 503。
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            client.post("/api/operation-context/activities/$USER_A/members") {
+                privileged.forEach { (k, v) -> header(k, v) }
+                contentType(ContentType.Application.Json)
+                setBody("""{"principal":"a@example.com","sub":"$sub"}""")
+            }.status,
+        )
+    }
+
+    @Test
+    fun `keycloak user search is unavailable when not configured`() = testApplication {
+        val h = Harness()
+        application {
+            install(ContentNegotiation) { json() }
+            routing { configureOperationContextRoutes(h.operations, opIdentity, enforceGuard()) }
+        }
+        val admin = "X-Auth-Request-Email" to ADMIN_OWNER
+        // 通常モードでは最初に拒否する。
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            client.get("/api/operation-context/keycloak-users?query=alice") {
+                header(admin.first, admin.second)
+                header(OPERATION_MODE_HEADER, "normal")
+                header(OPERATION_ACTING_HEADER, USER_A)
+            }.status,
+        )
+        val privileged = arrayOf(
+            admin,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to h.operations.issuePrivileged(ADMIN_OWNER).token,
+        )
+        val res = client.get("/api/operation-context/keycloak-users?query=alice") {
+            privileged.forEach { (k, v) -> header(k, v) }
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, res.status)
+        assertTrue(res.bodyAsText().contains("KEYCLOAK_UNAVAILABLE"))
+        // sub 追加も issuer 未設定なら fail-closed。
+        val add = client.post("/api/operation-context/activities/$USER_A/members") {
+            privileged.forEach { (k, v) -> header(k, v) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"sub":"alice-subject-1"}""")
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, add.status)
+    }
+
+    @Test
     fun `activity members are listed and removed by ref without returning owner keys`() = testApplication {
         val h = Harness()
-        setUpRoutes(h, enforceGuard())
+        val guard = enforceGuard()
+        setUpRoutes(h, guard)
         val admin = "X-Auth-Request-Email" to ADMIN_OWNER
+        val privileged = arrayOf(
+            admin,
+            OPERATION_MODE_HEADER to "privileged",
+            OPERATION_PRIVILEGED_TOKEN_HEADER to h.operations.issuePrivileged(ADMIN_OWNER).token,
+        )
+        // 通常モードの管理者でも対応付け管理はできない (User Activity を偽装しない管理操作は特権のみ)。
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            client.get("/api/operation-context/activities/$USER_A/members") {
+                header(admin.first, admin.second)
+                header(OPERATION_MODE_HEADER, "normal")
+                header(OPERATION_ACTING_HEADER, USER_A)
+            }.status,
+        )
         val added = client.post("/api/operation-context/activities/$USER_A/members") {
-            header(admin.first, admin.second)
+            privileged.forEach { (k, v) -> header(k, v) }
             contentType(ContentType.Application.Json)
             setBody("""{"principal":"second@example.com"}""")
         }
         assertEquals(HttpStatusCode.Created, added.status)
 
         val list = client.get("/api/operation-context/activities/$USER_A/members") {
-            header(admin.first, admin.second)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertEquals(HttpStatusCode.OK, list.status)
         val text = list.bodyAsText()
@@ -840,24 +1027,24 @@ class OperationContextTest {
         assertEquals(HttpStatusCode.Forbidden, operatorList.status)
 
         val removed = client.delete("/api/operation-context/activities/$USER_A/members/$secondRef") {
-            header(admin.first, admin.second)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertEquals(HttpStatusCode.NoContent, removed.status)
         val after = client.get("/api/operation-context/activities/$USER_A/members") {
-            header(admin.first, admin.second)
+            privileged.forEach { (k, v) -> header(k, v) }
         }
         assertFalse(after.bodyAsText().contains(secondRef))
         assertEquals(
             HttpStatusCode.NotFound,
             client.delete("/api/operation-context/activities/$USER_A/members/$secondRef") {
-                header(admin.first, admin.second)
+                privileged.forEach { (k, v) -> header(k, v) }
             }.status,
         )
         // USER でない Activity は対応付けを持てない。
         assertEquals(
             HttpStatusCode.NotFound,
             client.get("/api/operation-context/activities/$CHILD_A/members") {
-                header(admin.first, admin.second)
+                privileged.forEach { (k, v) -> header(k, v) }
             }.status,
         )
     }

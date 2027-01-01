@@ -156,20 +156,15 @@
   承認者 (親 Activity / Order / Task 等) も選択中 User Activity の配下に限る。境界の User Activity 自身の自己改変を、範囲外の親を名乗って
   承認することを防ぐ。Plan の招待は通常モードで選択中 User Activity の配下の Activity だけを招待先にできる。特権モードだけがこれらを
   管理操作として上書きする。特権開始の可否も、トークン利用時と同じ実効権限 `PRIVILEGED_MODE` で判定する (SHADOW の legacy 権限で開始だけ通らない)。
-- **対応付け管理 (2026-12-29 補強)**: USER Activity を作成すると作成者は自動対応付けされる。管理者 (`ASSIGNEE_MANAGE`) は
-  `GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は返さず、SHA-256 先頭 16 hex の
-  `memberRef` のみ)、`POST /api/operation-context/activities/{id}/members` (principal 指定追加)、
-  `DELETE .../members` (principal 指定解除) と `DELETE .../members/{memberRef}` (`memberRef` 解除) で操作する。
-  本文は `principal` (owner key / 旧来の principal 文字列をそのまま)・`sub` (Keycloak の sub。サーバが
-  `KIVRA_OIDC_ISSUER` から owner key を組み立てる。担当者の紐付けと同じ規約)・`memberRef` (候補一覧の ref を担当の紐付けから
-  戻す) のどれか 1 つ。issuer 未設定で `sub` のときは 503 で拒否する (fail closed、推測しない)。UI の手動入力は `sub` を送る。
-  対応付けの候補は `GET /api/operation-context/member-candidates` (ASSIGNEE_MANAGE) が担当に紐付く認証ユーザーを
-  `memberRef` + 担当の表示名・ロール・状態で返す (owner key は返さない、仮のトークン主体は除外)。**要求している本人の候補は
-  担当に未紐付けでも常に含める** (`self: true`、表示名「自分」)。`POST/DELETE .../members` は
-  `principal` の代わりに `memberRef` も受け付け、担当の紐付けから owner key に戻す (自分自身の `memberRef` はストア無しでも
-  本人に解決、それ以外で assignee ストア未設定時は 503)。UI は候補一覧から「追加」で対応付ける (本人の行は「（自分）」と表示)。
-  手動入力 (sub / owner key) も補助として残す。UI は対応付けの変更後と特権モード終了時、更新・SSE・定期読み直しで
-  `/api/operation-context/user-activities` を取り直す (対応付け直後にヘッダの候補が空表示のままにならない)。
+- **対応付け管理 (2026-12-29 補強、2026-12-31 Keycloak 検索・特権強制)**: USER Activity を作成すると作成者は自動対応付けされる。対応付け管理 API は
+  特権モード + `ASSIGNEE_MANAGE` の両方を要求する。`GET /api/operation-context/activities/{id}/members` で対応付け一覧を取得し (owner key は
+  返さず、SHA-256 先頭 16 hex の `memberRef` のみ)、`GET /api/operation-context/member-candidates` (担当に紐付く認証ユーザーと要求者本人の候補を
+  `memberRef` + 表示名・ロール・状態 + `self` で返し owner key は返さない)、`GET /api/operation-context/keycloak-users?query=` (担当に紐付かない
+  認証ユーザーを Keycloak Admin API で表示名・ユーザー名検索。`sub` / 表示名 / username のみを返し owner key / email は返さない) で候補を得る。
+  `POST/DELETE .../members` は `principal` (owner key または旧来 principal)・`sub` (Keycloak の sub。サーバが `KIVRA_OIDC_ISSUER` から owner key を
+  組み立てる)・`memberRef` (担当の紐付けから owner key に戻す) のどれか 1 つ。issuer 未設定で `sub` のときは 503 で拒否する (fail closed、推測しない)。
+  UI は担当に紐付く候補一覧・Keycloak 検索候補から選び、手動入力も補助として残す。対応付けの変更後は `/api/operation-context/user-activities` を
+  取り直す (対応付け直後にヘッダの候補が空表示のままにならない)。
   管理 UI は特権モード中かつ `ASSIGNEE_MANAGE` を持つ利用者だけに、Activity 詳細の Permissions タブ内
   「認証ユーザーの対応付け」節として出す (独立した第三系統・サイドナビは追加しない)。
 - **旧来 API の Project scope (2026-12-29 補強)**: `/api/projects`、`/api/projects/{id}/*`、`/api/plan-projects/{id}/*`、
@@ -179,7 +174,8 @@
   一覧は `ProjectFilter.Within` と既存 ReadScope の交差で絞り、範囲外の直接参照・変更は 403 `FORBIDDEN_SCOPE`
   (既存の隠蔽方針を通る経路は従来どおり 404)、選択中 User Activity の Project に紐づけられない全対象操作
   (Project 新規作成・backfill・`POST /api/tasks`・全体 autopilot 操作・条件一括記憶削除・assignee 全体管理など) は
-  通常モードで拒否する (fail-closed)。特権 / LEGACY は従来どおり全対象。既存 API の互換は変えない。MCP は下記「MCP の操作コンテキスト」。
+  通常モードで拒否する (fail-closed)。既存 Project は V92 で `parent_activity_id` を Root 直下へ一括移行し、Root 直下の Project は
+  通常モードでも共有対象とする (Activity 木の一覧は選択中 User Activity の部分木のまま)。特権 / LEGACY は従来どおり全対象。
 - **MCP の操作コンテキスト (2026-12-29)**: `/mcp` は操作ヘッダ (`X-Kivra-Operation-Mode` / `X-Acting-Activity` /
   `X-Kivra-Privileged-Token`) を持つ要求だけ操作コンテキストを解決する (REST と同じ `OperationContextService`)。解決が拒否されれば
   その要求は JSON-RPC error (HTTP 403 `acting_required` / `acting_forbidden` / `privileged_*`、400 は `invalid_operation_mode`) で

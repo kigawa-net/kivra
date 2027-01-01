@@ -198,6 +198,7 @@ class RolesCoverageArchitectureTest {
         // 操作コンテキスト (V87): 通常モードの User Activity 選択、特権モードの開始、User Activity への対応付け。
         "GET /api/operation-context/user-activities" to Permission.READ,
         "GET /api/operation-context/member-candidates" to Permission.ASSIGNEE_MANAGE,
+        "GET /api/operation-context/keycloak-users" to Permission.ASSIGNEE_MANAGE,
         "GET /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
         "POST /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
         "DELETE /api/operation-context/activities/{id}/members" to Permission.ASSIGNEE_MANAGE,
@@ -490,8 +491,8 @@ class RolesCoverageArchitectureTest {
         "routes/HierarchyRoutes.kt" to 32,
         // Hierarchy の変更通知 (SSE) は接続時に 1 回だけ認証する。
         "routes/HierarchyEventRoutes.kt" to 1,
-        // Operation context (V87): seven handlers each resolve the Task API identity once (members list/remove by ref added).
-        "routes/OperationContextRoutes.kt" to 8,
+        // Operation context (V87): nine handlers each resolve the Task API identity once (member candidates + Keycloak user search).
+        "routes/OperationContextRoutes.kt" to 9,
         // The five run/artifact handlers each resolve the Task API identity once.
         "routes/HierarchyRunRoutes.kt" to 6,
         // The thirteen budget handlers each resolve the Task API identity once.

@@ -24,6 +24,7 @@ import net.kigawa.kivra.ui.LocalCallerPermissions
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyPerm
+import net.kigawa.kivra.ui.api.ApiKeycloakUserCandidate
 import net.kigawa.kivra.ui.api.ApiOperationContext
 import net.kigawa.kivra.ui.bindingPermsText
 import net.kigawa.kivra.ui.grantSourceKind
@@ -198,12 +199,17 @@ internal fun GrantForm(granterKind: String, granterId: String, onGranted: () -> 
 /**
  * 認証ユーザーと User Activity の対応付け (docs/design/23 V87)。
  * Activity の Permissions タブ内に置き、独立した第三系統は作らない。特権モードかつ ASSIGNEE_MANAGE のある利用者だけに表示する。
- * owner key は応答に返らないため memberRef で一覧・解除し、追加は Keycloak の sub (または owner key) を入力する。
- * sub のみの入力はサーバ側で OIDC issuer から owner key に組み立てられる (担当の紐付けと同じ規約)。
+ * owner key は応答に返らないため memberRef で一覧・解除する。担当に紐付く候補・Keycloak 検索の候補から選び、
+ * 一覧に無い認証ユーザーは Keycloak の sub を手入力する (サーバが OIDC issuer から owner key を組み立てる)。
  */
 /** 候補の表示名。本人の候補には「（自分）」を付ける。 */
 private fun candidateLabel(candidate: net.kigawa.kivra.ui.api.ApiOperationMemberCandidate): String =
     if (candidate.self && candidate.displayName != "自分") "${candidate.displayName}（自分）" else candidate.displayName
+
+/** Keycloak 検索候補の表示名。username が表示名と異なるときだけ併記する。 */
+private fun keycloakCandidateLabel(candidate: ApiKeycloakUserCandidate): String =
+    candidate.username?.takeIf { it.isNotBlank() && it != candidate.displayName }
+        ?.let { "${candidate.displayName} ($it)" } ?: candidate.displayName
 
 @Composable
 internal fun ActivityMembersSection(activityId: String) {
@@ -215,18 +221,21 @@ internal fun ActivityMembersSection(activityId: String) {
     val members = rememberLoad("operation-members" to activityId to reload) {
         ApiClient.getOperationUserActivityMembers(activityId)
     }
-    val candidates = rememberLoad("operation-member-candidates" to reload) {
+    val candidateRows = rememberLoad("operation-member-candidates" to reload) {
         ApiClient.getOperationMemberCandidates()
     }
     val scope = rememberCoroutineScope()
-    var principal by remember(activityId) { mutableStateOf("") }
+    var subInput by remember(activityId) { mutableStateOf("") }
+    var searchQuery by remember(activityId) { mutableStateOf("") }
+    var keycloakRows by remember(activityId) { mutableStateOf<List<ApiKeycloakUserCandidate>?>(null) }
+    var keycloakSearching by remember(activityId) { mutableStateOf(false) }
     var busy by remember(activityId) { mutableStateOf(false) }
     var error by remember(activityId) { mutableStateOf<String?>(null) }
     var result by remember(activityId) { mutableStateOf<String?>(null) }
-    val candidateRows = candidates.value.orEmpty()
-    val candidateByRef = candidateRows.associateBy { it.memberRef }
+    val boundRows = candidateRows.value.orEmpty()
+    val boundByRef = boundRows.associateBy { it.memberRef }
     val boundRefs = members.value.orEmpty().map { it.memberRef }.toSet()
-    val addable = candidateRows.filter { it.memberRef !in boundRefs }
+    val addable = boundRows.filter { it.memberRef !in boundRefs }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SelectableText("認証ユーザーの対応付け", style = MaterialTheme.typography.titleSmall)
         SelectableText(
@@ -236,11 +245,11 @@ internal fun ActivityMembersSection(activityId: String) {
         )
         LoadedList(members, emptyText = "対応付けられた認証ユーザーはありません。") { rows ->
             rows.forEach { member ->
-                val candidate = candidateByRef[member.memberRef]
+                val bound = boundByRef[member.memberRef]
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
-                        if (candidate != null) {
-                            SelectableText("${candidateLabel(candidate)}（${candidate.role} / ${candidate.state}）")
+                        if (bound != null) {
+                            SelectableText("${candidateLabel(bound)}（${bound.role} / ${bound.state}）")
                             SelectableText(
                                 "memberRef: ${member.memberRef}",
                                 style = MaterialTheme.typography.bodySmall,
@@ -275,7 +284,7 @@ internal fun ActivityMembersSection(activityId: String) {
         }
         SelectableText("対応付けする認証ユーザーを一覧から選ぶ", style = MaterialTheme.typography.titleSmall)
         LoadedList(
-            candidates,
+            candidateRows,
             emptyText = "対応付けの候補がありません。担当の管理で認証ユーザーを担当に紐付けてください。",
         ) { _ ->
             if (addable.isEmpty()) {
@@ -319,15 +328,93 @@ internal fun ActivityMembersSection(activityId: String) {
                 }
             }
         }
-        SelectableText("手動入力（一覧に無い認証ユーザー）", style = MaterialTheme.typography.titleSmall)
+        SelectableText("Keycloak で認証ユーザーを検索", style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(
-            value = principal,
-            onValueChange = { principal = it; error = null },
+            value = searchQuery,
+            onValueChange = { searchQuery = it; error = null },
+            label = { SelectableText("表示名・ユーザー名で検索") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Button(
+            enabled = !busy && !keycloakSearching && searchQuery.isNotBlank(),
+            onClick = {
+                if (searchQuery.isBlank()) return@Button
+                keycloakSearching = true
+                error = null
+                result = null
+                keycloakRows = null
+                scope.launch {
+                    try {
+                        keycloakRows = ApiClient.searchKeycloakUsers(searchQuery.trim())
+                    } catch (e: Exception) {
+                        error = loadErrorMessage(e)
+                    } finally {
+                        keycloakSearching = false
+                    }
+                }
+            },
+        ) { SelectableText("Keycloak で検索") }
+        if (keycloakSearching) {
+            SelectableText(
+                "検索中…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        keycloakRows?.let { rows ->
+            if (rows.isEmpty()) {
+                SelectableText(
+                    "該当する認証ユーザーが見つかりません。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                rows.forEach { candidate ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SelectableText(keycloakCandidateLabel(candidate))
+                            SelectableText(
+                                "Keycloak sub: ${candidate.sub}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                busy = true
+                                error = null
+                                result = null
+                                scope.launch {
+                                    try {
+                                        ApiClient.addOperationUserActivityMemberBySub(activityId, candidate.sub)
+                                        result = "${keycloakCandidateLabel(candidate)} を対応付けました。"
+                                        keycloakRows = null
+                                        searchQuery = ""
+                                        reload += 1
+                                        requestRefresh()
+                                    } catch (e: Exception) {
+                                        error = loadErrorMessage(e)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                        ) { SelectableText("対応付ける") }
+                    }
+                }
+            }
+        }
+        SelectableText("手動入力（Keycloak 検索で見つからない場合）", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+            value = subInput,
+            onValueChange = { subInput = it; error = null },
             label = { SelectableText("認証ユーザーの Keycloak の sub") },
             supportingText = {
                 SelectableText(
                     "入力した sub は、サーバが設定済みの OIDC issuer から owner key を組み立てる（担当の紐付けと同じ規約）。" +
-                        "通常は上の候補一覧から選ぶ。入力した値は送信後に消える。",
+                        "通常は上の候補一覧・Keycloak 検索から選ぶ。入力した値は送信後に消える。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -338,15 +425,15 @@ internal fun ActivityMembersSection(activityId: String) {
         result?.let { SelectableText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         error?.let { SelectableText("エラー: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         Button(
-            enabled = !busy && principal.isNotBlank(),
+            enabled = !busy && subInput.isNotBlank(),
             onClick = {
                 busy = true
                 error = null
                 result = null
                 scope.launch {
                     try {
-                        ApiClient.addOperationUserActivityMemberBySub(activityId, principal.trim())
-                        principal = ""
+                        ApiClient.addOperationUserActivityMemberBySub(activityId, subInput.trim())
+                        subInput = ""
                         result = "対応付けました。"
                         reload += 1
                         requestRefresh()

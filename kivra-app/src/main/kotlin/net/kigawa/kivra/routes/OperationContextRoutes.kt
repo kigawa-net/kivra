@@ -2,6 +2,7 @@ package net.kigawa.kivra.routes
 
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -9,12 +10,17 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import net.kigawa.kivra.auth.KeycloakUserDirectory
+import net.kigawa.kivra.auth.KeycloakUserSearcher
 import net.kigawa.kivra.auth.Permission
 import net.kigawa.kivra.auth.TaskApiIdentity
 import net.kigawa.kivra.auth.oidcOwnerKey
 import net.kigawa.kivra.core.hierarchy.ActivityId
 import net.kigawa.kivra.db.SelfDevAssigneeRepository
+import net.kigawa.kivra.mcp.McpRateLimiter
+import org.slf4j.LoggerFactory
 
 /** `GET /api/operation-context/user-activities` の 1 行。通常モードで選べる User Activity。 */
 @Serializable
@@ -57,9 +63,19 @@ data class OperationMemberCandidateJson(
     val self: Boolean,
 )
 
+/** Keycloak ユーザー検索の候補 1 件。owner key / email は返さず、選択に必要な最小項目だけを返す。 */
+@Serializable
+data class KeycloakUserCandidateJson(
+    val sub: String,
+    val displayName: String,
+    val username: String? = null,
+)
+
 private val OPERATION_CONTEXT_ID_SHAPE = Regex("[A-Za-z0-9_\\-.]{1,64}")
 private val OPERATION_MEMBER_REF_SHAPE = Regex("[0-9a-f]{16}")
 private val MAX_PRINCIPAL_CHARS = 256
+private const val KEYCLOAK_SEARCH_PER_MINUTE = 30
+private val operationContextLog = LoggerFactory.getLogger("net.kigawa.kivra.operation.context")
 
 /** 対応付けの `principal` 入力の解決結果。 */
 internal sealed interface MemberPrincipalResolution {
@@ -94,15 +110,33 @@ internal fun resolveMemberSub(raw: String?, oidcIssuer: String?): MemberPrincipa
 }
 
 /**
+ * 対応付け管理 (候補一覧・Keycloak 検索・member 操作) の操作コンテキスト。ASSIGNEE_MANAGE に加えて特権モードを要求する。
+ * 通常モードは User Activity の配下スコープであり、対応付けの管理操作は User Activity を偽装しない特権だけが行う。
+ * 権限モード OFF の開発用は従来どおり LEGACY を許す。
+ */
+private suspend fun ApplicationCall.requirePrivilegedMemberOperation(
+    principal: String,
+    guard: PermissionGuard,
+    operations: OperationContextService,
+): OperationContext? {
+    val operation = resolveOperation(principal, guard, operations) ?: return null
+    if (!operation.isPrivileged) {
+        respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+        return null
+    }
+    return operation
+}
+
+/**
  * 操作コンテキスト (通常の User Activity 選択・特権モード開始/終了・User Activity の対応付け) の API (V87)。
  *
  * - 選択候補は認証ユーザーが対応付けられた ACTIVE な USER Activity だけ。
  * - 特権モード開始はサーバ側で PRIVILEGED_MODE を持つ者 (ENFORCE では ADMIN) のみ。開始のたびに短期トークンを発行し、
  *   終了・失効・ログアウトで無効になる。トークンはハッシュだけを保存する。
- * - User Activity の対応付けは管理者 (ASSIGNEE_MANAGE) のみが行える。応答に owner key は返さない。
- *   追加/解除は `principal` (owner key をそのまま)・`sub` (Keycloak の sub。設定済み OIDC issuer から owner key を
- *   組み立てる。issuer 未設定は 503 で fail closed)・`memberRef` (候補一覧の ref を担当の紐付けから戻す。
- *   assignee ストア未設定は 503) のどれか 1 つを受け付ける。
+ * - User Activity の対応付けは特権モード + ASSIGNEE_MANAGE のみ。応答に owner key は返さない。追加/解除は
+ *   `principal` (owner key をそのまま)・`sub` (Keycloak の sub。設定済み OIDC issuer から owner key を組み立てる。issuer 未設定は
+ *   503 で fail closed)・`memberRef` (候補一覧の ref を担当の紐付けから戻す。assignee ストア未設定は 503) のどれか 1 つ。
+ * - Keycloak 検索は同じ権限で Keycloak Admin API の service account を使う。応答は sub / displayName / username のみ。
  */
 internal fun Route.configureOperationContextRoutes(
     operations: OperationContextService,
@@ -115,6 +149,9 @@ internal fun Route.configureOperationContextRoutes(
      * (候補は空、memberRef での対応付けは 503 で fail closed)。
      */
     assignees: SelfDevAssigneeRepository? = null,
+    /** Keycloak Admin API のユーザー検索。未配線なら検索 API は 503 (他の対応付け経路には影響しない)。 */
+    keycloakUsers: KeycloakUserSearcher? = null,
+    keycloakSearchLimiter: McpRateLimiter = McpRateLimiter(KEYCLOAK_SEARCH_PER_MINUTE),
 ) {
     fun resolveTarget(principal: String, body: UserActivityMemberRequest?): MemberPrincipalResolution {
         if (body == null) return MemberPrincipalResolution.Invalid
@@ -164,6 +201,7 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
             return@get
         }
+        call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@get
         val rows = try {
             assignees?.memberCandidates().orEmpty()
         } catch (_: Exception) {
@@ -188,6 +226,54 @@ internal fun Route.configureOperationContextRoutes(
         call.respond(HttpStatusCode.OK, candidates)
     }
 
+    // Keycloak のユーザーを表示名・ユーザー名で検索する。担当に紐付いていない認証ユーザーも対応付けられる。
+    get("/api/operation-context/keycloak-users") {
+        val principal = identity.principal(call.request.headers)
+        if (principal == null) {
+            call.respond(HttpStatusCode.Unauthorized, OperationErrorBody("unauthorized"))
+            return@get
+        }
+        if (!guard.permits(principal, Permission.ASSIGNEE_MANAGE, "operation_user_activity_member_search")) {
+            call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
+            return@get
+        }
+        call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@get
+        // 認証ユーザーの検索結果は個人情報を含むためキャッシュさせない。
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        val directory = keycloakUsers
+        if (directory == null) {
+            call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("keycloak unavailable", "KEYCLOAK_UNAVAILABLE"))
+            return@get
+        }
+        val query = call.request.queryParameters["query"]?.trim()
+        if (query == null || query.isEmpty() || query.length > KeycloakUserDirectory.QUERY_MAX_CHARS ||
+            query.any { it.isISOControl() }
+        ) {
+            call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid query"))
+            return@get
+        }
+        if (!keycloakSearchLimiter.allow(principal)) {
+            call.respond(HttpStatusCode.TooManyRequests, OperationErrorBody("rate limited", "RATE_LIMITED"))
+            return@get
+        }
+        val candidates = try {
+            directory.search(query, KeycloakUserDirectory.MAX_RESULTS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 上流の応答本文や設定値は返さない。ログには例外種別だけを残す。
+            operationContextLog.warn("keycloak user search failed: {}", e.javaClass.simpleName)
+            call.respond(HttpStatusCode.ServiceUnavailable, OperationErrorBody("keycloak unavailable", "KEYCLOAK_UNAVAILABLE"))
+            return@get
+        }
+        call.respond(
+            HttpStatusCode.OK,
+            candidates.take(KeycloakUserDirectory.MAX_RESULTS).map {
+                KeycloakUserCandidateJson(it.sub, it.displayName, it.username)
+            },
+        )
+    }
+
     get("/api/operation-context/activities/{id}/members") {
         val principal = identity.principal(call.request.headers)
         if (principal == null) {
@@ -198,6 +284,7 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
             return@get
         }
+        call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@get
         val id = call.pathParam("id").orEmpty()
         if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
@@ -224,6 +311,7 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
             return@post
         }
+        val memberOperation = call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@post
         val id = call.pathParam("id").orEmpty()
         if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
@@ -248,7 +336,7 @@ internal fun Route.configureOperationContextRoutes(
             return@post
         }
         operations.logAudit(
-            OperationContext(principal, OperationMode.NORMAL),
+            memberOperation,
             "USER_ACTIVITY_MEMBER_ADD",
             "ACTIVITY/$id",
             "CREATED",
@@ -267,6 +355,7 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
             return@delete
         }
+        val removeOperation = call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@delete
         val id = call.pathParam("id").orEmpty()
         if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
@@ -288,7 +377,7 @@ internal fun Route.configureOperationContextRoutes(
         val ownerKey = (target as MemberPrincipalResolution.Ok).ownerKey
         val removed = operations.removeUserMember(ActivityId(id), ownerKey)
         operations.logAudit(
-            OperationContext(principal, OperationMode.NORMAL),
+            removeOperation,
             "USER_ACTIVITY_MEMBER_REMOVE",
             "ACTIVITY/$id",
             if (removed) "REMOVED" else "NOT_FOUND",
@@ -311,6 +400,7 @@ internal fun Route.configureOperationContextRoutes(
             call.respond(HttpStatusCode.Forbidden, OperationErrorBody("forbidden"))
             return@delete
         }
+        val removeOperation = call.requirePrivilegedMemberOperation(principal, guard, operations) ?: return@delete
         val id = call.pathParam("id").orEmpty()
         if (!OPERATION_CONTEXT_ID_SHAPE.matches(id)) {
             call.respond(HttpStatusCode.BadRequest, OperationErrorBody("invalid id"))
@@ -323,7 +413,7 @@ internal fun Route.configureOperationContextRoutes(
         }
         val removed = operations.removeUserMemberByRef(ActivityId(id), memberRef)
         operations.logAudit(
-            OperationContext(principal, OperationMode.NORMAL),
+            removeOperation,
             "USER_ACTIVITY_MEMBER_REMOVE",
             "ACTIVITY/$id",
             if (removed) "REMOVED" else "NOT_FOUND",

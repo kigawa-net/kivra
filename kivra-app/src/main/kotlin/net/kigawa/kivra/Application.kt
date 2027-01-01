@@ -911,6 +911,8 @@ internal fun Application.appModule(env: Map<String, String>) {
         }
     }
 
+    // V87 追補: 対応付け UI の認証ユーザー候補検索 (Keycloak Admin API)。資格情報が未設定なら無効。
+    val keycloakUserDirectory = net.kigawa.kivra.auth.KeycloakUserDirectory.fromEnv(env)
 
     val agentParts = agentApiSettings.auth?.let { auth ->
         AgentApiDeps(
@@ -1022,6 +1024,8 @@ internal fun Application.appModule(env: Map<String, String>) {
                 oidcIssuer = env["KIVRA_OIDC_ISSUER"]?.trim()?.takeIf { it.isNotEmpty() },
                 // 対応付け候補 (担当に紐付く認証ユーザー) の一覧と memberRef からの解決。
                 assignees = assigneeRepo,
+                // Keycloak Admin API で一覧に無い認証ユーザーを検索する。資格情報未設定なら 503。
+                keycloakUsers = keycloakUserDirectory,
             )
             configureProjectRoutes(
                 projectRepo, runs, taskApiIdentityWithSession, permissionGuard, selfDevSettings.config?.repo,

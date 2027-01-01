@@ -113,11 +113,12 @@ internal val MIGRATION_FILES = mapOf(
     89 to "V89__planner_costs.sql",
     90 to "V90__planner_memories.sql",
     91 to "V91__plan_judgements.sql",
+    92 to "V92__root_project_migration.sql",
 )
 
 /** The versions applied on the full chain. V22 and V30 are never used (reserved gaps), so the list skips them. */
 internal val EXPECTED_APPLIED_VERSIONS: List<String> =
-    ((1..21) + (23..29) + (31..91)).map { it.toString() }
+    ((1..21) + (23..29) + (31..92)).map { it.toString() }
 
 /**
  * Versions left unused on purpose. V22 is reserved and V30 is left for another change.
@@ -165,6 +166,67 @@ class MigrationChainTest {
             }
             assertEquals("demo-a", projects.claudeAccount(projectId))
         }
+
+    @Test
+    fun `V92 moves projects without a parent under the existing root and fills a missing project activity`() {
+        val existing = "01M60ZK1HCMFPQNC4ZZNVZNVZ5"
+        val migrated = "01M60ZK1HCMFPQNC4ZZNVZNVZ6"
+        TestDb { ds ->
+            migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 87 }.toIntArray())
+            ds.connection.use { conn ->
+                conn.createStatement().use { st ->
+                    // Existing root and a P4c project Activity for the second project.
+                    st.execute("INSERT INTO hierarchy_activities (id, parent_id, type, name, description, operation_kind, operation_config, domain_binds, scoped_binds, revision, status, project_id, created_at, updated_at) " +
+                        "VALUES ('root-x', NULL, 'AI', 'Root', '', 'Noop', '{}', '[]', '[]', 0, 'ACTIVE', NULL, NOW(6), NOW(6))")
+                    st.execute("INSERT INTO hierarchy_activities (id, parent_id, type, name, description, operation_kind, operation_config, domain_binds, scoped_binds, revision, status, project_id, created_at, updated_at) " +
+                        "VALUES ('p4c-proj-$existing', 'root-x', 'SYSTEM', '$existing', '', 'Noop', '{}', '[]', '[]', 0, 'ACTIVE', '$existing', NOW(6), NOW(6))")
+                    st.execute("INSERT INTO projects (project_id, name, description, created_at, updated_at) VALUES ('$existing', 'Existing', NULL, NOW(6), NOW(6))")
+                    st.execute("INSERT INTO projects (project_id, name, description, created_at, updated_at) VALUES ('$migrated', 'Migrated', NULL, NOW(6), NOW(6))")
+                }
+            }
+        }.use { db ->
+            classpathFlyway(db.dataSource).migrate()
+            classpathFlyway(db.dataSource).validate()
+            transaction(db.database) {
+                val parents = execQuery("SELECT project_id, parent_activity_id FROM projects ORDER BY project_id") {
+                    it.getString(1) to it.getString(2)
+                }.toMap()
+                assertEquals(mapOf(existing to "root-x", migrated to "root-x"), parents)
+                assertEquals(1, execQuery("SELECT COUNT(*) FROM hierarchy_activities WHERE parent_id IS NULL") { it.getInt(1) }.single())
+                // 既存の project Activity は再利用し、無いものだけ Root 直下に作る。
+                assertEquals(1, execQuery("SELECT COUNT(*) FROM hierarchy_activities WHERE project_id = ?", existing) { it.getInt(1) }.single())
+                assertEquals("p4c-proj-$existing", execQuery("SELECT id FROM hierarchy_activities WHERE project_id = ?", existing) { it.getString(1) }.single())
+                assertEquals("v92-proj-$migrated", execQuery("SELECT id FROM hierarchy_activities WHERE project_id = ?", migrated) { it.getString(1) }.single())
+            }
+        }
+    }
+
+    @Test
+    fun `V92 creates a root only when projects exist and no root exists`() {
+        val projectId = "01M60ZK1HCMFPQNC4ZZNVZNVZ7"
+        TestDb().use { db ->
+            // The full chain on a fresh DB has no projects, so V92 invents no root.
+            transaction(db.database) {
+                assertEquals(0, execQuery("SELECT COUNT(*) FROM hierarchy_activities") { it.getInt(1) }.single())
+            }
+        }
+        TestDb { ds ->
+            migrateOnly(ds, *MIGRATION_FILES.keys.filter { it <= 87 }.toIntArray())
+            ds.connection.use { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("INSERT INTO projects (project_id, name, description, created_at, updated_at) VALUES ('$projectId', 'Legacy', NULL, NOW(6), NOW(6))")
+                }
+            }
+        }.use { db ->
+            classpathFlyway(db.dataSource).migrate()
+            transaction(db.database) {
+                val rootId = execQuery("SELECT id FROM hierarchy_activities WHERE parent_id IS NULL") { it.getString(1) }.single()
+                assertEquals("v92-root", rootId)
+                assertEquals(rootId, execQuery("SELECT parent_activity_id FROM projects WHERE project_id = ?", projectId) { it.getString(1) }.single())
+                assertEquals("v92-proj-$projectId", execQuery("SELECT id FROM hierarchy_activities WHERE project_id = ?", projectId) { it.getString(1) }.single())
+            }
+        }
+    }
 
     @Test
     fun `empty database applies V1 to V21, V23, V24, V25, V26 and V27 in order and flyway validate passes`() = TestDb().use { db ->

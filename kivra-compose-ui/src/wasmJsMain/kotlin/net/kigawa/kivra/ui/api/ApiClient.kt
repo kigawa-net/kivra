@@ -1645,6 +1645,10 @@ private class HierarchyCreateTaskBody(
             OperationUserActivityMemberRefBody(memberRef),
         )
 
+    /** Keycloak の認証ユーザーを表示名・ユーザー名で検索する (特権モード + ASSIGNEE_MANAGE)。 */
+    suspend fun searchKeycloakUsers(query: String): List<ApiKeycloakUserCandidate> =
+        getJson("/api/operation-context/keycloak-users?query=${percentEncode(query)}", quiet = true)
+
     /** memberRef で対応付けを解除する。 */
     suspend fun removeOperationUserActivityMember(activityId: String, memberRef: String) =
         writeWith(

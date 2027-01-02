@@ -188,6 +188,11 @@ class PlanDbTest {
         assertEquals(ProjectStatus.CREATED, applied.project.status)
         assertNull(applied.project.parentId)
         assertEquals(1L, applied.revision.revision)
+        // 既存 Project API も同じ行を読む (docs/design/30-existing-project-api.md)。
+        assertEquals("CREATED", row.status)
+        assertEquals(applied.revision.id.value, row.currentRevisionId)
+        assertNull(row.parentId)
+        assertNull(row.parentActivityId)
 
         // 同じ確定 Plan の再適用では Project を作り直さない (§19 Idempotency)。
         val again = assertIs<PlanApplyResult.Applied>(plans.apply(create.id))
@@ -442,6 +447,9 @@ class PlanDbTest {
         val renamed = assertNotNull(ProjectRepository(db.database, db.clock).get(legacy.projectId))
         assertEquals("Legacy 改訂", renamed.name)
         assertEquals(legacy.createdAt, renamed.createdAt)
+        assertEquals("ACTIVE", renamed.status)
+        assertEquals(applied.revision.id.value, renamed.currentRevisionId)
+        assertNull(renamed.parentId)
         // Plan の行は基準 null のまま読める。
         assertNull(DbPlanStore(db.database).get(replan.id)?.baseProjectRevisionId)
     }

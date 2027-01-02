@@ -28,6 +28,7 @@
 | Project からの再計画 (確定 UI 仕様 2026-12-25) | UI は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 指定済みで開く。ドメイン/API は既存の REPLAN (`targetProjectId` + `baseProjectRevisionId`) のまま | docs/design/19 §3.0 |
 | Revision | Plan Revision と Project Revision を 1:1 で対応。同じ Plan Revision から Project Revision を二度作らない | 仕様 §10.3, §19 Idempotency |
 | 既存 Project の初回 Replan | Revision を持たない Project は基準なしで REPLAN を作り、適用で Revision 1 を作る (ID・状態・作成時刻は不変) | 仕様 §10, §10.3、`docs/design/28-first-replan.md` |
+| 既存 Project API との統合 | `/api/projects` の応答に `status` / `parentId` / `parentActivityId` / `currentRevisionId` を読み取り専用で追加。正本は共通の `projects` 表 | 仕様 §20 未確定の暫定、`docs/design/30-existing-project-api.md` |
 
 ## 2. Project の同一性 (既存 `projects` との統合)
 
@@ -185,7 +186,8 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 | `POST /api/plan-projects/{id}/status` | Project の状態変更 (本文に任意の `reason`) |
 
 Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよう `/api/plan-projects` に置く。
-既存 Project API との一本化は後続 (§11)。
+既存 `/api/projects` の応答にも Plan / Project の列を読み取り専用で載せる (`docs/design/30-existing-project-api.md`)。
+ルートの一本化は後続 (§10)。
 
 ## 8. 実装場所とテスト
 
@@ -277,8 +279,10 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
   (§4.2)。適用時の `REVISION_MISMATCH` → `APPLY_FAILED` の検査も維持。Revision を持たない Project への基準なしの
   REPLAN が 2 つある場合も同じ (先に適用した方だけが通る、docs/design/28)。
 - **全 Planner 離脱**: 離脱自体は許す。確定は `NO_ACTIVE_PLANNERS` で失敗する。再招待・取消の自動化は無い。
-- **既存 Project API との統合**: `/api/projects` と `/api/plan-projects` は併存。Project の木を既存 API に
-  出すかは未確定。
+- **既存 Project API との統合**: `/api/projects` の応答に `status` / `parentId` / `parentActivityId` / `currentRevisionId` を
+  読み取り専用で追加した (2027-01-02、`docs/design/30-existing-project-api.md`。マイグレーションなし、V84/V86 の列を読む)。
+  UI のプロジェクト一覧とダッシュボードにも状態を表示する。`/api/plan-projects` とのルート一本化、既存 API からの状態・親の変更、
+  Project の木の編集は未確定のまま。
 
 ## V87 追補 (2026-12-27): 操作主体と Plan
 

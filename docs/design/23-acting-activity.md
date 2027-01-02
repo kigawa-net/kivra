@@ -5,7 +5,8 @@
 - 前提: `docs/design/20-plan-project.md` (Plan / Planner / Project)、`docs/design/18-activity-order-task-hierarchy.md`
 - 状態: 実装済み (V87、2026-12-27)。旧 2026-12-19 版の「表示専用の Operator / Root 選択」と `X-Acting-Activity` のみの検査を置き換える。
   2026-12-31 追補: 既存 Project の Root 移行 (V92) と Keycloak ユーザー検索による対応付け
-- 日付: 2026-12-19 初版、2026-12-27 V87 改定、2026-12-31 V92 追補
+  2027-01-02 追補: Keycloak 26.8.2 以降の Admin REST API audience (`kc-admin-api`) と dev の設定
+- 日付: 2026-12-19 初版、2026-12-27 V87 改定、2026-12-31 V92 追補、2027-01-02 追補
 
 ## 1. 背景
 
@@ -82,8 +83,14 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 - `auth/KeycloakUserDirectory.kt`: Keycloak Admin API の service-account client でユーザー検索する。設定は
   `KIVRA_KEYCLOAK_ADMIN_CLIENT_ID` / `KIVRA_KEYCLOAK_ADMIN_CLIENT_SECRET` (両方必須、無ければ検索無効)、
   `KIVRA_KEYCLOAK_ADMIN_BASE_URL` (省略時は issuer の `/realms/` 前)、`KIVRA_KEYCLOAK_ADMIN_REALM` (省略時は issuer の realm)。
-  service account には realm-management の `view-users` などを与える。access token はメモリに短期キャッシュし、401 は 1 回だけ再取得。
+  service account には realm-management の `view-users` だけを与える。Keycloak 26.8.2 以降は Admin REST API が
+  トークンの audience (realm の frontend URL 由来の Admin API URL) と scope `kc-admin-api` を要求するため、
+  client の default client scope に組み込みの `kc-admin-api` を付ける (旧版では無視される)。`KIVRA_KEYCLOAK_ADMIN_BASE_URL` は
+  未設定のままにする (issuer の base URL): in-cluster の Service URL は証明書が `user.kigawa.net` 用で一致しない。
+  access token はメモリに短期キャッシュし、401 は 1 回だけ再取得。
   応答には `sub` / 表示名 / username だけを写し、owner key・email・上流応答は返さない。
+  dev では k8s-system の `keycloak-kivra-user-search-client-v1` Job が client `kivra-user-search` を作成し、
+  Secret `kivra-keycloak-user-search` を namespace `kigawa-net-kivra-dev` に書き出す。
 ### 3.3 クライアント
 
 - `ApiSession.kt` の `ApiOperationContext`: 通常モードの選択活動、特権トークン・期限をメモリに持つ。セッション切れ・
@@ -142,8 +149,8 @@ Plan の 5 経路だけで比較し、権限は認証ユーザーのグローバ
 
 ## 5. 残る既知の点
 
-- Keycloak 検索は `view-users` を持つ service-account client の設定が別途必要 (`KIVRA_KEYCLOAK_ADMIN_*`)。
-  未設定でも起動・他機能には影響せず、検索 API だけ 503 になる。
+- Keycloak 検索は `view-users` (Keycloak 26.8.2 以降は default client scope `kc-admin-api` も) を持つ service-account
+  client の設定が必要 (`KIVRA_KEYCLOAK_ADMIN_*`)。未設定でも起動・他機能には影響せず、検索 API だけ 503 になる。
 - 通常モードの Plan 招待待ち一覧は `planName` がある場合のみ Plan 名を表示する。`planName` の無い古い応答は Plan ID と招待 ID の表示になる。
 - 旧来 API の Project scope は上記の Project 集合で判定する。既存 Project は V92 で Root 直下へ移行し、通常モードでも
   共有 Project として見える。Activity 木の通常モード一覧は選択中 User Activity の部分木のままであり、Root 直下の

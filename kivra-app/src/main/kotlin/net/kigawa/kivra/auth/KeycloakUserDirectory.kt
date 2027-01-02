@@ -26,8 +26,9 @@ import kotlinx.serialization.json.Json
  * The admin client is a confidential Keycloak service-account client with realm permission to view users
  * (for example the realm-management client role `view-users`). It is separate from the login client.
  *
- * - `KIVRA_KEYCLOAK_ADMIN_BASE_URL`: optional Keycloak base URL (default: the issuer before `/realms/`). Use the
- *   in-cluster URL in Kubernetes; it is never sent to the browser.
+ * - `KIVRA_KEYCLOAK_ADMIN_BASE_URL`: optional Keycloak base URL (default: the issuer before `/realms/`). Leave it
+ *   unset in Kubernetes: the in-cluster Service URL uses a TLS certificate for the frontend host only, and Keycloak
+ *   26.8.2+ checks the admin token audience against the realm frontend URL. It is never sent to the browser.
  * - `KIVRA_KEYCLOAK_ADMIN_REALM`: optional realm (default: the `<realm>` segment of `KIVRA_OIDC_ISSUER`).
  * - `KIVRA_KEYCLOAK_ADMIN_CLIENT_ID`: service-account client id.
  * - `KIVRA_KEYCLOAK_ADMIN_CLIENT_SECRET`: service-account client secret.

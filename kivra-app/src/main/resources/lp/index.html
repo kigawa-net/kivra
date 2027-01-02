@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Kivra は、人・AI・システムが同じ活動モデルの上で、計画し、実行し、承認し合うための活動管理基盤です。">
+  <meta name="color-scheme" content="light dark">
+  <title>Kivra — 人とAIが、同じ仕組みで活動する。</title>
+  <link rel="icon" href="/lp/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/lp/landing.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へスキップ</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="Kivra ホーム">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect class="mark-bg" width="32" height="32" rx="9"/>
+          <path class="mark-line" d="M10 8v16M10 16.5 20.5 8M14.5 13.5 23 24" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+          <circle class="mark-node" cx="10" cy="8" r="2.3"/>
+          <circle class="mark-node" cx="20.5" cy="8" r="2.3"/>
+          <circle class="mark-node" cx="23" cy="24" r="2.3"/>
+        </svg>
+        <span class="brand-name">Kivra</span>
+      </a>
+      <nav class="site-nav" aria-label="主要セクション">
+        <a href="#value">価値</a>
+        <a href="#how">仕組み</a>
+        <a href="#flow">利用の流れ</a>
+      </nav>
+      <a class="btn btn-primary btn-small header-cta" href="/ui/compose">アプリを開く</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">活動管理基盤 Kivra</p>
+          <h1 id="hero-title">人とAIが、<br>同じ仕組みで活動する。</h1>
+          <p class="lead">
+            人の活動も、AI の仕事も、システムの運用も。Kivra は同じ <strong>Activity</strong> の木に載せ、
+            計画から実行、権限・承認・予算による統制までをひとつの仕組みで扱います。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="/ui/compose">アプリを開く <span aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="#how">仕組みを見る</a>
+          </div>
+          <p class="hero-note">現在は運用者向けの限定公開です。ログインには権限が必要です。</p>
+        </div>
+
+        <div class="hero-visual">
+          <div class="panel tree-panel">
+            <div class="panel-head">
+              <span class="panel-title">Activity ツリー</span>
+              <span class="panel-sub">Root Operation から始まる活動の地図</span>
+            </div>
+            <ul class="tree" role="list" aria-label="Activity ツリーの例">
+              <li>
+                <span class="node node-root"><span class="kind kind-root">ROOT</span> Root Operation</span>
+                <ul>
+                  <li>
+                    <span class="node node-user"><span class="kind kind-user">USER</span> Kivra 開発</span>
+                    <ul>
+                      <li>
+                        <span class="node node-ai"><span class="kind kind-ai">AI</span> 認証基盤の構築</span>
+                        <ul>
+                          <li>
+                            <span class="node node-order"><span class="kind kind-order">Order</span> OIDC 対応</span>
+                            <ul>
+                              <li>
+                                <span class="node node-task"><span class="kind kind-task">Task</span> トークン検証</span>
+                                <ul>
+                                  <li>
+                                    <span class="node node-run"><span class="kind kind-run">Run</span> テスト実行中</span>
+                                  </li>
+                                </ul>
+                              </li>
+                            </ul>
+                          </li>
+                        </ul>
+                      </li>
+                      <li>
+                        <span class="node node-system"><span class="kind kind-system">SYSTEM</span> CI 監視</span>
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <span class="node node-system"><span class="kind kind-system">SYSTEM</span> 予算管理</span>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+            <ul class="legend" role="list" aria-label="Activity の種類">
+              <li><span class="dot dot-user" aria-hidden="true"></span>User Activity — 人が判断する</li>
+              <li><span class="dot dot-ai" aria-hidden="true"></span>AI Activity — AI が判断する</li>
+              <li><span class="dot dot-system" aria-hidden="true"></span>System Activity — ルールが動かす</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="value" class="section" aria-labelledby="value-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">主要な価値</p>
+          <h2 id="value-title">活動を、ひとつの構造で。</h2>
+          <p class="section-lead">
+            役割の違う主体が同じ地図とルールを共有すると、依頼・実行・承認の流れが追えるようになります。
+          </p>
+        </div>
+
+        <div class="cards cards-2">
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 4v5m0 0-5 4m5-4 5 4M7 13v3m10-3v3" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="4" r="2"/><circle cx="7" cy="16" r="2"/><circle cx="17" cy="16" r="2"/></svg>
+            </span>
+            <h3>同じ活動モデルを共有する</h3>
+            <p>
+              人（User Activity）・AI（AI Activity）・システム（System Activity）は同じ Activity ツリーに属します。
+              種類は「誰が判断するか」を表し、親子関係や委譲の形は固定しません。
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M5 7h11m0 0-3-3m3 3-3 3M19 17H8m0 0 3-3m-3 3 3 3" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>計画から実行までつながる</h3>
+            <p>
+              Plan で目的と方針を合意し、適用すると Project（または既存 Project の Revision）になります。
+              実行は Order・Task・Run の階層で進み、成果物が残ります。
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 3 5 6v5c0 4.4 2.9 7.9 7 10 4.1-2.1 7-5.6 7-10V6l-7-3Z" fill="none" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2.2 2.2L15.2 10" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>権限を委譲として設計する</h3>
+            <p>
+              Exec（実行できる操作）と Bind（委譲できる範囲）を親から子へ割り当てます。
+              失効は委譲の連鎖ごと巻き戻り、実行中の Run にも停止要求が届きます。
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5" fill="none" stroke-width="1.8"/><path d="M12 7.5v5l3 2" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>自律活動の境界を決める</h3>
+            <p>
+              自己改変は親の承認へ。予算上限は Activity 単位。通常モードは対応付けられた User Activity の範囲だけで動き、
+              管理操作は期限付きの特権モードと監査に分けます。
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" class="section section-alt" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">仕組み</p>
+          <h2 id="how-title">活動の木、計画の流れ、統制の境界。</h2>
+          <p class="section-lead">
+            Kivra の中心にあるのは、階層・計画・権限の 3 つの考え方です。
+          </p>
+        </div>
+
+        <div class="how-block how-block-stack" aria-labelledby="how-activity-title">
+          <div class="how-copy">
+            <h3 id="how-activity-title"><span class="step-badge">1</span>Activity — 活動の単位と階層</h3>
+            <p>
+              Activity は活動・組織・意思決定の管理単位です。最上位は Root Operation を持つ Activity で、
+              その下に User / AI / System の Activity が続きます。
+              各 Activity の下には Order の階層、Task の階層、実行（Run）と成果物（Artifact）がぶら下がります。
+            </p>
+            <p>
+              Order と Task は別々の再帰的な木として扱い、Task の実行が Run、Run に添付された結果が Artifact です。
+            </p>
+          </div>
+          <ol class="chain" aria-label="Activity から成果物までの構造">
+            <li class="chain-item">
+              <span class="chain-label">Activity</span>
+              <strong>活動・組織・意思決定</strong>
+              <span>User / AI / System が混在する再帰的な木</span>
+            </li>
+            <li class="chain-item">
+              <span class="chain-label">Order</span>
+              <strong>要求・指示・作業方針</strong>
+              <span>再帰的な階層。Task とは別の木</span>
+            </li>
+            <li class="chain-item">
+              <span class="chain-label">Task</span>
+              <strong>具体的な作業</strong>
+              <span>再帰的に分割できる作業のまとまり</span>
+            </li>
+            <li class="chain-item">
+              <span class="chain-label">Run</span>
+              <strong>Task の個別実行</strong>
+              <span>状態と停止要求を追跡する</span>
+            </li>
+            <li class="chain-item">
+              <span class="chain-label">Artifact</span>
+              <strong>成果物・実行結果</strong>
+              <span>Run に添付して残す</span>
+            </li>
+          </ol>
+        </div>
+
+        <div class="how-block" aria-labelledby="how-plan-title">
+          <div class="how-copy">
+            <h3 id="how-plan-title"><span class="step-badge">2</span>Plan — 計画してから、実行へ</h3>
+            <p>
+              Plan は親を持たない独立した計画空間です。参加者を招待して議論し、提案を重ね、決定します。
+              適用すると Project が生まれ（または既存 Project に Revision が追加され）、そこから Activity の木の下で実行が進みます。
+            </p>
+            <p>
+              必要になれば Project を見直して再計画（REPLAN）できます。計画の判断・監査・コストも Plan に記録されます。
+            </p>
+          </div>
+          <div class="plan-map">
+            <div class="lane">
+              <div class="lane-head">
+                <span class="lane-step">計画</span>
+                <h4>Plan</h4>
+              </div>
+              <ul class="pill-list" role="list">
+                <li>作成・再計画</li>
+                <li>招待</li>
+                <li>議論</li>
+                <li>Proposal</li>
+                <li>決定</li>
+                <li>適用</li>
+              </ul>
+              <p class="lane-note">独立した計画空間。判断・監査・コストを記録する。</p>
+            </div>
+            <div class="lane-arrow" aria-hidden="true">→</div>
+            <div class="lane lane-run">
+              <div class="lane-head">
+                <span class="lane-step">実行</span>
+                <h4>Project・Activity</h4>
+              </div>
+              <ul class="pill-list" role="list">
+                <li>Project 作成 / Revision 追加</li>
+                <li>Order</li>
+                <li>Task</li>
+                <li>Run</li>
+                <li>Artifact</li>
+              </ul>
+              <p class="lane-note">適用の結果が Project と Revision の履歴になる。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="how-block how-block-stack" aria-labelledby="how-control-title">
+          <div class="how-copy">
+            <h3 id="how-control-title"><span class="step-badge">3</span>統制 — 自律活動の境界を決める</h3>
+            <p>
+              権限・承認・予算・操作モードの 4 つが、自律的な活動の境界を決めます。
+              境界の内側では任せ、外へ出る操作は人や記録の側で受け止めます。
+            </p>
+          </div>
+          <div class="cards cards-4">
+            <article class="card card-compact">
+              <h4>権限</h4>
+              <p>Exec と Bind（Domain / Scoped）を割り当て、失効は連鎖して巻き戻す。</p>
+            </article>
+            <article class="card card-compact">
+              <h4>承認</h4>
+              <p>自己改変は Modification として申請し、親の承認を得て適用する。履歴が残る。</p>
+            </article>
+            <article class="card card-compact">
+              <h4>予算</h4>
+              <p>上限は Activity が持ち、Order / Task は消費を集計する。追加は申請と承認を通る。</p>
+            </article>
+            <article class="card card-compact">
+              <h4>操作モード</h4>
+              <p>通常は対応付けられた User Activity の配下だけ。管理操作は期限付きの特権モードと監査に分ける。</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="flow" class="section" aria-labelledby="flow-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">利用の流れ</p>
+          <h2 id="flow-title">ログインから、実行の統制まで。</h2>
+          <p class="section-lead">実際のアプリ（<code>/ui/compose</code>）は、次の流れで使います。</p>
+        </div>
+
+        <ol class="steps" role="list">
+          <li class="step">
+            <span class="step-number" aria-hidden="true">1</span>
+            <div>
+              <h3>ログインしてアプリへ</h3>
+              <p>Keycloak で認証し、Web アプリを開きます。アクセスには運用権限が必要です。</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">2</span>
+            <div>
+              <h3>操作主体を選ぶ</h3>
+              <p>通常モードでは、自分に対応付けられた User Activity を選んで操作します。見える範囲・操作できる範囲はその配下に限られます。</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">3</span>
+            <div>
+              <h3>Plan を立てる</h3>
+              <p>参加者を招待して議論と提案を重ね、決定します。適用で Project と Revision に反映し、必要なら再計画します。</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">4</span>
+            <div>
+              <h3>Order・Task を実行し、統制する</h3>
+              <p>Activity 配下で Order・Task・Run を進めます。権限の割り当て、改変の承認、Activity の予算、特権モードで自律活動を統制します。</p>
+            </div>
+          </li>
+        </ol>
+
+        <figure class="ui-preview">
+          <div class="mock-window" aria-hidden="true">
+            <div class="mock-bar">
+              <span class="mock-dots"><span></span><span></span><span></span></span>
+              <span class="mock-address">kivra — /ui/compose</span>
+            </div>
+            <div class="mock-body">
+              <aside class="mock-side">
+                <span class="mock-side-item mock-side-active">Root Operation</span>
+                <span class="mock-side-item">計画</span>
+              </aside>
+              <div class="mock-main">
+                <div class="mock-topbar">
+                  <span class="mock-crumb">Root Operation › Kivra 開発</span>
+                  <span class="mock-mode">操作: 通常モード</span>
+                </div>
+                <div class="mock-tabs">
+                  <span class="mock-tab mock-tab-active">Overview</span>
+                  <span class="mock-tab">Activities</span>
+                  <span class="mock-tab">Orders</span>
+                  <span class="mock-tab">Messages</span>
+                  <span class="mock-tab">Permissions</span>
+                  <span class="mock-tab">Budget</span>
+                  <span class="mock-tab">Modifications</span>
+                </div>
+                <div class="mock-panels">
+                  <div class="mock-panel">
+                    <span class="mock-panel-title">活動の概要</span>
+                    <span class="mock-line mock-line-long"></span>
+                    <span class="mock-line"></span>
+                    <span class="mock-line mock-line-short"></span>
+                  </div>
+                  <div class="mock-panel">
+                    <span class="mock-panel-title">配下の活動</span>
+                    <span class="mock-chip mock-chip-user">USER</span>
+                    <span class="mock-chip mock-chip-ai">AI</span>
+                    <span class="mock-chip mock-chip-system">SYSTEM</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>画面構成のイメージ（実際の画面のスクリーンショットではありません）</figcaption>
+        </figure>
+
+        <div class="cta-band">
+          <div>
+            <h2 id="cta-title">実際の画面で触ってみる</h2>
+            <p>アプリは <code>/ui/compose</code> から開けます。ログイン後は、あなたの User Activity から活動を始められます。</p>
+          </div>
+          <a class="btn btn-primary" href="/ui/compose">アプリを開く <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Kivra ホーム">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect class="mark-bg" width="32" height="32" rx="9"/>
+            <path class="mark-line" d="M10 8v16M10 16.5 20.5 8M14.5 13.5 23 24" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+            <circle class="mark-node" cx="10" cy="8" r="2.3"/>
+            <circle class="mark-node" cx="20.5" cy="8" r="2.3"/>
+            <circle class="mark-node" cx="23" cy="24" r="2.3"/>
+          </svg>
+          <span class="brand-name">Kivra</span>
+        </a>
+        <p>人とAIが、同じ仕組みで活動する。</p>
+      </div>
+      <nav aria-label="フッター">
+        <ul class="footer-links">
+          <li><a href="#value">主要な価値</a></li>
+          <li><a href="#how">仕組み</a></li>
+          <li><a href="#flow">利用の流れ</a></li>
+          <li><a href="/ui/compose">アプリを開く</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="wrap footer-bottom">
+      <p>Kivra は現在、限定公開です。ログインには運用権限が必要です。</p>
+      <p>© 2027 kigawa-net</p>
+    </div>
+  </footer>
+</body>
+</html>

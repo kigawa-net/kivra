@@ -1,10 +1,11 @@
 # 16. サイト構成(運用者向け Web UI の情報設計)
-状態: 改訂 3(実装に合わせて更新、2026-12-31)。**正は Compose Wasm 版(`/ui/compose`)**。vanilla JS 版は撤去済みで、`/ui` と `/ui/` は `/ui/compose` へ 302 で転送する。画面・URL・ナビゲーションの構成を定める。
+状態: 改訂 4(2026-12-31 改訂 3 に追補、2027-01-02)。**正は Compose Wasm 版(`/ui/compose`)**。vanilla JS 版は撤去済みで、`/ui` と `/ui/` は `/ui/compose` へ 302 で転送する。`/` は公開ランディングページ (LP、[29-landing-page.md](29-landing-page.md)) で、アプリの構成は変えない。画面・URL・ナビゲーションの構成を定める。
 改訂 2 は「プロジェクトを最上位の概念」にしたが、**改訂 3 では docs/design/19 §3.0 の確定 UI 仕様 (2026-12-23/25) に合わせる**: トップレベルのナビゲーションは **Root Operation (Activities) と Plans の 2 項目**のみ。Plan 以外の機能は Activity コンテキスト配下から辿り、旧来のプロジェクト配下の画面と全体の画面は URL 互換で残す。
 画面遷移の詳細は [21-screen-transitions.md](21-screen-transitions.md)、Plan の設計は [20-plan-project.md](20-plan-project.md)、確定 UI 仕様は [19-control-center-ui.md](19-control-center-ui.md) §3.0 を参照。
 
 ## 1. 前提と方針
-- 利用者は運用者(kigawa とその担当 Assignee)。公開サイトではない。認証は `KIVRA_AUTH_MODE` 有効時のみ UI を出す(現行どおり)。
+- 利用者は運用者(kigawa とその担当 Assignee)。アプリは公開サイトではない。認証は `KIVRA_AUTH_MODE` 有効時のみ UI を出す(現行どおり)。
+  `/` だけは公開のランディングページ (LP、[29-landing-page.md](29-landing-page.md)) で、アプリへは `/ui/compose` から入る。
 - **ナビゲーションは Root Operation (Activities) と Plans の 2 項目**。Order / Task / Run / Message / 権限 / 予算 / 改変承認は所属 Activity から開き、既存 Project のページも Activity の Overview にある「Project」節から開く(`activityProjectLinks`)。
 - **全体の画面**(ホーム、プロジェクト一覧、メッセージ、予算・FX、Operation、自動化、担当)はサイドナビには出さず、URL 互換で残す(§3・§4)。
 - 操作主体(通常モードの User Activity / 特権モード)はヘッダーの「操作:」で切り替える([23-acting-activity.md](23-acting-activity.md))。切替時は画面のデータを読み直す。
@@ -13,6 +14,7 @@
 
 ## 2. サイトマップ
 ```
+/                                         … 公開ランディングページ (LP、認証なしの静的ページ。アプリは /ui/compose)
 /ui/compose
 ├─ Root Operation (#/activities)          … サイドナビ項目「Root Operation」。選択中 User Activity を Root とする Activity 詳細
 │   ├─ Activity 詳細 #/activities/<aid>    Overview / Activities / Orders / Messages / Permissions / Budget / Modifications / Settings
@@ -63,6 +65,7 @@
 ## 3. URL 体系
 | 種別 | 形 | 例 |
 |---|---|---|
+| 公開ランディングページ | `/` (`/lp/...` は CSS と favicon のみ) | `https://kivra-dev.kigawa.net/` |
 | 全体の URL 互換画面 | `#/`、`#/<項目>`(`projects` `activities` `plans` `messages` `budget` `operations` `autopilot` `assignees`) | `#/activities` |
 | プロジェクト配下のページ | `#/projects/<id>/<page>`(`dashboard` `tasks` `memory` `revisions` `assignees` `budget` `settings` `operations`) | `#/projects/01J…/tasks` |
 | プロジェクト配下の詳細 | `#/projects/<id>/runs/<runId>`、`…/revisions/<revisionId>`、`…/operations/<opId>` | `#/projects/01J…/runs/01K…` |

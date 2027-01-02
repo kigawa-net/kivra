@@ -772,6 +772,11 @@ data class ProjectResponse(
     val projectId: String,
     val name: String,
     val description: String?,
+    /** Plan / Project の列 (V84・V86、docs/design/30-existing-project-api.md)。この API では読み取り専用。 */
+    val status: String,
+    val parentId: String?,
+    val parentActivityId: String?,
+    val currentRevisionId: String?,
 )
 
 /** The project dashboard (`GET /api/projects/{id}/dashboard`). Money is decimal yen as a string (the budget screen's form). */
@@ -1176,6 +1181,10 @@ private fun ProjectRow.toResponse() = ProjectResponse(
     projectId = projectId,
     name = name,
     description = description,
+    status = status,
+    parentId = parentId,
+    parentActivityId = parentActivityId,
+    currentRevisionId = currentRevisionId,
 )
 
 private fun ProjectBudgetStatus.toResponse(): ProjectBudgetResponse {

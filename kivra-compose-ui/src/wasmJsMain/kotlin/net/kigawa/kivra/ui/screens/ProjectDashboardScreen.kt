@@ -116,6 +116,7 @@ import net.kigawa.kivra.ui.projectActivityText
 import net.kigawa.kivra.ui.projectRepoFailureText
 import net.kigawa.kivra.ui.projectRepoRemoveExplain
 import net.kigawa.kivra.ui.projectScopeText
+import net.kigawa.kivra.ui.projectStatusLabel
 import net.kigawa.kivra.ui.projectStateRows
 import net.kigawa.kivra.ui.nowMillis
 import net.kigawa.kivra.ui.runDurationText
@@ -175,6 +176,9 @@ private fun ProjectDashboardBody(
                 SelectableText(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(2.dp))
+            d.project.status?.let { status ->
+                SelectableText("状態: ${projectStatusLabel(status)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             SelectableText(projectScopeText(d.scope), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (showsSettingsLink(projectId)) {
                 OutlinedButton(onClick = { onNavigate(Route.ProjectPage(projectId, NavDestination.ProjectSettings)) }) {

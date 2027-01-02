@@ -29,13 +29,18 @@ data class ProjectSpend(
     val unpricedMicroYen: Long,
 )
 
-/** A project that groups Runs. */
+/** A project that groups Runs. The last four fields are the Plan / Project columns (V84・V86), read-only here. */
 data class ProjectRow(
     val projectId: String,
     val name: String,
     val description: String?,
     val createdAt: LocalDateTime,
     val updatedAt: LocalDateTime,
+    val parentId: String? = null,
+    val parentActivityId: String? = null,
+    val currentRevisionId: String? = null,
+    /** ProjectStatus の名前。Plan を経ない行は ACTIVE。 */
+    val status: String = "ACTIVE",
 )
 
 /** The result of [ProjectRepository.addRepo]. */
@@ -100,9 +105,7 @@ class ProjectRepository(private val database: Database, private val clock: Clock
             it[ProjectsTable.updatedAt] = now
         }
         if (updated == 0) return@transaction null
-        val row = ProjectsTable.selectAll().where { ProjectsTable.projectId eq projectId }.firstOrNull()
-            ?: return@transaction null
-        toProject(row).copy(name = name, description = description, updatedAt = now)
+        readProject(projectId)
     }
 
     /**
@@ -136,7 +139,7 @@ class ProjectRepository(private val database: Database, private val clock: Clock
 
     /** List all projects, ordered by name. */
     fun listAll(): List<ProjectRow> = transaction(database) {
-        ProjectsTable.selectAll().orderBy(ProjectsTable.name).map { toProject(it) }
+        execQuery("SELECT $PROJECT_COLUMNS FROM projects ORDER BY name") { it.toProjectRow() }
     }
 
     /** The configured Claude account, or null when there is no setting. */
@@ -211,7 +214,7 @@ class ProjectRepository(private val database: Database, private val clock: Clock
 
     /** Assign a run to a project. Returns true if the run existed. */
     fun assignRunToProject(runId: String, projectId: String): Boolean = transaction(database) {
-        if (readProject(projectId) == null) return@transaction false
+        if (!projectRowExists(projectId, lock = false)) return@transaction false
         val updated = DevelopmentRunsTable.update({ DevelopmentRunsTable.runId eq runId }) {
             it[this.projectId] = projectId
         }
@@ -238,7 +241,7 @@ class ProjectRepository(private val database: Database, private val clock: Clock
      * included), [RepoAddResult.PROJECT_NOT_FOUND] when the project does not exist.
      */
     fun addRepo(projectId: String, repoKey: String): RepoAddResult {
-        val exists = transaction(database) { readProject(projectId) != null }
+        val exists = transaction(database) { projectRowExists(projectId, lock = false) }
         if (!exists) return RepoAddResult.PROJECT_NOT_FOUND
         return try {
             transaction(database) {
@@ -281,14 +284,27 @@ class ProjectRepository(private val database: Database, private val clock: Clock
 
     private fun Transaction.countOf(sql: String, vararg params: Any?): Long = execQuery(sql, *params) { it.getLong(1) }.first()
 
-    private fun readProject(projectId: String): ProjectRow? =
-        ProjectsTable.selectAll().where { ProjectsTable.projectId eq projectId }.firstOrNull()?.let { toProject(it) }
+    private fun Transaction.readProject(projectId: String): ProjectRow? =
+        execQuery("SELECT $PROJECT_COLUMNS FROM projects WHERE project_id = ?", projectId) { it.toProjectRow() }.firstOrNull()
 
-    private fun toProject(row: org.jetbrains.exposed.sql.ResultRow) = ProjectRow(
-        projectId = row[ProjectsTable.projectId],
-        name = row[ProjectsTable.name],
-        description = row[ProjectsTable.description],
-        createdAt = row[ProjectsTable.createdAt],
-        updatedAt = row[ProjectsTable.updatedAt],
+    /**
+     * The V84 (and V86) columns are read by raw SQL: `ProjectsTable` stays the V38 shape so that the partial-schema
+     * migration tests (before V84) keep working (same reason as `DbProjectStore` in PlanStores.kt).
+     */
+    private fun java.sql.ResultSet.toProjectRow(): ProjectRow = ProjectRow(
+        projectId = getString("project_id"),
+        name = getString("name"),
+        description = getString("description"),
+        createdAt = getObject("created_at", LocalDateTime::class.java),
+        updatedAt = getObject("updated_at", LocalDateTime::class.java),
+        parentId = getString("parent_id"),
+        parentActivityId = getString("parent_activity_id"),
+        currentRevisionId = getString("current_revision_id"),
+        status = getString("status"),
     )
+
+    private companion object {
+        const val PROJECT_COLUMNS =
+            "project_id, name, description, parent_id, parent_activity_id, current_revision_id, status, created_at, updated_at"
+    }
 }

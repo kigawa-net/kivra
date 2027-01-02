@@ -40,6 +40,7 @@ import net.kigawa.kivra.ui.SESSION_EXPIRED_MESSAGE
 import net.kigawa.kivra.ui.UNASSIGNED_LABEL
 import net.kigawa.kivra.ui.UNASSIGNED_PROJECT_ID
 import net.kigawa.kivra.ui.landingPageOf
+import net.kigawa.kivra.ui.projectStatusLabel
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiSession
@@ -97,6 +98,14 @@ fun ProjectsScreen(notice: String?, onNavigate: (Route) -> Unit, onProjectsChang
                                     SelectableText(description,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                project.status?.let { status ->
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    SelectableText(
+                                        "状態: ${projectStatusLabel(status)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 SelectableText(

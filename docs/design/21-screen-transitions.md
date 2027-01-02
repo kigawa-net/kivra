@@ -185,6 +185,7 @@ Activities 画面の表示モード（Hierarchy / Messages / Permissions / Execu
 - 画面の操作可否は `PlanStatus` / `PlannerStatus` から決める。遷移表に無い操作はボタンを出さない（最終判定はサーバー）。
 - 計画案の `ProjectDefinition.parentActivityId` で Project の親 Activity を指定できる（2026-12-25、V86）。適用後は Plan ワークスペースから作成先 Activity へ遷移する。既存の `parentProjectId` (Project の親) はそのまま残し、存在確認はサーバーで行う。
 - 既存 Project ページ (`#/projects/<id>/<page>`) の機能は Activity 詳細の Overview「Project」節から開く (`activityProjectLinks`)。トップレベルに Project 項目は置かない。
+- プロジェクト一覧とダッシュボードは、既存 `/api/projects` の応答に載る Project の状態 (`status`) を表示する (2027-01-02、`docs/design/30-existing-project-api.md`)。
 - 既存 Project からの再計画は `#/plans/replan/<projectId>` (`Route.PlanReplan`) で Plan 作成フォームを REPLAN・対象 Project 選択済みで開く。Activity の Project 節と Project の履歴ページ (`#/projects/<id>/revisions`) から開始できる。
 - 改変 (Modification) の画面では自己改変と子からの改変を区別し、申請者・承認者・対象を表示する（確定 UI 仕様）。
 - Hierarchy の変更は `GET /api/hierarchy/events` (SSE) の `refresh` で UI が即時再読み込みする（2026-12-25、docs/design/19 §6.4）。接続できない場合は従来のポーリングにフォールバックする。

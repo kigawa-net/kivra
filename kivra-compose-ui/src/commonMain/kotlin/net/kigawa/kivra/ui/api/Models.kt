@@ -135,6 +135,11 @@ data class ApiProject(
     val projectId: String,
     val name: String,
     val description: String?,
+    /** Plan / Project の列 (読み取り専用、docs/design/30-existing-project-api.md)。古い応答では null。 */
+    val status: String? = null,
+    val parentId: String? = null,
+    val parentActivityId: String? = null,
+    val currentRevisionId: String? = null,
 )
 
 /**

@@ -172,6 +172,53 @@ class ProjectRoutesTest {
     }
 
     @Test
+    fun `project responses expose the plan columns read-only and updates keep them`() = TestDb().use { db ->
+        val projects = ProjectRepository(db.database, Clock.systemUTC())
+        val created = projects.create("Legacy", "old")
+        testApplication {
+            setUp(db)
+            // Plan を経ない行は ACTIVE で、Plan の列は空 (docs/design/30-existing-project-api.md)。
+            val legacy = Json.parseToJsonElement(call(HttpMethod.Get, "/api/projects/${created.projectId}", "operator").bodyAsText()).jsonObject
+            assertEquals("ACTIVE", legacy["status"]!!.jsonPrimitive.content)
+            assertEquals(JsonNull, legacy["parentId"])
+            assertEquals(JsonNull, legacy["parentActivityId"])
+            assertEquals(JsonNull, legacy["currentRevisionId"])
+
+            // Plan が作った Project (V84・V86 の列) を既存 API で読める。
+            val parentId = projects.create("Parent", null).projectId
+            transaction(db.database) {
+                execUpdate(
+                    "UPDATE projects SET status = ?, parent_id = ?, parent_activity_id = ?, current_revision_id = ? WHERE project_id = ?",
+                    "CREATED", parentId, "act-parent", "rev-1", created.projectId,
+                )
+            }
+            val read = Json.parseToJsonElement(call(HttpMethod.Get, "/api/projects/${created.projectId}", "operator").bodyAsText()).jsonObject
+            assertEquals("CREATED", read["status"]!!.jsonPrimitive.content)
+            assertEquals(parentId, read["parentId"]!!.jsonPrimitive.content)
+            assertEquals("act-parent", read["parentActivityId"]!!.jsonPrimitive.content)
+            assertEquals("rev-1", read["currentRevisionId"]!!.jsonPrimitive.content)
+            val list = Json.parseToJsonElement(call(HttpMethod.Get, "/api/projects", "operator").bodyAsText()).jsonArray
+                .map { it.jsonObject }.single { it["projectId"]!!.jsonPrimitive.content == created.projectId }
+            assertEquals("CREATED", list["status"]!!.jsonPrimitive.content)
+            assertEquals(parentId, list["parentId"]!!.jsonPrimitive.content)
+
+            // 既存 API の更新は name と description だけで、Plan の列は変えない。
+            val updated = call(HttpMethod.Put, "/api/projects/${created.projectId}", "operator", """{"name":"Renamed","description":"new"}""")
+            assertEquals(HttpStatusCode.OK, updated.status)
+            val updatedJson = Json.parseToJsonElement(updated.bodyAsText()).jsonObject
+            assertEquals("CREATED", updatedJson["status"]!!.jsonPrimitive.content)
+            assertEquals(parentId, updatedJson["parentId"]!!.jsonPrimitive.content)
+            assertEquals("act-parent", updatedJson["parentActivityId"]!!.jsonPrimitive.content)
+            assertEquals("rev-1", updatedJson["currentRevisionId"]!!.jsonPrimitive.content)
+
+            val dashboard = Json.parseToJsonElement(call(HttpMethod.Get, "/api/projects/${created.projectId}/dashboard", "operator").bodyAsText()).jsonObject
+            val dashboardProject = dashboard["project"]!!.jsonObject
+            assertEquals("CREATED", dashboardProject["status"]!!.jsonPrimitive.content)
+            assertEquals("rev-1", dashboardProject["currentRevisionId"]!!.jsonPrimitive.content)
+        }
+    }
+
+    @Test
     fun `an operator can assign and unassign their own run`() = TestDb().use { db ->
         val runId = db.run("operator", "own-run")
         val projectId = ProjectRepository(db.database, Clock.systemUTC()).create("Project", null).projectId

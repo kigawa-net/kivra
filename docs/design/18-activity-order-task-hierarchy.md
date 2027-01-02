@@ -18,6 +18,7 @@
 | 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
 | 8 | 値域 | ActivityStatus = ACTIVE / SUSPENDED / ARCHIVED、OrderStatus = OPEN / IN_PROGRESS / COMPLETED / CANCELLED、MessageType = INFO_SHARE / QUESTION / RESPONSE / REQUEST / PROPOSAL / REPORT / NOTIFY (§6.3 の 7 用途)。値の追加は将来の仕様変更として扱う |
 | 9 | polling の振る舞い本体 | 未配線を維持 (fail-closed、2027-01-02 確定)。既定 controller は polling のハンドラを持たず、polling Activity は実行を拒否されスケジュールも進めない。業務振る舞いは配線 (`OperationController` の handlers 登録) で与える |
+| 10 | 更新・削除に伴う自動巻き戻し | 不要 (2027-01-02 確定)。更新は権限集合を変更しない (UPDATE の閉じたパスは name/description/status、権限変更は grant/revoke 専用)。削除は削除ガード (子・所属・参照が残れば削除不可。直接削除は `canDelete*Child`、自己削除は `ModificationApplier` の同等ガード) により削除対象が granter の割当は残らず、target 側の割当は `purgeEntity` が消す (対象自身も消えるため巻き戻し先がない)。standalone grant の対象も階層の子・直下・own に限られガードと整合する |
 
 - `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
   子 Task の Exec 付与は Order (`ORDER_TO_OWN_TASK_EXEC`) のみが行う。
@@ -116,7 +117,8 @@
 - `revoke` は失効カスケード (§7.6): granter -> target の直接割り当てを消し、target が付与者となった割り当てを再帰的に消す。返値は消した件数。
   Task は付与者にならない (2026-12-19) のため、Order の失効は Order→Task の直接エッジに留まる (親 Task を経る連鎖は無い)。
   `revokeDetailed` は消した割り当ての一覧を返し、巻き戻しに使う。明示失効は REST `DELETE /api/hierarchy/bindings` と
-  MCP `kivra_hierarchy_binding_revoke` で配線済み。更新・削除に伴う自動巻き戻しは未配線 (削除は `purgeEntity` で記録を消すのみ)。
+  MCP `kivra_hierarchy_binding_revoke` で配線済み。更新・削除に伴う自動巻き戻しは不要と確定 (2027-01-02、確定表 #10):
+  更新は権限集合を変えず、削除は削除ガードにより対象が granter の割当が残らないため (target 側は `purgeEntity` が消す)。
   `DbBindingStore` (kivra-app): `hierarchy_permission_bindings` への永続化 (AUTO_INCREMENT の id 採番)。
 - standalone 付与: `POST /api/hierarchy/bindings` (REST) / `kivra_hierarchy_binding_grant` (MCP、ORDER_MANAGE + write) が
   `GrantService` (core) で作成後の後付け付与を行う (暫定運用則: 付与者は割り当て表の種別実体、対象は階層関係にある子・直下・own のみ。

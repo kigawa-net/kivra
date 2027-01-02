@@ -102,9 +102,10 @@ class PermissionManager(private val bindings: BindingStore) {
 
     /**
      * エンティティの削除に伴う割り当て記録の掃除。対象が granter または target の
-     * 行をすべて消す。現状の記録は作成時の親→子割り当てのみであり、leaf 削除では
-     * target 側の行だけが存在するはずだが、将来の grant API に備えて両方向を消す。
-     * 派生権限の巻き戻しは行わない (leaf に派生先はなく、grant API 導入時に再検討)。
+     * 行をすべて消す (standalone grant の行も含む)。
+     * 削除ガード (子・所属・参照が残れば削除不可) により、削除対象が granter の
+     * 割当先が残っていることはなく、target 側は対象自身が消えるため、派生権限の
+     * 巻き戻しと連鎖失効は不要 (2027-01-02 確定、design/18 確定表 #10)。
      */
     fun purgeEntity(entity: EntityRef): Int = bindings.purgeEntity(entity)
 }

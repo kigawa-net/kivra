@@ -144,6 +144,28 @@ fun replanBaseNote(currentRevisionId: String?): String =
         "基準 Revision: ${currentRevisionId.take(12)}…"
     }
 
+/** 合意形成ルールの表示名 (docs/design/29-agreement-rule.md)。 */
+fun agreementRuleLabel(rule: String): String = when (rule) {
+    "RECORD_ONLY" -> "記録のみ"
+    "UNANIMOUS" -> "全会一致"
+    "MAJORITY" -> "多数決"
+    else -> rule
+}
+
+/** 合意形成ルールの説明 (作成画面・Decision タブ)。 */
+fun agreementRuleNote(rule: String): String = when (rule) {
+    "UNANIMOUS" -> "判断できる Planner 全員の最新の判断が賛同である必要があります (未判断・反対があれば確定できません)。"
+    "MAJORITY" -> "賛同が反対を上回る必要があります (同数は不成立、未判断は数えません)。"
+    else -> "判断は記録・集計するだけで、確定の条件にはしません。"
+}
+
+/** 合意形成ルールを満たすか (サーバ `agreementSatisfied` と同じ。approved / rejected / pending は人数)。 */
+fun agreementRuleSatisfied(rule: String, approved: Int, rejected: Int, pending: Int): Boolean = when (rule) {
+    "UNANIMOUS" -> rejected == 0 && pending == 0 && approved > 0
+    "MAJORITY" -> approved > rejected
+    else -> true
+}
+
 /** REPLAN の対象と基準の説明 (Plan の概要・Apply タブ)。基準が無いのは Revision を持たない既存 Project の初回 Replan。 */
 fun replanTargetNote(targetProjectId: String?, baseProjectRevisionId: String?): String =
     if (baseProjectRevisionId == null) {

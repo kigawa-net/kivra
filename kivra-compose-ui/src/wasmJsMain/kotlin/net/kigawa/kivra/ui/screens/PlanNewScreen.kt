@@ -34,6 +34,8 @@ import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
 import net.kigawa.kivra.ui.api.ApiHierarchyActivity
+import net.kigawa.kivra.ui.agreementRuleLabel
+import net.kigawa.kivra.ui.agreementRuleNote
 import net.kigawa.kivra.ui.replanBaseNote
 
 /**
@@ -64,6 +66,7 @@ fun PlanNewScreen(
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var createdBy by remember { mutableStateOf<String?>(if (subjectLocked) acting.id else null) }
+    var agreementRule by remember { mutableStateOf("RECORD_ONLY") }
     var targetProjectId by remember(initialProjectId) { mutableStateOf(initialProjectId) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -130,6 +133,25 @@ fun PlanNewScreen(
                 label = { SelectableText("説明") },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 enabled = canManage && !submitting,
+            )
+
+            SelectableText(
+                "合意形成ルール (確定の条件、docs/design/29)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            OptionPicker(
+                label = "合意形成",
+                options = listOf("RECORD_ONLY", "UNANIMOUS", "MAJORITY").map { it to agreementRuleLabel(it) },
+                selected = agreementRule,
+                onSelect = { agreementRule = it ?: agreementRule },
+                enabled = canManage && !submitting,
+            )
+            SelectableText(
+                agreementRuleNote(agreementRule),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             SelectableText(
@@ -228,6 +250,7 @@ fun PlanNewScreen(
                                     description = description.trim(),
                                     targetProjectId = if (type == "REPLAN") target else null,
                                     baseProjectRevisionId = if (type == "REPLAN") base else null,
+                                    agreementRule = agreementRule,
                                 )
                                 onNavigate(Route.PlanDetail(plan.id))
                             } catch (e: CancellationException) {

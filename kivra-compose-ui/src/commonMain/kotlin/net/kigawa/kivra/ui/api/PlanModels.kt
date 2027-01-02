@@ -19,6 +19,8 @@ data class ApiPlan(
     val name: String,
     val description: String = "",
     val status: String,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md)。RECORD_ONLY (既定) / UNANIMOUS / MAJORITY。 */
+    val agreementRule: String = "RECORD_ONLY",
     /** 適用済み (APPLIED) のとき、この Plan から作られた Project。 */
     val appliedProjectId: String? = null,
     val createdAt: String = "",

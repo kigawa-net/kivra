@@ -42,19 +42,19 @@
 | ファイル | 内容 | 仕様 |
 |---|---|---|
 | `Ids.kt` | ActivityId / OrderId / TaskId / TaskRunId / ArtifactId / MessageId / ConversationId / ModificationRequestId | §3.5 §4.4 §5.3 §6.3 §8.3 |
-| `Activity.kt` | ActivityType / ActivityStatus (値域は最小、遷移表は確定) / Activity / ActivityOperation / OperationDefinition | §3 |
-| `Order.kt` | OrderStatus (値域は最小、遷移表は確定) / Order | §4 |
+| `Activity.kt` | ActivityType / ActivityStatus (値域・遷移表は確定) / Activity / ActivityOperation / OperationDefinition | §3 |
+| `Order.kt` | OrderStatus (値域・遷移表は確定) / Order | §4 |
 | `Task.kt` | TaskStatus(実行イベント駆動で確定) / Task / TaskRun / Artifact | §5 §1 |
 | `Perm.kt` | ExecPerm / BindPerm / DomainBindPerm / ScopedBindPerm / covers | §7 |
 | `Message.kt` | EntityRef / MessageType / Message | §6 |
 | `Modification.kt` | ModificationStatus / Modification / ModificationRequest / 承認者解決 | §8 |
 | `Rules.kt` | 管理権限・送信権限・割当検証・Revision 検証の純粋関数 | §3.4 §4.2 §6.2 §7.3 §8.1 §8.3 |
-| `Stores.kt` | Store 契約 + インメモリ実装 (永続化は後続) | §9 |
+| `Stores.kt` | Store 契約 + インメモリ実装 (永続化は kivra-app 側 Exposed) | §9 |
 | `Managers.kt` | ActivityManager / OrderManager / TaskManager / MessageService / ModificationManager | §9 |
 | `PermissionManager.kt` | Binding 記録・失効カスケード (`revokeDetailed`) | §7.6 |
 | `Grants.kt` | 作成後 standalone 付与 (`GrantService`: 範囲検証・書き戻し・記録。ROOT_BOOTSTRAP は拒否。TASK_TO_CHILD_EXEC は 2026-12-19 に廃止) | §7 |
 | `Runs.kt` | `TaskRunStore` / `ArtifactStore` + `TaskRunManager` (start/finish/attachArtifact。Task 状態は最新の実行イベントを反映) | §1 |
-| `Revocation.kt` | `RevocationService`: 失効時の巻き戻し (revision 進行) と実行中 Run の CANCELLED 化 | §7.6 |
+| `Revocation.kt` | `RevocationService`: 失効時の巻き戻し (revision 進行) と実行中 Run の停止要求 (CANCELLING) | §7.6 |
 | `Operations.kt` | `OperationKind` (noop/manual/polling/reactive/custom)・`OperationController` | §3.2 |
 | `ModificationApplier.kt` | 承認済み改変の適用 (閉じたパス集合、revision 進行、要求 APPLIED 化) | §8 |
 | `Dependencies.kt` | 依存関係・配送状態・改変履歴のモデルと `DependencyService` | §5.1 §6.3 §8 |
@@ -365,15 +365,16 @@
 - ai-scheduler 連携: `HierarchyScheduleTrigger` (`ScheduleTriggerSink`) が外部 wake-up で同一 poller の `tick()` を回す (tick は冪等)。
   Application.kt では scheduler 有効時に `<env>-hierarchy-poll` job を ai-scheduler に登録する (cron は orchestrator tick と同じ)。
 - 配送 (callback 受け口): `POST /api/scheduler/callback` が ai-scheduler からの発火を受け、job 名で配線済み sink
-  (orchestrator tick / hierarchy-poll。reaper は local Reaper 未配線のため 404) に振り分ける。
+  (orchestrator tick / hierarchy-poll / reaper) に振り分ける。reaper の sink は local Reaper で、
+  `KIVRA_EXKES_BASE_URL` 設定時のみ実体を持つ (既定 `ReaperConfig` は dryRun=true で削除しない)。未設定時は skip する。
   認証は共有シークレット (`X-Kivra-Scheduler-Secret` vs `KIVRA_SCHEDULER_CALLBACK_SECRET`、定数時間比較)。
   未設定時は 503 で拒否する (fail-closed)。at-least-once 配送は `ScheduleTriggerHandler` が `(jobId, scheduledAt)` で重複排除する:
   accepted/duplicate/not_started は 200、held_unknown は 409、stale/far-future は 400。
   二経路配送: callback に加え、`SchedulePollLoop` が各 job の `lastRunAt` を再観測して同一ハンドラに流す
   (callback を受け損ねても wake-up する。再観測は重複排除で無害。ai-scheduler 停止を含む job 単位の失敗は
-  ログに残し、ループは継続する)。reaper は local sink がないため対象外。`KIVRA_SCHEDULER_POLL_ENABLED`
+  ログに残し、ループは継続する)。reaper も対象に含まれる (exkes 未設定時は sink が skip)。`KIVRA_SCHEDULER_POLL_ENABLED`
   (既定 on) / `KIVRA_SCHEDULER_POLL_INTERVAL_SECONDS` (既定 60、5〜3600) で調整する。
-  (orchestrator tick / reaper の job 登録は従来通り)。
+  (orchestrator tick / reaper の job 登録は従来通り。2027-01-02 に reaper の local sink も配線)。
 
 ## 受入 (§10 動作例)
 

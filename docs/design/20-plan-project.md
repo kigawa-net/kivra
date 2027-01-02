@@ -18,7 +18,7 @@
 | Plan の可視範囲 | Plan 専用の API (`/api/plans`) のみ。Activity の子一覧や Project の子一覧には現れない | 独立した計画空間 |
 | Planner の単位 | Plan ごとに独立。`UNIQUE (plan_id, activity_id)` で同一 Plan 内 1:1。既存の Task 分割 Planner (`selfdev/AutopilotPlanner`・`planner/PlannerPipeline`) とは別物で、共有しない (2026-12-23 確認) | 仕様 §6.1 (案) |
 | Creator の自動参加 | しない。`createdBy` と Planner は独立 | 仕様 §5.3 |
-| 合意形成 | 明示しない。確定は「Review 済みの Active Revision + 1 人以上の ACTIVE Planner」 | 仕様 §20 未確定の暫定 |
+| 合意形成 | Plan ごとに選ぶ: `RECORD_ONLY` (既定、確定は「Review 済みの Active Revision + 1 人以上の ACTIVE Planner」) / `UNANIMOUS` (全会一致) / `MAJORITY` (賛同 > 反対)。未達は `AGREEMENT_NOT_MET` | 仕様 §20 未確定の暫定、`docs/design/29-agreement-rule.md` |
 | Planner の権限 | Plan の Revision を提案できるのは ACTIVE / THINKING / WAITING の Planner だけ。LEFT / REMOVED は履歴のみ | 仕様 §7.2 |
 | Permission の合成 | しない。Plan への参加は Activity の権限・通信境界を変えない | 仕様 §12 |
 | 確定と適用 | 別操作。確定 (`finalize`) の後に適用 (`apply`) が必要 | 仕様 §12, §19 |
@@ -159,7 +159,7 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 
 | メソッド / パス | 内容 |
 |---|---|
-| `POST /api/plans` | Plan 作成 (`type`, `createdBy`, `name`, `description`, `targetProjectId`, `baseProjectRevisionId`)。REPLAN の `baseProjectRevisionId` は Revision を持たない Project では省略可 (docs/design/28) |
+| `POST /api/plans` | Plan 作成 (`type`, `createdBy`, `name`, `description`, `targetProjectId`, `baseProjectRevisionId`, 任意の `agreementRule`)。REPLAN の `baseProjectRevisionId` は Revision を持たない Project では省略可 (docs/design/28)。`agreementRule` は省略時 `RECORD_ONLY` (docs/design/29) |
 | `GET /api/plans?createdBy=` | Plan 一覧 |
 | `GET /api/plans/{id}` | Plan |
 | `POST /api/plans/{id}/invitations` | 招待 (`activityId`, 任意の `invitedByActivityId`。省略時は作成者) |
@@ -170,7 +170,7 @@ Definition の JSON は app 側の DTO (`DefinitionJson`) で書き、core の�
 | `POST /api/plans/{id}/revisions` | Revision 追加 (`plannerId`, `definition`, `rationale`) |
 | `GET /api/plans/{id}/revisions` | Revision 一覧 |
 | `POST /api/plans/{id}/review` | 評価へ |
-| `POST /api/plans/{id}/finalize` | 確定 (`revisionId`) |
+| `POST /api/plans/{id}/finalize` | 確定 (`revisionId`)。Plan の `agreementRule` ごとに判断の集計を検査 (未達は 409 `AGREEMENT_NOT_MET`、docs/design/29) |
 | `POST /api/plans/{id}/apply` | 適用。作成は 201、再適用は 200 |
 | `POST /api/plans/{id}/status` | 一時停止・取り消し・アーカイブ (本文に任意の `reason`、監査ログに残る) |
 | `GET /api/plans/{id}/audit` | Plan の監査ログ (docs/design/24) |
@@ -253,10 +253,12 @@ Project の参照は既存 `/api/projects/{id}` と名前が衝突しないよ�
 - **Discussion の実装**: 議論は `plan_messages` に Planner 間で保存する (`docs/design/22-plan-discussion.md`)。
   Proposal / Review の独立した永続化はなく、確定は Plan Revision で表す (仕様 §8 の Review も
   確定の工程として実装)。
-- **合意形成方式**: 全会一致・多数決・決定者方式は未確定。現状は「Review 済み + ACTIVE Planner 1 人以上」。
-  Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
-  Planner の Revision への判断 (賛同・反対) は履歴として記録できるが (2026-12-31、`docs/design/27-plan-judgement.md`、
-  `plan_judgements` V91)、確定の条件には入れない。集計 (`judgementSummary`) を確定時に参照するかは方式の確定待ち。
+- **合意形成方式**: 全会一致・多数決・決定者方式のどれを標準にするかは未確定。Plan ごとのルール
+  (`RECORD_ONLY` / `UNANIMOUS` / `MAJORITY`) を選べるようにし (2027-01-02、`docs/design/29-agreement-rule.md`、
+  `plans.agreement_rule` V93)、既定は `RECORD_ONLY` (「Review 済み + ACTIVE Planner 1 人以上」のまま)。
+  決定者方式は未設計。Planner ごとの招待・確定の権限も API 層では未分化 (`ORDER_MANAGE`)。
+  Planner の Revision への判断 (賛同・反対) は履歴として記録できる (2026-12-31、`docs/design/27-plan-judgement.md`、
+  `plan_judgements` V91)。
 - **Planner の Context / Memory / Cost**: 仕様 §6.2 の項目はすべて実装済み (2026-12-30)。Role / Status / 参加時刻、
   Cost (`docs/design/25-plan-cost.md`: Plan ごとの費用を Activity 予算から消費)、Messages (Discussion、docs/design/22)、
   Proposals (Revision)、Context と Memory (`docs/design/26-plan-context-memory.md`: 合成ビューと作業メモ V90)。

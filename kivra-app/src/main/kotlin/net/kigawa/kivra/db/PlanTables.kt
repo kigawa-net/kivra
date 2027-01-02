@@ -15,6 +15,8 @@ object PlansTable : Table("plans") {
     val name = varchar("name", 256)
     val description = text("description")
     val status = varchar("status", 32)
+    /** 合意形成ルール (V93、docs/design/29-agreement-rule.md)。RECORD_ONLY / UNANIMOUS / MAJORITY。 */
+    val agreementRule = varchar("agreement_rule", 16)
     val createdAt = datetime("created_at")
     val updatedAt = datetime("updated_at")
     override val primaryKey = PrimaryKey(id)

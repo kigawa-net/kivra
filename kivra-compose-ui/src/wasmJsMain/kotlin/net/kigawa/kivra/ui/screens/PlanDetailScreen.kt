@@ -56,6 +56,9 @@ import net.kigawa.kivra.ui.api.ApiPlanProjectRevision
 import net.kigawa.kivra.ui.api.ApiPlanRevision
 import net.kigawa.kivra.ui.canDiscuss
 import net.kigawa.kivra.ui.canInvitePlan
+import net.kigawa.kivra.ui.agreementRuleLabel
+import net.kigawa.kivra.ui.agreementRuleNote
+import net.kigawa.kivra.ui.agreementRuleSatisfied
 import net.kigawa.kivra.ui.canJudgeAsPlanner
 import net.kigawa.kivra.ui.canSpeakInDiscussion
 import net.kigawa.kivra.ui.canProposeRevision
@@ -550,6 +553,8 @@ private fun PlanOverviewTab(
     val active = revisions?.firstOrNull { it.id == plan.activeRevisionId }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         overviewRow("種別", planTypeLabel(plan.type))
+        // 合意形成ルール (docs/design/29-agreement-rule.md)。既定は記録のみ。
+        overviewRow("合意形成", agreementRuleLabel(plan.agreementRule))
         overviewRow("作成 Activity", activityName(plan.createdBy) ?: "Activity")
         plan.targetProjectId?.let { overviewRow("対象 Project", projectName(it) ?: "Project") }
         val baseRevisionId = plan.baseProjectRevisionId
@@ -1088,11 +1093,20 @@ private fun PlanReviewTab(
             )
             LoadedView(judgements) { data ->
                 val summary = data.summary
+                val rule = plan.agreementRule
+                val satisfied = agreementRuleSatisfied(rule, summary.approved.size, summary.rejected.size, summary.pending.size)
                 SelectableText(
-                    "賛同 ${summary.approved.size} · 反対 ${summary.rejected.size} · 未判断 ${summary.pending.size}" +
-                        " (確定の条件には影響しない記録です)",
+                    "賛同 ${summary.approved.size} · 反対 ${summary.rejected.size} · 未判断 ${summary.pending.size}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // 合意形成ルール (docs/design/29)。確定が判断の集計を見るかと、現在の状況を出す。
+                SelectableText(
+                    if (rule == "RECORD_ONLY") "合意形成: ${agreementRuleLabel(rule)} — ${agreementRuleNote(rule)}"
+                    else "合意形成: ${agreementRuleLabel(rule)} — ${if (satisfied) "条件を満たしています" else "未達 (確定できません)"}。${agreementRuleNote(rule)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (rule == "RECORD_ONLY" || satisfied) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
                 )
                 data.judgements.groupBy { it.plannerId }.forEach { (plannerId, rows) ->
                     val latest = rows.last()

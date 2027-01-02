@@ -375,6 +375,31 @@ class PlanDbTest {
     }
 
     @Test
+    fun `agreement rule round trips through V93`() = TestDb().use { db ->
+        val activities = DbActivityStore(db.database, db.clock)
+        activities.put(activity("act-creator"))
+        activities.put(activity("act-backend"))
+
+        val plans = manager(db)
+        // 既定は RECORD_ONLY、指定すると保存される。
+        val default = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(ActivityId("act-creator"), PlanType.CREATE, "P1", ""),
+        ).plan
+        val unanimous = assertIs<PlanCreationResult.Created>(
+            plans.createPlan(
+                ActivityId("act-creator"), PlanType.CREATE, "P2", "",
+                agreementRule = net.kigawa.kivra.core.plan.PlanAgreementRule.UNANIMOUS,
+            ),
+        ).plan
+        val store = DbPlanStore(db.database)
+        assertEquals(net.kigawa.kivra.core.plan.PlanAgreementRule.RECORD_ONLY, store.get(default.id)?.agreementRule)
+        assertEquals(net.kigawa.kivra.core.plan.PlanAgreementRule.UNANIMOUS, store.get(unanimous.id)?.agreementRule)
+        // 更新 (put の update 経路) でもルールは変わらない。
+        plans.invite(unanimous.id, ActivityId("act-backend"), EntityRef.Activity(ActivityId("act-creator")))
+        assertEquals(net.kigawa.kivra.core.plan.PlanAgreementRule.UNANIMOUS, store.get(unanimous.id)?.agreementRule)
+    }
+
+    @Test
     fun `a project row without a revision gets revision 1 from a replan without a base`() = TestDb().use { db ->
         val activities = DbActivityStore(db.database, db.clock)
         activities.put(activity("act-creator"))

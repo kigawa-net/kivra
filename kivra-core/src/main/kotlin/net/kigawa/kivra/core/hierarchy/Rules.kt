@@ -39,6 +39,8 @@ enum class Refusal {
     INVALID_TARGET,
     /** 確定に必要な ACTIVE な Planner がいない (§10 未確定事項の暫定)。 */
     NO_ACTIVE_PLANNERS,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md) を満たしていないため確定できない。 */
+    AGREEMENT_NOT_MET,
     /** REPLAN の対象 Project に現在 Revision がない (Plan を経ずに作られた Project)。 */
     NO_BASE_REVISION,
     /** 本人操作なのに `X-Acting-Activity` ヘッダが無い (docs/design/23)。 */

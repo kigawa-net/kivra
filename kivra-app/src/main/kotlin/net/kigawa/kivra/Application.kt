@@ -699,11 +699,13 @@ internal fun Application.appModule(env: Map<String, String>) {
         // Uses NoOpTrustedEvidenceAuthority for MVP: evidence-gated transitions are not yet needed.
         // ExkesAdapter is optional: if exkes is unavailable, AgentManager still works but cannot create Workspaces.
         val exkesBaseUrl = env["KIVRA_EXKES_BASE_URL"]?.trim()?.takeIf { it.isNotEmpty() }
-        val agentManager: net.kigawa.kivra.agent.AgentManager? = if (exkesBaseUrl != null) {
-            val exkesAdapter = net.kigawa.kivra.exkes.ExkesAdapter(
+        val exkesAdapter = exkesBaseUrl?.let { url ->
+            net.kigawa.kivra.exkes.ExkesAdapter(
                 client = io.ktor.client.HttpClient(),
-                config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = exkesBaseUrl),
+                config = net.kigawa.kivra.exkes.ExkesConfig(baseUrl = url),
             )
+        }
+        val agentManager: net.kigawa.kivra.agent.AgentManager? = if (exkesAdapter != null) {
             val leaseStore = SqlLeaseStore(database, workers = net.kigawa.kivra.db.WorkerRepository(database))
             val agentRepo = net.kigawa.kivra.db.AgentRepository(database)
             val journalRepo = net.kigawa.kivra.db.OperationJournalRepository(
@@ -726,6 +728,16 @@ internal fun Application.appModule(env: Map<String, String>) {
             )
         } else {
             null
+        }
+        // local Reaper (design #3 section 11): ai-scheduler の reaper job の wake-up と
+        // SchedulePollLoop の再観測から runOnce を回す。exkes 未設定時は port が無いため null
+        // (ハンドラは skip する)。既定 config は dryRun=true・autoDeleteEnabled=false (削除しない)。
+        val reaper: net.kigawa.kivra.reaper.Reaper? = exkesAdapter?.let { port ->
+            net.kigawa.kivra.reaper.Reaper(
+                port = port,
+                database = database,
+                config = net.kigawa.kivra.reaper.ReaperConfig(),
+            )
         }
 
         // Build ReviewerPipeline (design #3 section 4.3, Phase C2).
@@ -858,12 +870,12 @@ internal fun Application.appModule(env: Map<String, String>) {
         }
 
     // ai-scheduler callback targets (design #3 section 11, Phase C5 delivery).
-    // Only jobs with a wired local sink are exposed; the reaper has no local
-    // Reaper yet, so its callbacks 404 until the reaper is wired.
+    // Only jobs with a wired local sink are exposed (orchestrator tick / hierarchy-poll / reaper).
     if (schedulerSettings.enabled) {
         val callbackEnv = schedulerSettings.env ?: "dev"
         val callbackTickJob = JobNaming.build(callbackEnv, "orchestrator-tick")
         val callbackHierarchyJob = JobNaming.build(callbackEnv, "hierarchy-poll")
+        val callbackReaperJob = JobNaming.build(callbackEnv, "reaper")
         scheduleCallbackTargets = mapOf(
             callbackTickJob to net.kigawa.kivra.routes.ScheduleCallbackTarget(
                 ref = net.kigawa.kivra.core.JobRef(callbackTickJob),
@@ -881,14 +893,21 @@ internal fun Application.appModule(env: Map<String, String>) {
                     sink = net.kigawa.kivra.hierarchy.HierarchyScheduleTrigger(hierarchyPoller),
                 ),
             ),
+            callbackReaperJob to net.kigawa.kivra.routes.ScheduleCallbackTarget(
+                ref = net.kigawa.kivra.core.JobRef(callbackReaperJob),
+                handler = ScheduleTriggerHandler(
+                    InMemoryTriggerDedupStore(),
+                    allowInMemoryForDev = true,
+                    sink = ReaperScheduleTrigger(reaper),
+                ),
+            ),
         )
     }
 
     // Polling fallback for ai-scheduler callback delivery (design #1 section 4.4).
     // Re-observes each wired job through the SAME handler the callback entrance uses,
     // so a missed callback still wakes the sink (re-observation dedupes to DUPLICATE).
-    // Only the reaper is excluded: it has no local sink yet. Failures (including
-    // ai-scheduler down) are logged per job and never break the loop.
+    // Failures (including ai-scheduler down) are logged per job and never break the loop.
     if (schedulerSettings.enabled && schedulerSettings.pollEnabled) {
         val pollClient = schedulePollClient
         val pollEntries = scheduleCallbackTargets.values.map { target ->

@@ -16,6 +16,7 @@ import net.kigawa.kivra.core.hierarchy.EntityRef
 import net.kigawa.kivra.core.hierarchy.Money
 import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Plan
+import net.kigawa.kivra.core.plan.PlanAgreementRule
 import net.kigawa.kivra.core.plan.PlanApplyResult
 import net.kigawa.kivra.core.plan.PlanCostResult
 import net.kigawa.kivra.core.plan.PlanCreationResult
@@ -145,6 +146,7 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         plan.baseProjectRevisionId?.let { put("base_project_revision_id", it.value) }
         plan.activeRevisionId?.let { put("active_revision_id", it.value) }
         put("status", plan.status.name)
+        put("agreement_rule", plan.agreementRule.name)
         plan.activeRevisionId?.let { rev ->
             deps.projects.revisionBySourcePlanRevision(rev)?.let { put("applied_project_id", it.projectId.value) }
         }
@@ -532,7 +534,8 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         name = "kivra_plan_judgements",
         description = "List the planners' judgements on one revision (docs/design/27): the summary (approved / rejected / pending " +
             "planner ids) and the append-only history. Comments are returned only when the operator enabled text, and never " +
-            "to the AI principal. Finalization does not depend on these judgements (the agreement rule is undecided).",
+            "to the AI principal. Finalization checks them only when the plan's agreement_rule is UNANIMOUS or MAJORITY " +
+            "(docs/design/29); RECORD_ONLY never blocks.",
         inputSchema = objectSchema(
             "plan_id" to idSchema(),
             "revision_id" to idSchema(),
@@ -686,6 +689,8 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         description = "Create a plan (CREATED). Plan has no parent: created_by is the Activity that creates it (not an owner). " +
             "type=CREATE takes no target; type=REPLAN needs target_project_id and base_project_revision_id (the project's current revision). " +
             "A project that has no revision yet (made outside a plan) is replanned without base_project_revision_id; applying creates its revision 1. " +
+            "Optional agreement_rule (docs/design/29): RECORD_ONLY (default, judgements are recorded only), " +
+            "UNANIMOUS (all eligible planners must approve) or MAJORITY (approvals exceed rejections); finalize checks it. " +
             "Returns the server-generated plan id.",
         inputSchema = objectSchema(
             "type" to buildJsonObject { put("type", "string") },
@@ -694,13 +699,14 @@ class McpPlanTools(private val deps: McpPlanDeps) {
             "description" to buildJsonObject { put("type", "string") },
             "target_project_id" to idSchema(PLAN_PROJECT_ID_SHAPE),
             "base_project_revision_id" to idSchema(),
+            "agreement_rule" to buildJsonObject { put("type", "string") },
             required = listOf("type", "created_by", "name"),
         ),
         scope = SCOPE_PLAN_WRITE,
         permission = Permission.ORDER_MANAGE,
         write = true,
     ) { caller, args ->
-        args.requireOnly("type", "created_by", "name", "description", "target_project_id", "base_project_revision_id")
+        args.requireOnly("type", "created_by", "name", "description", "target_project_id", "base_project_revision_id", "agreement_rule")
         val type = runCatching { PlanType.valueOf(args.requiredString("type").uppercase()) }.getOrNull()
             ?: throw InvalidParamsException("type has an invalid format")
         val createdBy = args.requiredString("created_by", PLAN_ID_SHAPE)
@@ -715,6 +721,10 @@ class McpPlanTools(private val deps: McpPlanDeps) {
         val targetProjectId = args.optionalString("target_project_id", PLAN_PROJECT_ID_SHAPE)?.let(::ProjectId)
         if (targetProjectId != null && !caller.projectScopeAllows(targetProjectId.value)) return@McpTool forbiddenScope()
         val baseRevisionId = args.optionalString("base_project_revision_id", PLAN_ID_SHAPE)?.let(::ProjectRevisionId)
+        val agreementRule = args.optionalString("agreement_rule")?.let {
+            runCatching { PlanAgreementRule.valueOf(it.uppercase()) }.getOrNull()
+                ?: throw InvalidParamsException("agreement_rule has an invalid format")
+        } ?: PlanAgreementRule.RECORD_ONLY
         when (
             val result = deps.plans.createPlan(
                 createdBy = ActivityId(createdBy),
@@ -723,6 +733,7 @@ class McpPlanTools(private val deps: McpPlanDeps) {
                 description = description,
                 targetProjectId = targetProjectId,
                 baseProjectRevisionId = baseRevisionId,
+                agreementRule = agreementRule,
             )
         ) {
             is PlanCreationResult.Created -> ToolOutcome(false, "plan created", buildJsonObject {
@@ -946,7 +957,8 @@ class McpPlanTools(private val deps: McpPlanDeps) {
     private fun planFinalize() = McpTool(
         name = "kivra_plan_finalize",
         description = "Finalize the plan with the given revision (must be the active revision; at least one ACTIVE planner; " +
-            "REPLAN additionally checks the base revision).",
+            "REPLAN additionally checks the base revision; checks the plan's agreement_rule against the planners' judgements: " +
+            "RECORD_ONLY never blocks, UNANIMOUS / MAJORITY may refuse with AGREEMENT_NOT_MET).",
         inputSchema = objectSchema(
             "plan_id" to idSchema(),
             "revision_id" to idSchema(),

@@ -23,6 +23,7 @@ import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
+import net.kigawa.kivra.core.plan.PlanAgreementRule
 import net.kigawa.kivra.core.plan.PlanApplyResult
 import net.kigawa.kivra.core.plan.PlanAuditEvent
 import net.kigawa.kivra.core.plan.PlanCostResult
@@ -105,6 +106,8 @@ data class PlanJson(
     val name: String,
     val description: String,
     val status: String,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md)。RECORD_ONLY / UNANIMOUS / MAJORITY。 */
+    val agreementRule: String = "RECORD_ONLY",
     /** 適用済み (APPLIED) のとき、その Plan から作られた Project。再適用は冪等で同じ Project を返す (§19)。 */
     val appliedProjectId: String? = null,
     val createdAt: String,
@@ -322,6 +325,8 @@ data class CreatePlanRequest(
     val description: String = "",
     val targetProjectId: String? = null,
     val baseProjectRevisionId: String? = null,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md)。省略時は RECORD_ONLY (判断は記録のみ)。 */
+    val agreementRule: String? = null,
 )
 
 @Serializable
@@ -401,6 +406,7 @@ private fun Plan.toJson(projects: ProjectStore): PlanJson = PlanJson(
     name = name,
     description = description,
     status = status.name,
+    agreementRule = agreementRule.name,
     appliedProjectId = activeRevisionId?.let { projects.revisionBySourcePlanRevision(it)?.projectId?.value },
     createdAt = createdAt.toString(),
     updatedAt = updatedAt.toString(),
@@ -538,7 +544,7 @@ private fun Refusal.httpStatus(): HttpStatusCode = when (this) {
     Refusal.NOT_FOUND -> HttpStatusCode.NotFound
     Refusal.ACTING_MISMATCH -> HttpStatusCode.Forbidden
     Refusal.ALREADY_EXISTS, Refusal.REVISION_MISMATCH, Refusal.CYCLIC_DEPENDENCY,
-    Refusal.WRONG_STATUS, Refusal.INVALID_TARGET, Refusal.NO_ACTIVE_PLANNERS,
+    Refusal.WRONG_STATUS, Refusal.INVALID_TARGET, Refusal.NO_ACTIVE_PLANNERS, Refusal.AGREEMENT_NOT_MET,
     Refusal.NO_BASE_REVISION, Refusal.PROJECT_MISMATCH, Refusal.INSUFFICIENT_BUDGET,
     -> HttpStatusCode.Conflict
     else -> HttpStatusCode.BadRequest
@@ -713,6 +719,13 @@ internal fun Route.configurePlanRoutes(
         }
         if (target != null && !call.requireProjectScope(operations, target.value)) return@post
         val base = body.baseProjectRevisionId?.let(::ProjectRevisionId)
+        val agreementRule = body.agreementRule?.let {
+            runCatching { PlanAgreementRule.valueOf(it.uppercase()) }.getOrNull()
+        }
+        if (body.agreementRule != null && agreementRule == null) {
+            call.respond(HttpStatusCode.BadRequest, PlanApiError("unknown agreementRule"))
+            return@post
+        }
         when (
             val result = plans.createPlan(
                 createdBy = creatorId,
@@ -721,6 +734,7 @@ internal fun Route.configurePlanRoutes(
                 description = body.description,
                 targetProjectId = target,
                 baseProjectRevisionId = base,
+                agreementRule = agreementRule ?: PlanAgreementRule.RECORD_ONLY,
             )
         ) {
             is PlanCreationResult.Created -> call.respond(HttpStatusCode.Created, result.plan.toJson(projects))

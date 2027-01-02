@@ -314,14 +314,14 @@ Project の状態（`ProjectStatus`）は Project 詳細の表示に使うが、
 
 | 画面 | 主操作 | HTTP API | ドメインの処理 | 主な拒否理由 |
 |---|---|---|---|---|
-| 計画の作成 | 作成 | `POST /api/plans` | `PlanManager.createPlan` | `INVALID_TARGET`（REPLAN の対象・基準 Revision）、`REVISION_MISMATCH`（基準が現在 Revision と違う）、`NOT_FOUND`。Revision を持たない Project は基準を省略して作れる (docs/design/28) |
+| 計画の作成 | 作成 | `POST /api/plans` | `PlanManager.createPlan` | `INVALID_TARGET`（REPLAN の対象・基準 Revision）、`REVISION_MISMATCH`（基準が現在 Revision と違う）、`NOT_FOUND`。Revision を持たない Project は基準を省略して作れる (docs/design/28)。合意形成ルール (`agreementRule`、既定 `RECORD_ONLY`) もここで選ぶ (docs/design/29) |
 | 計画一覧 | 開く、招待待ちを開く | `GET /api/plans`、`GET /api/plans/{id}` | `all` / `createdBy` | — |
 | Overview | 招待 | `POST /api/plans/{id}/invitations` | `invite` | `WRONG_STATUS`（SUSPENDED・確定後）、`ALREADY_EXISTS` |
 | Planners | 一覧、離脱 / 解除 | `GET /api/plans/{id}/planners`、`POST .../planners/{plannerId}/leave` / `remove` | `plannersOf` / `leave` / `remove` | `WRONG_STATUS`（終端からの変更） |
 | Invitations | 一覧、承諾、辞退、取消 | `GET /api/plans/{id}/invitations`、`POST .../invitations/{invitationId}/accept` / `decline` | `acceptInvitation` / `declineInvitation` / `revokeInvitation` | `WRONG_STATUS`（PENDING 以外、SUSPENDED・確定後）、`ALREADY_EXISTS` |
 | Proposal | 一覧、提案 | `GET /api/plans/{id}/revisions`、`POST /api/plans/{id}/revisions` | `revisionsOf` / `addRevision` | `WRONG_STATUS`（PLANNING / REVIEWING 以外）、`NOT_PLANNER`、`INVALID_MODIFICATION`（定義の検証）、`CYCLIC_DEPENDENCY`（親 Project） |
 | Decision | レビューへ | `POST /api/plans/{id}/review` | `openReview` | `WRONG_STATUS`（Active Revision が無い、遷移不可） |
-| Decision | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS` |
+| Decision | 確定 | `POST /api/plans/{id}/finalize` | `finalize` | `WRONG_STATUS`、`REVISION_MISMATCH`（Active Revision と違う）、`NO_ACTIVE_PLANNERS`、`AGREEMENT_NOT_MET`（合意形成ルール未達、docs/design/29） |
 | Apply | 適用 / 再適用 | `POST /api/plans/{id}/apply` | `apply` | `WRONG_STATUS`、`REVISION_MISMATCH`、`NOT_FOUND`、`CYCLIC_DEPENDENCY`（親） |
 | 共通 | 一時停止 / 再開 / 取り消し / アーカイブ | `POST /api/plans/{id}/status` | `changeStatus` | `WRONG_STATUS`（遷移表に無い） |
 | Project 詳細 | Revision 一覧、子 Project、状態変更 | `GET /api/plan-projects/{id}/revisions`、`GET .../children`、`POST .../status` | `revisionsOf` / `childrenOf` / `changeProjectStatus` | `WRONG_STATUS` |

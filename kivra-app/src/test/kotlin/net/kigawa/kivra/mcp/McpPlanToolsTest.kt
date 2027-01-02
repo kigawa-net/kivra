@@ -503,6 +503,74 @@ class McpPlanToolsTest {
     }
 
     @Test
+    fun `agreement rule is chosen at creation and checked at finalize over MCP`() {
+        val f = fixture()
+        try {
+            testApplication {
+                setUp(deps(f, plan = true, writeEnabled = true, guard = legacyPermissionGuard(aliceOwner)))
+                val created = callTool(
+                    "kivra_plan_create",
+                    """{"type":"CREATE","created_by":"act-creator","name":"P","agreement_rule":"MAJORITY"}""",
+                    writeToken,
+                )
+                assertFalse(created.isError(), created.toString())
+                val planId = created.structured()["id"]!!.jsonPrimitive.content
+                val got = callTool("kivra_plan_get", """{"id":"$planId"}""", readToken).structured()["plan"]!!.jsonObject
+                assertEquals("MAJORITY", got["agreement_rule"]!!.jsonPrimitive.content)
+                // An unknown rule is a JSON-RPC invalid-params error (-32602).
+                val bad = callTool(
+                    "kivra_plan_create",
+                    """{"type":"CREATE","created_by":"act-creator","name":"P","agreement_rule":"WHAT"}""",
+                    writeToken,
+                )
+                assertEquals(-32602, bad.rpcErrorCode())
+
+                val invitationId = callTool(
+                    "kivra_plan_invite", """{"plan_id":"$planId","activity_id":"act-backend"}""", writeToken,
+                ).structured()["invitation"]!!.jsonObject["id"]!!.jsonPrimitive.content
+                assertFalse(
+                    callTool(
+                        "kivra_plan_invitation_accept",
+                        """{"plan_id":"$planId","invitation_id":"$invitationId","role":"backend"}""",
+                        writeToken,
+                    ).isError(),
+                )
+                val plannerId = callTool("kivra_plan_planners", """{"plan_id":"$planId"}""", readToken)
+                    .structured()["planners"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+                val planRevisionId = callTool(
+                    "kivra_plan_revision_add",
+                    """{"plan_id":"$planId","planner_id":"$plannerId","rationale":"first",""" +
+                        """"definition":{"name":"P","requirements":[{"title":"OIDC"}]}}""",
+                    writeToken,
+                ).structured()["revision"]!!.jsonObject["id"]!!.jsonPrimitive.content
+                assertFalse(callTool("kivra_plan_review", """{"plan_id":"$planId"}""", writeToken).isError())
+                // MAJORITY: with no judgements yet (0 approve, 0 reject) finalize is refused; one approval passes.
+                val refused = callTool(
+                    "kivra_plan_finalize", """{"plan_id":"$planId","revision_id":"$planRevisionId"}""", writeToken,
+                )
+                assertTrue(refused.isError())
+                assertEquals("AGREEMENT_NOT_MET", refused.errorCode())
+                assertFalse(
+                    callTool(
+                        "kivra_plan_judge",
+                        """{"plan_id":"$planId","revision_id":"$planRevisionId","planner_id":"$plannerId","verdict":"APPROVE"}""",
+                        writeToken,
+                    ).isError(),
+                )
+                assertFalse(
+                    callTool(
+                        "kivra_plan_finalize", """{"plan_id":"$planId","revision_id":"$planRevisionId"}""", writeToken,
+                    ).isError(),
+                )
+                val applied = callTool("kivra_plan_apply", """{"plan_id":"$planId"}""", writeToken)
+                assertFalse(applied.isError(), applied.toString())
+            }
+        } finally {
+            f.db.close()
+        }
+    }
+
+    @Test
     fun `invitations can be declined and revoked, and planners can leave or be removed`() {
         val f = fixture()
         try {

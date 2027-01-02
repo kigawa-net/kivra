@@ -53,3 +53,28 @@ data class JudgementSummary(
     val rejected: List<PlannerId>,
     val pending: List<PlannerId>,
 )
+
+/**
+ * 合意形成ルール (仕様 §20 の未確定事項の暫定。docs/design/29-agreement-rule.md)。
+ * Plan の作成時に選び、確定 (`PlanManager.finalize`) が判断の集計と突き合わせる。作成後は変えられない。
+ */
+enum class PlanAgreementRule {
+    /** 記録のみ (既定)。判断は記録・集計するが確定の条件にはしない (Review 済み + ACTIVE Planner 1 人以上)。 */
+    RECORD_ONLY,
+
+    /** 全会一致。判断できる状態の Planner 全員の最新の判断が APPROVE (未判断・反対が 1 人でもいれば未達)。 */
+    UNANIMOUS,
+
+    /** 多数決 (暫定: 賛同が反対を上回る。同数は不成立。未判断は数えない)。 */
+    MAJORITY,
+}
+
+/**
+ * 合意形成ルールを満たすか。[approved] / [rejected] / [pending] は判断できる状態の Planner ごとの
+ * 最新の判断の数 ([PlanManager.judgementSummary])。[PlanAgreementRule.RECORD_ONLY] は常に満たす。
+ */
+fun agreementSatisfied(rule: PlanAgreementRule, approved: Int, rejected: Int, pending: Int): Boolean = when (rule) {
+    PlanAgreementRule.RECORD_ONLY -> true
+    PlanAgreementRule.UNANIMOUS -> rejected == 0 && pending == 0 && approved > 0
+    PlanAgreementRule.MAJORITY -> approved > rejected
+}

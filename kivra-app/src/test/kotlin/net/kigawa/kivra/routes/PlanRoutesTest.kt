@@ -302,6 +302,91 @@ class PlanRoutesTest {
     }
 
     @Test
+    fun `agreement rule is chosen at creation and checked at finalize`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val operator = PLAN_OPERATOR
+            suspend fun createPlan(body: String) = client.post("/api/plans") {
+                header("X-Auth-Request-Email", operator)
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+            val created = createPlan(
+                """{"type":"CREATE","createdBy":"act-creator","name":"P","description":"","agreementRule":"UNANIMOUS"}""",
+            )
+            assertEquals(HttpStatusCode.Created, created.status)
+            val planJson = json.parseToJsonElement(created.bodyAsText()).jsonObject
+            assertEquals("UNANIMOUS", planJson["agreementRule"]!!.jsonPrimitive.content)
+            val planId = planJson["id"]!!.jsonPrimitive.content
+            // 省略時は既定の RECORD_ONLY。未知のルールは 400。
+            val default = createPlan("""{"type":"CREATE","createdBy":"act-creator","name":"D"}""")
+            assertEquals(
+                "RECORD_ONLY",
+                json.parseToJsonElement(default.bodyAsText()).jsonObject["agreementRule"]!!.jsonPrimitive.content,
+            )
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                createPlan("""{"type":"CREATE","createdBy":"act-creator","name":"X","agreementRule":"WHAT"}""").status,
+            )
+
+            val invited = client.post("/api/plans/$planId/invitations") {
+                header("X-Auth-Request-Email", operator)
+                contentType(ContentType.Application.Json)
+                setBody("""{"activityId":"act-backend"}""")
+            }
+            val invitationId = json.parseToJsonElement(invited.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+            client.post("/api/plans/$planId/invitations/$invitationId/accept") {
+                header("X-Auth-Request-Email", operator)
+                header("X-Acting-Activity", "act-backend")
+            }
+            val plannerId = json.parseToJsonElement(
+                client.get("/api/plans/$planId/planners") { header("X-Auth-Request-Email", operator) }.bodyAsText(),
+            ).jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content
+            val revisionId = json.parseToJsonElement(
+                client.post("/api/plans/$planId/revisions") {
+                    header("X-Auth-Request-Email", operator)
+                    header("X-Acting-Activity", "act-backend")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","rationale":"初版","definition":{"name":"P"}}""")
+                }.bodyAsText(),
+            ).jsonObject["id"]!!.jsonPrimitive.content
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/review") { header("X-Auth-Request-Email", operator) }.status,
+            )
+            // 全会一致: 判断が無い間は 409 AGREEMENT_NOT_MET。
+            val refused = client.post("/api/plans/$planId/finalize") {
+                header("X-Auth-Request-Email", operator)
+                contentType(ContentType.Application.Json)
+                setBody("""{"revisionId":"$revisionId"}""")
+            }
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            assertEquals(
+                "AGREEMENT_NOT_MET",
+                json.parseToJsonElement(refused.bodyAsText()).jsonObject["error"]!!.jsonPrimitive.content,
+            )
+            // 賛同を記録すると確定できる。
+            assertEquals(
+                HttpStatusCode.Created,
+                client.post("/api/plans/$planId/revisions/$revisionId/judgements") {
+                    header("X-Auth-Request-Email", operator)
+                    header("X-Acting-Activity", "act-backend")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"plannerId":"$plannerId","verdict":"APPROVE"}""")
+                }.status,
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/api/plans/$planId/finalize") {
+                    header("X-Auth-Request-Email", operator)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"revisionId":"$revisionId"}""")
+                }.status,
+            )
+        }
+    }
+
+    @Test
     fun `judgements are recorded and summed for a revision`() = TestDb().use { db ->
         testApplication {
             setUp(db)

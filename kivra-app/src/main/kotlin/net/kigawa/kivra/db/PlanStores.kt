@@ -16,6 +16,7 @@ import net.kigawa.kivra.core.plan.JudgementVerdict
 import net.kigawa.kivra.core.plan.Milestone
 import net.kigawa.kivra.core.plan.ParticipantPlan
 import net.kigawa.kivra.core.plan.Plan
+import net.kigawa.kivra.core.plan.PlanAgreementRule
 import net.kigawa.kivra.core.plan.PlanAuditAction
 import net.kigawa.kivra.core.plan.PlanCostId
 import net.kigawa.kivra.core.plan.PlanCostStore
@@ -169,6 +170,7 @@ private fun ResultRow.toPlan(): Plan = Plan(
     name = this[PlansTable.name],
     description = this[PlansTable.description],
     status = PlanStatus.valueOf(this[PlansTable.status]),
+    agreementRule = PlanAgreementRule.valueOf(this[PlansTable.agreementRule]),
     createdAt = this[PlansTable.createdAt].toInstantUtc(),
     updatedAt = this[PlansTable.updatedAt].toInstantUtc(),
 )
@@ -255,6 +257,7 @@ class DbPlanStore(private val database: Database) : PlanStore {
             it[name] = plan.name
             it[description] = plan.description
             it[status] = plan.status.name
+            it[agreementRule] = plan.agreementRule.name
             it[updatedAt] = plan.updatedAt.toDb()
         }
         if (updated == 0) {
@@ -268,6 +271,7 @@ class DbPlanStore(private val database: Database) : PlanStore {
                 it[name] = plan.name
                 it[description] = plan.description
                 it[status] = plan.status.name
+                it[agreementRule] = plan.agreementRule.name
                 it[createdAt] = plan.createdAt.toDb()
                 it[updatedAt] = plan.updatedAt.toDb()
             }

@@ -49,6 +49,8 @@ data class Plan(
     val status: PlanStatus,
     val createdAt: Instant,
     val updatedAt: Instant,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md)。既定は記録のみ (従来の確定条件のまま)。 */
+    val agreementRule: PlanAgreementRule = PlanAgreementRule.RECORD_ONLY,
 ) {
     init {
         require(name.isNotBlank()) { "plan name must not be blank" }

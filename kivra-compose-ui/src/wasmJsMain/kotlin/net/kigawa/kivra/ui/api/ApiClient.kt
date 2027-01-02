@@ -1513,10 +1513,11 @@ private class HierarchyCreateTaskBody(
         description: String = "",
         targetProjectId: String? = null,
         baseProjectRevisionId: String? = null,
+        agreementRule: String = "RECORD_ONLY",
     ): ApiPlan = replyJson.decodeFromString(
         postWriteText(
             "/api/plans",
-            CreatePlanBody(type, createdBy, name, description, targetProjectId, baseProjectRevisionId),
+            CreatePlanBody(type, createdBy, name, description, targetProjectId, baseProjectRevisionId, agreementRule),
         ),
     )
 
@@ -1717,6 +1718,8 @@ private class CreatePlanBody(
     val description: String = "",
     val targetProjectId: String? = null,
     val baseProjectRevisionId: String? = null,
+    /** 合意形成ルール (docs/design/29-agreement-rule.md)。 */
+    val agreementRule: String = "RECORD_ONLY",
 )
 
 /** 招待の本文 (server `InvitePlannerRequest`)。invitedByActivityId は省略すると作成者。 */

@@ -242,9 +242,10 @@ Run の `task_id` は `api:<runId>`（fusha-task のタスクとは紐づかな�
 
 ## UI（Compose Web UI）
 
-`GET /ui/compose` で、Compose Multiplatform（Wasm）で作った Web UI を配信する。`/ui` と `/ui/` は `/ui/compose` へ 302 で転送する（旧 vanilla UI は撤去済み）。ルート `/` も `/ui/compose` へ転送する。ソースは `kivra-compose-ui/`（共通の画面）と `kivra-web/`（Wasm のビルド）。`kivra-app` の `copyComposeWebDist` タスクが `kivra-web` の Wasm 成果物を `resources/ui/compose/` に入れ、jar に同梱される。
+`GET /` で公開ランディングページ（LP、静的 HTML/CSS。詳細は [docs/design/29-landing-page.md](docs/design/29-landing-page.md)）を返す。`GET /ui/compose` で、Compose Multiplatform（Wasm）で作った Web UI を配信する。`/ui` と `/ui/` は `/ui/compose` へ 302 で転送する（旧 vanilla UI は撤去済み）。LP のソースは `kivra-app/src/main/resources/lp/`（`LandingRoutes.kt` が配信。`/lp/{file}` は `landing.css` と `favicon.svg` のみ）。画面のソースは `kivra-compose-ui/`（共通の画面）と `kivra-web/`（Wasm のビルド）。`kivra-app` の `copyComposeWebDist` タスクが `kivra-web` の Wasm 成果物を `resources/ui/compose/` に入れ、jar に同梱される。
 
-- **有効化**: Task API と同じく `KIVRA_AUTH_MODE` が設定されているときだけ登録する。未設定なら `/ui`、`/ui/compose` は 404。
+- **有効化**: アプリの UI（`/ui/compose` など）は Task API と同じく `KIVRA_AUTH_MODE` が設定されているときだけ登録する。未設定なら `/ui`、`/ui/compose` は 404。LP（`/` と `/lp/*`）は API を呼ばない静的ページなので、認証モードに関係なく常に登録する。
+- **LP の CSP**: `default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`（JS なし・インライン style なし・外部参照なし）。
 - **認証**: 画面の HTML と Wasm 自体には秘密が無いので `/ui/compose` には認証を掛けていない。画面が呼ぶ `/api/*` は Task API の認証（本番は oauth2-proxy が付ける Keycloak の JWT を kivra が検証）で保護される。
 - **画面の場所**: 画面の切り替えはブラウザのハッシュ（`#/runs/<id>` など）で行い、戻る・進むと同期する。旧 UI のハッシュ形式と同じものを Compose が解釈する。
 - **CSP**: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; child-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。あわせて `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。

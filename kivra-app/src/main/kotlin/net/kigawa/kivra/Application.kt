@@ -84,6 +84,7 @@ import net.kigawa.kivra.db.DbOperationModeGrantStore
 import net.kigawa.kivra.db.DbOperationAuditStore
 import net.kigawa.kivra.routes.configureOperationApiRoutes
 import net.kigawa.kivra.routes.readOnlyOperationJournal
+import net.kigawa.kivra.routes.configureLandingRoutes
 import net.kigawa.kivra.routes.configureUiRoutes
 import net.kigawa.kivra.routes.configureProjectRoutes
 import net.kigawa.kivra.routes.configureClaudeAccountRoutes
@@ -942,6 +943,8 @@ internal fun Application.appModule(env: Map<String, String>) {
 
     val metrics = MetricsRegistry()
     routing {
+        // The public landing page at `/` (no auth, no API). The app and its API live under `/ui/compose` and `/api/`.
+        configureLandingRoutes()
         configureHealthRoutes()
         configureReadyRoutes(ReadinessChecker(dataSource))
         configureScheduleCallbackRoutes(

@@ -109,7 +109,7 @@ ONLY=home,autopilot OUT=/path/to/out node crawl.mjs     # 一部だけ
 本番の `UiRoutes.kt` と同じパス・同じヘッダ(CSP、`X-Content-Type-Options`、`Referrer-Policy`、`Cache-Control: no-store`)で
 `ui/compose` を返す小さなサーバを使う。CSP は `UiRoutes.kt` の `COMPOSE_UI_CSP` と一致させること。
 `/api/*` と `/health` は実バックエンドがないので、401 か `[]` などのスタブで十分。
-(Node の `http` で数十行。`/`、`/ui`、`/ui/` は `/ui/compose` へ 302、`/ui/compose(/)` は `index.html` を返す。)
+(Node の `http` で数十行。`/ui`、`/ui/` は `/ui/compose` へ 302、`/ui/compose(/)` は `index.html` を返す。本番の `/` は LP なので、モックでは LP を返すか省略してよい。)
 
 ```js
 // check.mjs: node check.mjs http://127.0.0.1:<port>/ui/compose

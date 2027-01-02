@@ -205,7 +205,7 @@ URL 追加案 (hash、16 §3 の流儀):
 
 ## 5. 制約 (Compose Wasm 版の継承)
 
-- 配信: `GET /ui/compose` (`kivra-web` が `kivra-compose-ui` の Wasm 成果物を同梱)。`/ui`・`/` は 302。CSP は `default-src 'none'; script-src 'self'; ...` + `nosniff`/`no-referrer`/`no-store`。インライン style・外部 CDN は不可。
+- 配信: `GET /ui/compose` (`kivra-web` が `kivra-compose-ui` の Wasm 成果物を同梱)。`/ui`・`/ui/` は `/ui/compose` へ 302。`/` は公開ランディングページ ([29-landing-page.md](29-landing-page.md))。アプリの CSP は `default-src 'none'; script-src 'self'; ...` + `nosniff`/`no-referrer`/`no-store`。インライン style・外部 CDN は不可。
 - 認証: 画面自体に秘密なし (`/ui/compose` は認証なし)。呼ぶ `/api/*` は Task API と同じ認証 (本番 oidc-jwt)。`KIVRA_AUTH_MODE` 未設定なら UI ルートごと 404。
 - フォント: Canvas 描画のため同梱 Noto Sans JP (`KivraTheme`) を `preload` してから描く。システムフォント依存の CSS 指定はしない。
 - 色: 提案書 §9 のパレットは Material3 に写像する (例: Root #64748b / User #2563eb / AI #818cf8 / System #d97706 / Order #0d9488 / Task #a8556f を `colorScheme` の seed・`tertiary` 等に割当)。CSS 変数として持たない。

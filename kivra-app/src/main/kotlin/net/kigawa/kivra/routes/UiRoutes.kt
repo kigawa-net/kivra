@@ -12,7 +12,8 @@ import io.ktor.server.routing.get
 
 /**
  * Web UI: the Compose Wasm UI at `/ui/compose`, served from the classpath (`resources/ui/compose/`, copied there by the
- * `copyComposeWebDist` task). `/ui` and `/ui/` redirect to it; the legacy vanilla UI was removed.
+ * `copyComposeWebDist` task). `/ui` and `/ui/` redirect to it; the legacy vanilla UI was removed. The site root `/` is
+ * the public landing page ([configureLandingRoutes]), which is registered regardless of the auth mode.
  *
  * The pages hold no secrets. The API they call (`/api/...`) is protected by the Task API's authentication. This is
  * registered only when `KIVRA_AUTH_MODE` is set (see [net.kigawa.kivra.appModule]); otherwise `/ui` is a 404.
@@ -101,11 +102,7 @@ internal fun Route.configureUiRoutes() {
     val composeIndex = composeResources.find { it.path == "/ui/compose/index.html" }
     val composeJs = composeResources.find { it.path == "/ui/compose/kivra-web.js" }
 
-    // The site root has no page of its own. Send people to the UI (a fixed relative path, so there is no open redirect).
-    get("/") {
-        call.response.header("Cache-Control", "no-store")
-        call.respondRedirect("/ui/compose", permanent = false)
-    }
+    // The site root `/` is the public landing page (LandingRoutes.kt), not a redirect to the UI.
     // The legacy vanilla UI is gone. Old bookmarks and links land on the Compose UI. The URL fragment (#/...) is kept by the browser.
     get("/ui") {
         call.response.header("Cache-Control", "no-store")

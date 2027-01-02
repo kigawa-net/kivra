@@ -65,7 +65,7 @@ class PermissionsArchitectureTest {
             }
         }
         // The routes that stay open on purpose: the agent's own routes, the dev-only routes and the public ones.
-        for (name in listOf("AgentApiRoutes.kt", "DevPreviewRoutes.kt", "DevTaskSubmitRoutes.kt", "HealthRoutes.kt", "MetricsRoutes.kt", "UiRoutes.kt")) {
+        for (name in listOf("AgentApiRoutes.kt", "DevPreviewRoutes.kt", "DevTaskSubmitRoutes.kt", "HealthRoutes.kt", "MetricsRoutes.kt", "LandingRoutes.kt", "UiRoutes.kt")) {
             assertTrue(!File(main, "net/kigawa/kivra/routes/$name").readText().contains("guard.permits("), name)
         }
     }

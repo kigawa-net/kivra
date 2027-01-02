@@ -123,24 +123,24 @@ class UiRoutesTest {
     }
 
     @Test
-    fun `the site root redirects to the compose ui with a fixed relative location`() = testApplication {
+    fun `the site root is the landing page, not a compose ui redirect`() = testApplication {
         application { routing { configureUiRoutes() } }
         val noFollow = createClient { followRedirects = false }
 
-        val response = noFollow.get("/")
-        assertEquals(HttpStatusCode.Found, response.status)
-        assertEquals("/ui/compose", response.headers["Location"])
-        assertEquals("no-store", response.headers["Cache-Control"])
-        // A query string must not change where it goes.
-        assertEquals("/ui/compose", noFollow.get("/?next=https://evil.example/").headers["Location"])
+        // configureUiRoutes no longer owns `/`: it is registered by configureLandingRoutes (LandingRoutesTest).
+        assertEquals(HttpStatusCode.NotFound, noFollow.get("/").status)
     }
 
     @Test
-    fun `the site root is not registered without KIVRA_AUTH_MODE`() = testApplication {
+    fun `the compose ui is not registered without KIVRA_AUTH_MODE while the landing page is`() = testApplication {
         environment { config = h2Config() }
         application { appModule(mapOf("KIVRA_SELFDEV_ENABLED" to "false")) }
 
-        assertEquals(HttpStatusCode.NotFound, client.get("/").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/ui").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/ui/compose").status)
+        val landing = client.get("/")
+        assertEquals(HttpStatusCode.OK, landing.status)
+        assertEquals("text/html; charset=utf-8", landing.headers["Content-Type"])
     }
 
     @Test

@@ -2,7 +2,7 @@
 
 - 対応: 全体設計仕様「Kivra Plan / Project 設計仕様」(2026-12-15) §7.2 (発言・提案・判断の履歴保持)・§8 (Review)・§20 (合意形成の未確定事項)
 - 前提: `docs/design/20-plan-project.md` (Plan / Planner / Revision)、`docs/design/22-plan-discussion.md` (Discussion)、`docs/design/23-acting-activity.md` (本人操作)
-- 状態: 実装済み (core / V91 / REST / MCP / UI)。**確定への反映 (合意形成の方式) は未確定のまま**
+- 状態: 実装済み (core / V91 / REST / MCP / UI)。**確定への反映**: Plan ごとの合意形成ルール (`docs/design/29-agreement-rule.md`、V93) で `UNANIMOUS` / `MAJORITY` を選んだとき確定がこの集計を見る (既定は `RECORD_ONLY` で見ない)
 - 日付: 2026-12-31
 
 ## 1. 背景と位置づけ
@@ -30,7 +30,7 @@ Review (`openReview`) は状態を変えるだけで、誰がどう判断した�
 | 集計 | 判断できる状態の Planner ごとの最新の判断で賛同・反対・未判断を数える。離脱・解除・待機になった Planner の過去の判断は履歴に残るが集計には入らない |
 | 書き込みの主体 | その Planner の本人操作。REST は `X-Acting-Activity` (または通常モードの操作主体) を対応 Activity と一致検査 (docs/design/23)。MCP は通常モードで `actingAllows` |
 | 権限 | 読み取り `READ` (Plan の可視範囲)、書き込み `ORDER_MANAGE` (既存の Plan 書き込みと同じ) |
-| 確定への影響 | **無い** (合意形成の方式は未確定)。集計は UI と API に「確定の条件には影響しない記録」と明示して出す |
+| 確定への影響 | Plan の `agreementRule` が `RECORD_ONLY` (既定) なら **無い**。`UNANIMOUS` / `MAJORITY` のときは確定がこの集計を検査する (2027-01-02、`docs/design/29-agreement-rule.md`)。UI と API はルールに応じて「確定の条件にはしない」か「未達 (確定できません)」を出す |
 
 ## 3. 実装
 
@@ -96,7 +96,7 @@ CREATE INDEX ix_plan_judgements_revision ON plan_judgements (plan_id, revision_i
 
 ## 5. 未確定のまま残すこと
 
-- **合意形成の方式** (仕様 §20): 全会一致・多数決・決定者方式のどれで確定に結び付けるか。現状は判断は記録と集計のみ。
+- **合意形成の方式** (仕様 §20): どのルールを標準にするかは未確定 (Plan ごとに選べる仕組みと既定 `RECORD_ONLY` は `docs/design/29-agreement-rule.md`)。
 - Planner ごとの招待・確定の権限 (API 層では未分化、`ORDER_MANAGE`)。
 - 判断の取り下げ (現在は反対 → 賛同のように反対側の判断で上書き。取り下げのみの操作は無い)。
 - 判断の期限・リマインダ (未判断の Planner への通知は未実装)。

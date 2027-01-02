@@ -363,6 +363,7 @@ class PlanManager(
      * Plan の作成 (§5.1)。Plan は親を持たず、Activity / Project に所属しない。
      * REPLAN は対象 Project の現在 Revision を基準として固定する。対象が Revision を持たない
      * (Plan を経ていない既存行) ときは基準を省略でき、適用で Revision 1 を作る (docs/design/28)。
+     * [agreementRule] は確定の条件に判断の集計を使うか (docs/design/29-agreement-rule.md、既定は記録のみ)。
      */
     fun createPlan(
         createdBy: ActivityId,
@@ -371,6 +372,7 @@ class PlanManager(
         description: String,
         targetProjectId: ProjectId? = null,
         baseProjectRevisionId: ProjectRevisionId? = null,
+        agreementRule: PlanAgreementRule = PlanAgreementRule.RECORD_ONLY,
     ): PlanCreationResult {
         if (name.isBlank() || name.length > 256) return PlanCreationResult.Refused(Refusal.INVALID_MODIFICATION)
         when (type) {
@@ -405,6 +407,7 @@ class PlanManager(
             status = PlanStatus.CREATED,
             createdAt = now,
             updatedAt = now,
+            agreementRule = agreementRule,
         )
         plans.put(plan)
         recordAudit(
@@ -600,6 +603,13 @@ class PlanManager(
         }
         if (planners.ofPlan(planId).none { isActivePlanner(it.status) }) {
             return refused(Refusal.NO_ACTIVE_PLANNERS)
+        }
+        // 合意形成ルール (docs/design/29-agreement-rule.md)。RECORD_ONLY は判断の集計を見ない。
+        if (plan.agreementRule != PlanAgreementRule.RECORD_ONLY) {
+            val summary = judgementSummary(planId, revisionId)
+            if (!agreementSatisfied(plan.agreementRule, summary.approved.size, summary.rejected.size, summary.pending.size)) {
+                return refused(Refusal.AGREEMENT_NOT_MET)
+            }
         }
         plans.put(plan.copy(status = PlanStatus.FINALIZED, updatedAt = clock.instant()))
         recordAudit(

@@ -115,6 +115,27 @@ class PlanRulesTest {
     }
 
     @Test
+    fun agreementRuleRulesMatchTheServer() {
+        // 合意形成ルール (docs/design/29)。判定はサーバの agreementSatisfied と同じ。
+        assertEquals("記録のみ", agreementRuleLabel("RECORD_ONLY"))
+        assertEquals("全会一致", agreementRuleLabel("UNANIMOUS"))
+        assertEquals("多数決", agreementRuleLabel("MAJORITY"))
+        assertEquals("OTHER", agreementRuleLabel("OTHER"))
+        assertTrue(agreementRuleNote("UNANIMOUS").isNotEmpty())
+        assertTrue(agreementRuleNote("MAJORITY").isNotEmpty())
+        assertTrue(agreementRuleNote("RECORD_ONLY").isNotEmpty())
+        assertTrue(agreementRuleSatisfied("RECORD_ONLY", 0, 2, 1))
+        assertTrue(agreementRuleSatisfied("UNANIMOUS", 2, 0, 0))
+        assertFalse(agreementRuleSatisfied("UNANIMOUS", 1, 0, 1))
+        assertFalse(agreementRuleSatisfied("UNANIMOUS", 1, 1, 0))
+        assertFalse(agreementRuleSatisfied("UNANIMOUS", 0, 0, 0))
+        assertTrue(agreementRuleSatisfied("MAJORITY", 2, 1, 0))
+        assertTrue(agreementRuleSatisfied("MAJORITY", 1, 0, 1))
+        assertFalse(agreementRuleSatisfied("MAJORITY", 1, 1, 0))
+        assertTrue(agreementRuleSatisfied("OTHER", 0, 3, 0))
+    }
+
+    @Test
     fun judgementRulesMatchTheServer() {
         // 判断は提案と同じ ACTIVE 系の Planner だけ (SUSPENDED / LEFT / REMOVED は不可)。
         for (status in listOf("ACTIVE", "THINKING", "WAITING")) assertTrue(canJudgeAsPlanner(status), status)

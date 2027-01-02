@@ -96,6 +96,24 @@ class PassiveActivityOperation : ActivityOperation {
 }
 
 /**
+ * reactive の標準ハンドラ (2027-01-02 確定。§19 manual/reactive の振る舞い本体)。
+ *
+ * Message の到着 (onMessage) で受領記録 (acknowledge) だけを行う最小の振る舞い。
+ * reactive は Message 駆動と定義されているため、到着した Message は受領済みとして
+ * DELIVERED にする (未受領の pull 運用を不要にする)。受信側の処理 (Order 作成等) は
+ * 配線で [OperationController] の handlers に登録して上書きする拡張点を維持する。
+ * execute 側は何もしない (定期駆動・手動実行の execute は空でも成功する)。
+ */
+class ReactiveAcknowledgeOperation(
+    private val messages: MessageService,
+) : ActivityOperation {
+    override suspend fun execute(context: ActivityContext) = Unit
+    override suspend fun onMessage(context: ActivityContext, message: Message) {
+        messages.acknowledge(message.id)
+    }
+}
+
+/**
  * §9 Operation Controller の最小形。Activity の [OperationDefinition] を
  * ハンドラ表で [ActivityOperation] に解決して実行する。
  * 未知の種類・未配線の種類 (polling は振る舞いの登録が必須)・ハンドラ例外は

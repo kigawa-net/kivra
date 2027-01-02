@@ -105,6 +105,23 @@ class OperationsTest {
     }
 
     @Test
+    fun `reactive acknowledge operation marks receipt delivered`() = runBlocking {
+        val deliveries = InMemoryMessageDeliveryStore()
+        val messages = MessageService(InMemoryMessageStore(), deliveries)
+        assertEquals(allowed(), messages.send(message(), MessageRelation()))
+        assertEquals(DeliveryStatus.QUEUED, deliveries.get(MessageId("m"))?.status)
+        val controller = OperationController(
+            mapOf(OperationKind.Reactive.name to ReactiveAcknowledgeOperation(messages)),
+        )
+        assertEquals(allowed(), controller.onMessage(activity("reactive"), message()))
+        assertEquals(DeliveryStatus.DELIVERED, deliveries.get(MessageId("m"))?.status)
+        // execute 側は空でも成功する (reactive は Message 駆動)
+        assertEquals(allowed(), controller.execute(activity("reactive")))
+        // manual は標準のまま passive
+        assertEquals(allowed(), OperationController().execute(activity("manual")))
+    }
+
+    @Test
     fun `a throwing handler refuses fail-closed`() = runBlocking {
         val failing = object : ActivityOperation {
             override suspend fun execute(context: ActivityContext): Nothing = throw IllegalStateException("boom")

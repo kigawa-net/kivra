@@ -473,9 +473,15 @@ internal fun Application.appModule(env: Map<String, String>) {
         judgements = net.kigawa.kivra.db.DbPlanJudgementStore(database),
     )
     // Activity 駆動の共有ハンドラ表 (実行方式の確定 2026-12-11、§19 の一部):
-    // poller・reactive push・手動実行口・MCP が同じ解決を使う。本番は組込 (noop/manual/reactive-passive)
-    // のみで、polling 等は未配線として fail-closed で拒否する。
-    val hierarchyOperationController = net.kigawa.kivra.core.hierarchy.OperationController()
+    // poller・reactive push・手動実行口・MCP が同じ解決を使う。
+    // reactive の標準配線 (2027-01-02 確定): 到着 Message を受領記録する (ReactiveAcknowledgeOperation)。
+    // manual は passive のまま (人間の駆動、実行口は駆動の成否のみ返す)。polling 等は未配線として fail-closed で拒否する。
+    val hierarchyOperationController = net.kigawa.kivra.core.hierarchy.OperationController(
+        mapOf(
+            net.kigawa.kivra.core.hierarchy.OperationKind.Reactive.name to
+                net.kigawa.kivra.core.hierarchy.ReactiveAcknowledgeOperation(hierarchyMessages),
+        ),
+    )
     // V87: 操作コンテキスト (通常は User Activity として、特権は短期付与で) と監査記録。
     val operationContextService = net.kigawa.kivra.routes.OperationContextService(
         hierarchyActivities,

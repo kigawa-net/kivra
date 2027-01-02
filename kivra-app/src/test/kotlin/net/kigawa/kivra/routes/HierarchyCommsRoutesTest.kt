@@ -32,12 +32,16 @@ import net.kigawa.kivra.core.hierarchy.ActivityManager
 import net.kigawa.kivra.core.hierarchy.ActivityOperation
 import net.kigawa.kivra.core.hierarchy.ActivityStatus
 import net.kigawa.kivra.core.hierarchy.ActivityType
+import net.kigawa.kivra.core.hierarchy.DeliveryStatus
 import net.kigawa.kivra.core.hierarchy.Message
+import net.kigawa.kivra.core.hierarchy.MessageId
 import net.kigawa.kivra.core.hierarchy.MessageService
 import net.kigawa.kivra.core.hierarchy.ModificationApplier
 import net.kigawa.kivra.core.hierarchy.ModificationManager
 import net.kigawa.kivra.core.hierarchy.OperationController
 import net.kigawa.kivra.core.hierarchy.OperationDefinition
+import net.kigawa.kivra.core.hierarchy.OperationKind
+import net.kigawa.kivra.core.hierarchy.ReactiveAcknowledgeOperation
 import net.kigawa.kivra.core.hierarchy.OrderManager
 import net.kigawa.kivra.core.hierarchy.TaskManager
 import net.kigawa.kivra.db.DbActivityStore
@@ -58,11 +62,15 @@ private const val OPERATOR = "operator@example.com"
 class HierarchyCommsRoutesTest {
     private val clock: Clock = Clock.systemUTC()
 
-    private fun ApplicationTestBuilder.setUp(db: TestDb, controller: OperationController = OperationController()) {
+    private fun ApplicationTestBuilder.setUp(db: TestDb, controller: OperationController? = null) {
         val activities = DbActivityStore(db.database, clock)
         val orders = DbOrderStore(db.database, clock)
         val tasks = DbTaskStore(db.database, clock)
         val messages = MessageService(DbMessageStore(db.database, clock), DbMessageDeliveryStore(db.database, clock))
+        // 標準配線 (2027-01-02 確定): reactive は到着 Message を受領記録する。
+        val resolvedController = controller ?: OperationController(
+            mapOf(OperationKind.Reactive.name to ReactiveAcknowledgeOperation(messages)),
+        )
         val modifications = ModificationManager(
             DbModificationStore(db.database, clock),
             DbModificationRevisionStore(db.database, clock),
@@ -88,7 +96,7 @@ class HierarchyCommsRoutesTest {
                         ),
                     ),
                     commsIdentity,
-                    controller = controller,
+                    controller = resolvedController,
                 )
                 configureHierarchyRoutes(
                     ActivityManager(activities),
@@ -800,6 +808,33 @@ class HierarchyCommsRoutesTest {
                 header("X-Auth-Request-Email", OPERATOR)
             }
             assertEquals("v2", got.json().getValue("description").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `reactive standard wiring records receipt delivered`() = TestDb().use { db ->
+        testApplication {
+            setUp(db)
+            val created = client.post("/api/hierarchy/activities") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"reactor","type":"AI","parentId":"root","operationKind":"reactive"}""")
+            }
+            assertEquals(HttpStatusCode.Created, created.status)
+            val reactorId = created.json().getValue("id").jsonPrimitive.content
+
+            val sent = client.post("/api/hierarchy/messages") {
+                header("X-Auth-Request-Email", OPERATOR)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"sender":{"kind":"ACTIVITY","id":"root"},"recipient":{"kind":"ACTIVITY","id":"$reactorId"},"type":"REPORT","content":"go"}""",
+                )
+            }
+            assertEquals(HttpStatusCode.Created, sent.status)
+            val id = sent.json().getValue("id").jsonPrimitive.content
+
+            val delivery = DbMessageDeliveryStore(db.database, clock).get(MessageId(id))
+            assertEquals(DeliveryStatus.DELIVERED, delivery?.status)
         }
     }
 }

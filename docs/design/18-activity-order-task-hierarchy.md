@@ -10,7 +10,7 @@
 | # | 項目 | 判断 |
 |---|---|---|
 | 1 | CREATE_CHILD | JSON形式を採用。`parentId` / `activityId` / `orderId` は改変対象からサーバー側で導出し、要求には含めない。親種別ごとの固定スキーマ。子の生成と検証は通常の作成処理と共通化。子 Task への Exec 付与は Order のみ (親 Task は行わない) |
-| 2 | manual / reactive | 未登録のハンドラは拒否 (fail-closed)。振る舞い本体は後続。ハンドラ登録 (`OperationController` への注入) が唯一の拡張点であり、コアは `PassiveActivityOperation` (何もしない) を標準添付する。振る舞いはコアの種別定義ではなく配線で与える |
+| 2 | manual / reactive | 未登録のハンドラは拒否 (fail-closed)。ハンドラ登録 (`OperationController` への注入) が唯一の拡張点であり、コアは `PassiveActivityOperation` (何もしない) を標準添付する。振る舞いはコアの種別定義ではなく配線で与える。reactive の標準配線は到着時の受領記録 (`ReactiveAcknowledgeOperation`、2027-01-02 確定)。manual は passive のまま (人間の駆動で、明示実行口は駆動の成否のみ返す) |
 | 3 | Domain / Scoped Bind | 独立した権限集合。Scoped ⊆ Domain の制約なし。自身の Domain と Scoped の相互変換も不可。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する |
 | 4 | Task への Bind Perm | 付与しない (Exec のみ) |
 | 5 | 予算上限 | Activity 単位のみ。Order・Task は消費額の集計のみ可、上限は持たない |
@@ -244,7 +244,8 @@
   `reactive` (Message 駆動) / `Custom` (拡張用)。`parse` で `OperationDefinition.kind` と相互変換する。
 - `OperationController` (core): ハンドラ表で解決して `execute` / `onMessage` を実行する。未知の種類・未配線・ハンドラ例外は
   `UNKNOWN_OPERATION` で拒否 (fail-closed)。`noop` には `NoopActivityOperation`、`manual` / `reactive` の execute 側には
-  何もしない `PassiveActivityOperation` を標準添付する (受信 Message の解釈はハンドラ登録側)。
+  何もしない `PassiveActivityOperation` を標準添付する。reactive の標準配線は `ReactiveAcknowledgeOperation`
+  (受信 Message の受領記録。処理本体は配線で上書きする、2027-01-02 確定)。
 - `polling` は内部ポーラ (`HierarchyPoller`) で駆動する。`manual` は明示実行口 (`POST activities/{id}/execute`)、
   `reactive` は Message 到着 push (`HierarchyReactiveTrigger`) で駆動する (下記「polling 駆動」)。
   いずれも振る舞い本体は controller に登録されたハンドラで、未登録は fail-closed で拒否する。
@@ -355,7 +356,7 @@
 - 作成後の変更は `PATCH /api/hierarchy/activities/{id}/operation` (REST) / `kivra_hierarchy_activity_operation_update` (MCP) で受け付ける
   (ORDER_MANAGE)。種別・設定は省略可 (省略側は現状維持、両方省略は 400)。`expectedRevision` の CAS 付きで更新後に revision を +1 する。
   対象の自己改変ではなく Control Plane の運転調整のため親の承認は要さない (RevocationService と同じ整理)。
-- polling の振る舞い本体は controller に登録されたハンドラであり、未登録なら拒否として記録して次に進む (fail-closed)。本番配線は `OperationController()` (noop/manual/reactive のみ) のため、
+- polling の振る舞い本体は controller に登録されたハンドラであり、未登録なら拒否として記録して次に進む (fail-closed)。本番配線は `OperationController` (noop/manual/reactive-passive + reactive 標準配線 `ReactiveAcknowledgeOperation`) のため、
   polling Activity は現状すべて拒否される。振る舞いの実装が揃ってから interval を有効化する。
 - Store への `all()` / `ofActivity()` 追加 (REST 一覧と poller の走査用)。
 - ai-scheduler 連携: `HierarchyScheduleTrigger` (`ScheduleTriggerSink`) が外部 wake-up で同一 poller の `tick()` を回す (tick は冪等)。
@@ -394,7 +395,8 @@
   自身の Domain と Scoped の相互変換も許可しない。Domain は自身の管理領域での割当、Scoped は子の管理主体への引き継ぎを意味する。
   (`checkBindConsistency` は 2026-12-19 に廃止)。
 - Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V73・V74) を実装済み。
-  値域は確定済み (上記)。未確定なのは振る舞い本体のみであり、永続化の仕組み自体は後続ではない。
+  値域は確定済み (上記)。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`、2027-01-02) で確定、
+  manual は passive のまま。未確定なのは polling の振る舞い本体と配線ごとの業務処理 (上書き) のみであり、永続化の仕組み自体は後続ではない。
 - Operation の種類は定義済み (`noop` / `manual` / `polling` / `reactive` / `Custom`)。`polling` は内部ポーラで駆動する。
   `intervalSeconds` は作成・更新時に検証し (5〜3600 の整数。2026-12-09 に確定)、範囲外・非数値は拒否する。
   実行側は従来通り、不正な既存値を既定間隔へ倒して warn する (防御の多層化)。
@@ -591,4 +593,5 @@
   実行方式は確定・実装済み (2026-12-11。定期=poller tick、イベント=到着 push + pending pull、手動=明示実行口、常駐=なし)。
   scheduler callback 配送も確定・実装済み (2026-12-13 に確認。callback 受け口 + `SchedulePollLoop` の二経路、
   `(jobId, scheduledAt)` の永続重複排除、時間窓 (未来 5 分・遅延 24 時間) の外は拒否、シークレット未設定は 503)。
-  `manual` / `reactive` の未登録ハンドラ拒否は 2026-12-19 に確定。残る未確定は振る舞い本体 (登録ハンドラの中身) のみ。
+  `manual` / `reactive` の未登録ハンドラ拒否は 2026-12-19 に確定。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`)
+  で確定 (2027-01-02)。manual は passive のまま (人間の駆動)。残る未確定は polling の振る舞い本体と配線ごとの業務処理 (上書き) のみ。

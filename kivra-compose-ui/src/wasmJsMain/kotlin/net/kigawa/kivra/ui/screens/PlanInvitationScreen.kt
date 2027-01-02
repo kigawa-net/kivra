@@ -33,11 +33,14 @@ import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiException
+import net.kigawa.kivra.ui.api.ApiHierarchyActivity
 import net.kigawa.kivra.ui.api.ApiPlan
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
 import net.kigawa.kivra.ui.api.ApiPlanRevision
+import net.kigawa.kivra.ui.hierarchyEntityKindText
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planTypeLabel
+import net.kigawa.kivra.ui.shortTimestamp
 
 /**
  * Revision 詳細 (`#/plans/<planId>/revisions/<revisionId>`, docs/design/21 §2.5)。
@@ -69,19 +72,22 @@ fun PlanRevisionScreen(planId: String, revisionId: String, onNavigate: (Route) -
                 )
             } else {
                 val isActive = revision.id == plan.value?.activeRevisionId
+                val creator = rememberLoad<ApiHierarchyActivity?>(revision.createdBy) {
+                    ApiClient.getHierarchyActivity(revision.createdBy)
+                }
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     SelectableText(
-                        "Revision ${revision.revision}" + if (isActive) " (Active)" else "",
+                        "Revision ${revision.revision}" + if (isActive) "（評価中）" else "",
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SelectableText(
-                            "提案者 ${revision.createdBy}",
+                            "提案者 ${creator.value?.name ?: "参加者"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         SelectableText(
-                            revision.createdAt,
+                            shortTimestamp(revision.createdAt),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -90,10 +96,6 @@ fun PlanRevisionScreen(planId: String, revisionId: String, onNavigate: (Route) -
                         SelectableText("根拠: ${revision.rationale}", style = MaterialTheme.typography.bodyMedium)
                     }
                     DefinitionView(revision.definition)
-                    Button(
-                        onClick = { onNavigate(Route.PlanDetail(planId)) },
-                        modifier = Modifier.padding(top = 12.dp),
-                    ) { SelectableText("この計画を開く") }
                 }
             }
         }
@@ -111,7 +113,6 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SelectableText("計画への招待", style = MaterialTheme.typography.headlineSmall)
-        TextButton(onClick = { onNavigate(Route.Page(NavDestination.Plans)) }) { SelectableText("計画の一覧へ") }
         error?.let {
             SelectableText(
                 it,
@@ -121,11 +122,14 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
             )
         }
         LoadedView(invitation) { inv ->
+            val activity = rememberLoad<ApiHierarchyActivity?>(inv.activityId) {
+                ApiClient.getHierarchyActivity(inv.activityId)
+            }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    overviewRow("Plan", inv.planName?.takeIf { it.isNotBlank() }?.let { "$it (${inv.planId})" } ?: inv.planId)
-                    overviewRow("招待された Activity", inv.activityId)
-                    overviewRow("招待者", inv.invitedBy?.let { "${it.kind} ${it.id}" } ?: "—")
+                    overviewRow("Plan", inv.planName?.takeIf { it.isNotBlank() } ?: "計画")
+                    overviewRow("招待された Activity", activity.value?.name ?: "Activity")
+                    overviewRow("招待者", inv.invitedBy?.let { hierarchyEntityKindText(it.kind) } ?: "—")
                     overviewRow("状態", invitationStatusLabel(inv.status))
                     when {
                         inv.status != "PENDING" -> SelectableText(
@@ -142,7 +146,7 @@ fun PlanInvitationScreen(invitationId: String, onNavigate: (Route) -> Unit) {
                             val allowed = actingMatches(LocalActingIdentity.current, inv.activityId)
                             if (!allowed) {
                                 SelectableText(
-                                    "応答は ${inv.activityId} として行います (ヘッダの「操作:」で切り替え)。",
+                                    "応答は ${activity.value?.name ?: "招待された Activity"} として行います (ヘッダーの「操作:」で切り替えてください)。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp),

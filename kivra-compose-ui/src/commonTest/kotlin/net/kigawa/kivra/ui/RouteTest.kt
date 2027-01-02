@@ -136,7 +136,11 @@ class RouteTest {
         assertTrue(parseRoute("#/plans/new/extra") is Route.Invalid)
         // パンくずは「計画 > …」。プロジェクトのパンくずは付けない。
         val crumbs = Route.PlanDetail("p1").breadcrumbs()
-        assertEquals(listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("p1", null)), crumbs)
+        assertEquals(listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("計画の詳細", null)), crumbs)
+        assertEquals(
+            listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("刷新計画", null)),
+            Route.PlanDetail("p1").breadcrumbsWithNames(entityName = { "刷新計画" }),
+        )
         assertEquals(
             listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("作成", null)),
             Route.PlanNew.breadcrumbs(),
@@ -148,15 +152,15 @@ class RouteTest {
         assertEquals(
             listOf(
                 Crumb("計画", Route.Page(NavDestination.Plans)),
-                Crumb("p1", Route.PlanDetail("p1")),
-                Crumb("r1", null),
+                Crumb("計画の詳細", Route.PlanDetail("p1")),
+                Crumb("Revision", null),
             ),
             Route.PlanRevision("p1", "r1").breadcrumbs(),
         )
         assertEquals(Route.PlanInvitation("i1"), parseRoute("#/invitations/i1"))
         assertEquals("#/invitations/i%201", Route.PlanInvitation("i 1").toHash())
         assertEquals(
-            listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("i1", null)),
+            listOf(Crumb("計画", Route.Page(NavDestination.Plans)), Crumb("招待", null)),
             Route.PlanInvitation("i1").breadcrumbs(),
         )
         assertTrue(parseRoute("#/plans/p1/revisions") is Route.Invalid)

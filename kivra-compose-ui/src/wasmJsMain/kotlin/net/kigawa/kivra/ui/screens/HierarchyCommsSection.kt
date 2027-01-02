@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import net.kigawa.kivra.ui.operationKindLabel
 import net.kigawa.kivra.ui.ActionNotice
 import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.LocalCallerPermissions
@@ -214,7 +215,7 @@ private fun HierarchyMessageSendForm(
 @Composable
 internal fun HierarchyPermsNote(operationKind: String) {
     SelectableText("Permissions", style = MaterialTheme.typography.titleSmall)
-    DetailRow("operation", operationKind.ifBlank { "未設定" })
+    DetailRow("操作方式", operationKindLabel(operationKind))
     SelectableText(
         "Domain Bind / Scoped Bind の割当は作成時に記録されます。一覧・取得の API には含まれないため、この画面では割当の一覧は出せません。" +
             "失効の影響範囲はサーバーが `revokeDetailed` で計算します。",

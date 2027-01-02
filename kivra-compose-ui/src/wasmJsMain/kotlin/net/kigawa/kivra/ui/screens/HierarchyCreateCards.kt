@@ -53,7 +53,7 @@ internal fun HierarchyActivityCreateCard(parentId: String?, onCreated: (String) 
         SelectableText("Activity を作る", style = MaterialTheme.typography.titleSmall)
         if (parentId != null) {
             SelectableText(
-                "親: Activity $parentId",
+                "選択中の Activity の子として作成します。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

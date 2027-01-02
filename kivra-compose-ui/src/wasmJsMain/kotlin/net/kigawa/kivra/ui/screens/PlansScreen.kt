@@ -27,11 +27,13 @@ import net.kigawa.kivra.ui.ActingKind
 import net.kigawa.kivra.ui.GatedOperation
 import net.kigawa.kivra.ui.LocalActingIdentity
 import net.kigawa.kivra.ui.LocalCallerPermissions
+import net.kigawa.kivra.ui.LocalProjects
 import net.kigawa.kivra.ui.Route
 import net.kigawa.kivra.ui.SelectableText
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiPlan
 import net.kigawa.kivra.ui.api.ApiPlanInvitation
+import net.kigawa.kivra.ui.hierarchyEntityKindText
 import net.kigawa.kivra.ui.invitationStatusLabel
 import net.kigawa.kivra.ui.planStatusLabel
 import net.kigawa.kivra.ui.planTypeLabel
@@ -149,7 +151,7 @@ fun PlansScreen(onNavigate: (Route) -> Unit) {
             else -> emptyList()
         }
         val statuses = remember(scoped) { scoped.map { it.status }.distinct().sorted() }
-        if (scoped.isNotEmpty()) {
+        if (scoped.isNotEmpty() && (statuses.size > 1 || statusFilter != null)) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -221,14 +223,9 @@ private fun PendingInvitationRow(invitation: ApiPlanInvitation, onOpen: () -> Un
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            SelectableText(
-                "PLAN ${invitation.planId.take(12)} · 招待 ${invitation.id.take(8)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             invitation.invitedBy?.let {
                 SelectableText(
-                    "招待者: ${it.kind}/${it.id}",
+                    "招待元: ${hierarchyEntityKindText(it.kind)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -270,7 +267,7 @@ private fun PlanRow(plan: ApiPlan, invitation: ApiPlanInvitation?, onClick: () -
                     )
                 }
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -279,18 +276,24 @@ private fun PlanRow(plan: ApiPlan, invitation: ApiPlanInvitation?, onClick: () -
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val projects = LocalProjects.current
+                plan.targetProjectId?.let { id ->
+                    val name = projects.firstOrNull { it.projectId == id }?.name
+                    if (name != null) {
+                        SelectableText(
+                            "対象: $name",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (plan.description.isNotBlank()) {
                 SelectableText(
-                    "PLAN ${plan.id.take(8)}",
+                    plan.description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                plan.targetProjectId?.let {
-                    SelectableText(
-                        "対象 PRJ ${it.take(8)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
             if (invitation != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {

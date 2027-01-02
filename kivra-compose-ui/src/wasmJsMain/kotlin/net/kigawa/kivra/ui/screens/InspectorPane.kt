@@ -21,7 +21,7 @@ internal fun InspectorPane(content: InspectorContent, onNavigate: (Route) -> Uni
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SelectableText(
-            "Inspector",
+            "詳細情報",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

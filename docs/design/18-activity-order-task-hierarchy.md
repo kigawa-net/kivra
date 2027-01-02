@@ -17,6 +17,7 @@
 | 6 | exkes 強制停止 | 停止要求と停止完了を区別。RUNNING → CANCELLING → (exkes 停止確認) → CANCELLED。停止失敗は再試行と通知。権限失効後は新規の権限利用を拒否。exkes アダプタは実装済み (`KIVRA_EXKES_BASE_URL` 設定時。未設定は未連携) |
 | 7 | Message の gapless seq | 不要。配送確認・再配送・重複排除は必要 (実装済み) |
 | 8 | 値域 | ActivityStatus = ACTIVE / SUSPENDED / ARCHIVED、OrderStatus = OPEN / IN_PROGRESS / COMPLETED / CANCELLED、MessageType = INFO_SHARE / QUESTION / RESPONSE / REQUEST / PROPOSAL / REPORT / NOTIFY (§6.3 の 7 用途)。値の追加は将来の仕様変更として扱う |
+| 9 | polling の振る舞い本体 | 未配線を維持 (fail-closed、2027-01-02 確定)。既定 controller は polling のハンドラを持たず、polling Activity は実行を拒否されスケジュールも進めない。業務振る舞いは配線 (`OperationController` の handlers 登録) で与える |
 
 - `TASK_TO_CHILD_EXEC` (親 Task → 子 Task の Exec 委譲) は #1 に従い完全廃止 (2026-12-19)。通常の `createChild` 経路も含む。
   子 Task の Exec 付与は Order (`ORDER_TO_OWN_TASK_EXEC`) のみが行う。
@@ -396,7 +397,7 @@
   (`checkBindConsistency` は 2026-12-19 に廃止)。
 - Store はテスト用のインメモリ実装に加え、kivra-app 側に Exposed 永続化 (`DbActivityStore` 等 + Flyway V73・V74) を実装済み。
   値域は確定済み (上記)。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`、2027-01-02) で確定、
-  manual は passive のまま。未確定なのは polling の振る舞い本体と配線ごとの業務処理 (上書き) のみであり、永続化の仕組み自体は後続ではない。
+  manual は passive のまま。polling の振る舞い本体は未配線維持で確定 (確定表 #9)。配線ごとの業務処理 (上書き) は配線時の登録で与える。永続化の仕組み自体は後続ではない。
 - Operation の種類は定義済み (`noop` / `manual` / `polling` / `reactive` / `Custom`)。`polling` は内部ポーラで駆動する。
   `intervalSeconds` は作成・更新時に検証し (5〜3600 の整数。2026-12-09 に確定)、範囲外・非数値は拒否する。
   実行側は従来通り、不正な既存値を既定間隔へ倒して warn する (防御の多層化)。
@@ -428,7 +429,7 @@
 | 担当割当 (bind/unbind/assignments) | 割当記録 (grant/bindings 一覧) + 失効 (revoke)。UI の Perms タブに接続済み |
 | 期限延長 | 廃止 (2026-12-10 決定)。期限・上限の語彙は持たない |
 | 承認一覧 (project 別) | 改変一覧 (byTarget) + 承認待ちキュー。project 絞り込みは Activity 鎖で解決 |
-| autopilot 連携 (TaskPoller→サイクル) | polling Operation ハンドラ。振る舞い本体の仕様 (19 §6 項目2) に依存 |
+| autopilot 連携 (TaskPoller→サイクル) | polling Operation ハンドラ (未配線維持、確定表 #9)。P4c で現行の TaskPoller→サイクルは退役済み。階層版の業務振る舞いは配線で与える |
 
 - 対象外: project chat の action 提案・project member の増減は project 領域に残す。autopilot 本体は触らない。
 - 段階:
@@ -594,4 +595,5 @@
   scheduler callback 配送も確定・実装済み (2026-12-13 に確認。callback 受け口 + `SchedulePollLoop` の二経路、
   `(jobId, scheduledAt)` の永続重複排除、時間窓 (未来 5 分・遅延 24 時間) の外は拒否、シークレット未設定は 503)。
   `manual` / `reactive` の未登録ハンドラ拒否は 2026-12-19 に確定。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`)
-  で確定 (2027-01-02)。manual は passive のまま (人間の駆動)。残る未確定は polling の振る舞い本体と配線ごとの業務処理 (上書き) のみ。
+  で確定 (2027-01-02)。manual は passive のまま (人間の駆動)。polling の振る舞い本体は未配線維持で確定 (2027-01-02、確定表 #9)。
+  配線ごとの業務処理 (上書き) は配線時の登録で与える。

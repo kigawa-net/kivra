@@ -49,7 +49,7 @@
 - Activity/Order status は暫定値。Task の revision あり (V79)。
 - `domain_binds` / `scoped_binds` / `exec_perms` は JSON (`resource/actions/constraints`、最大 50件)。Domain/Scoped は独立 (Scoped ⊆ Domain の制約なし)。
 - テキスト (名称・説明・本文) は `KIVRA_MCP_HIERARCHY_TEXT_ENABLED` 時のみ運用者に返却。
-- 駆動方式は 2026-12-11 に確定・実装済み (18 参照): 定期 = `HierarchyPoller` (`KIVRA_HIERARCHY_POLL_ENABLED`)、イベント = 到着 push (`HierarchyReactiveTrigger`) + pending pull、手動 = 明示実行口 (`POST /api/hierarchy/activities/{id}/execute`)。既定 controller は noop / manual / reactive-passive + reactive 標準配線 (`ReactiveAcknowledgeOperation`、2027-01-02 確定: 受信 Message の受領記録) で、未登録の kind (polling 等) は fail-closed で拒否する。残るのは polling の振る舞い本体と配線ごとの業務処理 (上書き)。
+- 駆動方式は 2026-12-11 に確定・実装済み (18 参照): 定期 = `HierarchyPoller` (`KIVRA_HIERARCHY_POLL_ENABLED`)、イベント = 到着 push (`HierarchyReactiveTrigger`) + pending pull、手動 = 明示実行口 (`POST /api/hierarchy/activities/{id}/execute`)。既定 controller は noop / manual / reactive-passive + reactive 標準配線 (`ReactiveAcknowledgeOperation`、2027-01-02 確定: 受信 Message の受領記録) で、未登録の kind (polling 等) は fail-closed で拒否する。polling の振る舞い本体は未配線維持で確定 (18 確定表 #9)。業務処理は配線ごとに与える。
 
 ## 3. ナビゲーション対応付け (提案書 §2 → 現行16 + 本書の追加)
 
@@ -218,7 +218,7 @@ URL 追加案 (hash、16 §3 の流儀):
    P1 (PAUSED・期限延長の語彙確定) は済み。P2 (サイクル→Run) は `CycleTaskRecorder` で記録し、P4c で現行 order ループを退役済み (18 参照。P2 は polling ハンドラ仕様を待たずに別方式で確定した)。
    V70 の `project_id` で `#/projects/<id>/activities` は結線済み。Order/Task は Activity 鎖で project を解決する (自テーブルに列は持たない)。
    一時停止/再開・期限延長は廃止 (P1 決定)。中断は CANCELLED、再開は新規 Order。
-2. Activity Tree の永続 Polling / reactive 駆動: **駆動方式は 2026-12-11 に確定・実装済み** (18 参照: 定期=poller tick、イベント=到着 push + pending pull、手動=明示実行口、常駐=なし)。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`) で確定 (2027-01-02)。残るのは polling の振る舞い本体と配線ごとの業務処理 (上書き)。
+2. Activity Tree の永続 Polling / reactive 駆動: **駆動方式は 2026-12-11 に確定・実装済み** (18 参照: 定期=poller tick、イベント=到着 push + pending pull、手動=明示実行口、常駐=なし)。reactive の標準配線は受領記録 (`ReactiveAcknowledgeOperation`) で確定 (2027-01-02)。polling の振る舞い本体は未配線維持で確定 (18 確定表 #9)。業務処理は配線ごとに与える。
 3. ~~Graph 自動配置の改善 (ELK 相当を自前でやるかは利用状況で判断)~~
    → 深さ×葉順の tidy 配置 (`layoutActivityTree`、純粋関数+単体試験) に置換済み。ラベル描画は一覧に残す。
 4. リアルタイム更新: **Hierarchy 変更通知の SSE を実装済み (2026-12-25)**。

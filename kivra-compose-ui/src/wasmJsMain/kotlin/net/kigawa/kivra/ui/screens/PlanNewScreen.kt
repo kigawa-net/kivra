@@ -143,12 +143,19 @@ fun PlanNewScreen(
                 val options = scopedRows.map { it.id to it.name }
                 val selected = if (subjectLocked) acting.id else effectiveCreator
                 OptionPicker(
-                    label = if (subjectLocked) "作成する Activity (選択中の操作主体)" else "Activity",
+                    label = if (subjectLocked) "操作主体" else "Activity",
                     options = options,
                     selected = selected,
                     onSelect = { createdBy = it ?: selected },
                     enabled = canManage && !submitting && !subjectLocked,
                 )
+                if (subjectLocked) {
+                    SelectableText(
+                        "選択中の操作主体として作成します (切り替えはヘッダーの「操作:」)。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             if (type == "REPLAN") {

@@ -30,6 +30,7 @@ internal fun BottomPanel(
     connection: String,
     lastRefreshText: String,
     realtimeStatus: String,
+    roleText: String? = null,
     tabs: WorkspaceTabs,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -39,18 +40,18 @@ internal fun BottomPanel(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SelectableText("Bottom Panel", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectableText("状態パネル", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = onClose) { SelectableText("閉じる") }
         }
         DetailRow("画面", documentTitleOf(route))
-        DetailRow("ルート", route.toHash())
+        roleText?.let { DetailRow("役割", it) }
         DetailRow("接続", connection)
         DetailRow("リアルタイム", realtimeStatus)
         DetailRow("最終更新", lastRefreshText)
         DetailRow("セッション", if (ApiSession.expired) "期限切れ" else "有効")
         DetailRow("開いているタブ", tabs.open.size.toString())
         SelectableText(
-            "ショートカット: Ctrl/Cmd+P 検索 · Ctrl/Cmd+K コマンドパレット · Ctrl/Cmd+B サイドバー · Ctrl/Cmd+J Bottom Panel",
+            "ショートカット: Ctrl/Cmd+P 検索 · Ctrl/Cmd+K コマンドパレット · Ctrl/Cmd+B サイドバー · Ctrl/Cmd+J 状態パネル",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -361,9 +361,21 @@ fun Route.inProjectContext(projectId: String): Route {
 /**
  * パンくず: 「プロジェクト › プロジェクト名 › ページ › 詳細」。全体の画面は「全体 › 項目」か「プロジェクト」。
  * [projectName] はプロジェクトの id から表示名を引く(読めていないときは null で、id をそのまま出す)。
+ * [entityName] は Activity / Order / Task / Plan の id から表示名を引く。読めていないときは ID ではなく
+ * 種別の名前 (「Activity」「Order」など) を出す (生の UUID をパンくずに出さない)。
  * Home と不正なリンクは空。
  */
-fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> {
+fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> =
+    breadcrumbsWithNames(projectName, { null })
+
+/**
+ * [breadcrumbs] に、Activity / Order / Task / Plan の表示名を引く [entityName] を足した版。
+ * 画面 (App) は実体の名前を読み足してこちらを使う。名前が読めていないときは種別の名前を出す。
+ */
+fun Route.breadcrumbsWithNames(
+    projectName: (String) -> String? = { null },
+    entityName: (String) -> String? = { null },
+): List<Crumb> {
     val projectsCrumb = Crumb("プロジェクト", Route.Page(Projects))
     fun projectHead(projectId: String) = listOf(
         projectsCrumb,
@@ -412,35 +424,30 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
         )
         is Route.ProjectRevision -> detail(projectId, NavDestination.Revisions, listOf(Crumb(revisionId, null)))
         is Route.ActivityDetail -> listOf(
-            Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
-            Crumb(activityId, null),
+            Crumb(entityName(activityId) ?: "Activity の詳細", null),
         )
         is Route.HierarchyOrderDetail -> listOf(
-            Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
-            Crumb(activityId, Route.ActivityDetail(activityId)),
-            Crumb(orderId, null),
+            Crumb(entityName(activityId) ?: "Activity", Route.ActivityDetail(activityId)),
+            Crumb(entityName(orderId) ?: "Order", null),
         )
         is Route.HierarchyTaskDetail -> listOf(
-            Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
-            Crumb(activityId, Route.ActivityDetail(activityId)),
-            Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
-            Crumb(taskId, null),
+            Crumb(entityName(activityId) ?: "Activity", Route.ActivityDetail(activityId)),
+            Crumb(entityName(orderId) ?: "Order", Route.HierarchyOrderDetail(activityId, orderId)),
+            Crumb(entityName(taskId) ?: "Task", null),
         )
         is Route.HierarchyRunDetail -> listOf(
-            Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
-            Crumb(activityId, Route.ActivityDetail(activityId)),
-            Crumb(orderId, Route.HierarchyOrderDetail(activityId, orderId)),
-            Crumb(taskId, Route.HierarchyTaskDetail(activityId, orderId, taskId)),
-            Crumb(runId, null),
+            Crumb(entityName(activityId) ?: "Activity", Route.ActivityDetail(activityId)),
+            Crumb(entityName(orderId) ?: "Order", Route.HierarchyOrderDetail(activityId, orderId)),
+            Crumb(entityName(taskId) ?: "Task", Route.HierarchyTaskDetail(activityId, orderId, taskId)),
+            Crumb("Run", null),
         )
         is Route.HierarchyModificationDetail -> listOf(
-            Crumb("全体", null),
             Crumb(NavDestination.Activities.label, Route.Page(NavDestination.Activities)),
-            Crumb(requestId, null),
+            Crumb("改変要求", null),
         )
         is Route.PlanNew -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
@@ -452,16 +459,16 @@ fun Route.breadcrumbs(projectName: (String) -> String? = { null }): List<Crumb> 
         )
         is Route.PlanDetail -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
-            Crumb(planId, null),
+            Crumb(entityName(planId) ?: "計画の詳細", null),
         )
         is Route.PlanRevision -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
-            Crumb(planId, Route.PlanDetail(planId)),
-            Crumb(revisionId, null),
+            Crumb(entityName(planId) ?: "計画の詳細", Route.PlanDetail(planId)),
+            Crumb("Revision", null),
         )
         is Route.PlanInvitation -> listOf(
             Crumb(NavDestination.Plans.label, Route.Page(NavDestination.Plans)),
-            Crumb(invitationId, null),
+            Crumb("招待", null),
         )
     }
 }

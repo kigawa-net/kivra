@@ -17,10 +17,19 @@ import net.kigawa.kivra.ui.WorkspaceTabs
 import net.kigawa.kivra.ui.parseRoute
 import net.kigawa.kivra.ui.tabLabelOf
 
-/** Workspace のタブ列 (docs/design/19 §7 Phase 7)。開いたルートを最大 8 件まで並べ、選ぶ・閉じる。 */
+/**
+ * PC/タブレットのタブ列。開いているルートを最大 8 件まで並べる。
+ * ラベルは実体の名前を添える ([entityName]) ので、同じ「Activity」というタブが並ばない。
+ * スマホ (1 ペイン) では出さない (1 画面ずつ遷移し、パンくずと「戻る」で移動する)。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WorkspaceTabBar(tabs: WorkspaceTabs, onSelect: (String) -> Unit, onClose: (String) -> Unit) {
+internal fun WorkspaceTabBar(
+    tabs: WorkspaceTabs,
+    entityName: (String) -> String? = { null },
+    onSelect: (String) -> Unit,
+    onClose: (String) -> Unit,
+) {
     if (tabs.open.size <= 1) return
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -28,7 +37,7 @@ internal fun WorkspaceTabBar(tabs: WorkspaceTabs, onSelect: (String) -> Unit, on
         verticalArrangement = Arrangement.Center,
     ) {
         tabs.open.forEach { hash ->
-            val label = tabLabelOf(parseRoute(hash))
+            val label = tabLabelOf(parseRoute(hash), entityName)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
                     selected = hash == tabs.selected,

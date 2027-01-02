@@ -13,6 +13,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,7 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.launch
+import net.kigawa.kivra.ui.operationKindLabel
 import net.kigawa.kivra.ui.SelectableText
+import net.kigawa.kivra.ui.activityTypeDisplayLabel
+import net.kigawa.kivra.ui.hierarchyEntityKindText
+import net.kigawa.kivra.ui.hierarchyMessageTypeText
 import net.kigawa.kivra.ui.parsePermLines
 import net.kigawa.kivra.ui.api.ApiClient
 import net.kigawa.kivra.ui.api.ApiHierarchyDependencyList
@@ -53,15 +58,21 @@ private fun PermsInput(label: String, text: String, onChange: (String) -> Unit) 
 }
 
 @Composable
-internal fun OptionDropdown(label: String, options: List<String>, value: String, onChange: (String) -> Unit) {
+internal fun OptionDropdown(
+    label: String,
+    options: List<String>,
+    value: String,
+    display: (String) -> String = { it },
+    onChange: (String) -> Unit,
+) {
     var expanded by remember(value) { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            SelectableText("$label: $value")
+            SelectableText("$label: ${display(value)}")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
-                DropdownMenuItem(text = { SelectableText(option) }, onClick = {
+                DropdownMenuItem(text = { SelectableText(display(option)) }, onClick = {
                     expanded = false
                     onChange(option)
                 })
@@ -97,9 +108,9 @@ fun ActivityCreateForm(parentId: String?, projectId: String? = null, onCreated: 
             value = description, onValueChange = { description = it; error = null },
             label = { SelectableText("説明") }, modifier = Modifier.fillMaxWidth(),
         )
-        OptionDropdown("種別", listOf("AI", "USER", "SYSTEM"), type) { type = it }
-        PermsInput("Domain Bind (任意)", domainText) { domainText = it; error = null }
-        PermsInput("Scoped Bind (任意)", scopedText) { scopedText = it; error = null }
+        OptionDropdown("種別", listOf("AI", "USER", "SYSTEM"), type, display = ::activityTypeDisplayLabel) { type = it }
+        PermsInput("Domain 権限の割当 (任意)", domainText) { domainText = it; error = null }
+        PermsInput("Scoped 権限の割当 (任意)", scopedText) { scopedText = it; error = null }
         error?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !busy,
@@ -112,12 +123,12 @@ fun ActivityCreateForm(parentId: String?, projectId: String? = null, onCreated: 
                 }
                 val (domainBinds, domainError) = parsePermLines(domainText)
                 if (domainError != null) {
-                    error = "Domain Bind $domainError"
+                    error = "Domain 権限の割当: $domainError"
                     return@Button
                 }
                 val (scopedBinds, scopedError) = parsePermLines(scopedText)
                 if (scopedError != null) {
-                    error = "Scoped Bind $scopedError"
+                    error = "Scoped 権限の割当: $scopedError"
                     return@Button
                 }
                 busy = true
@@ -139,7 +150,7 @@ fun ActivityCreateForm(parentId: String?, projectId: String? = null, onCreated: 
                     }
                 }
             },
-        ) { SelectableText("作成する") }
+        ) { SelectableText(if (busy) "作成中…" else "作成する") }
     }
 }
 
@@ -162,8 +173,8 @@ fun OrderCreateForm(activityId: String, parentOrderId: String?, onCreated: (Stri
             value = description, onValueChange = { description = it; error = null },
             label = { SelectableText("説明") }, modifier = Modifier.fillMaxWidth(),
         )
-        PermsInput("Domain Bind (任意)", domainText) { domainText = it; error = null }
-        PermsInput("Scoped Bind (任意)", scopedText) { scopedText = it; error = null }
+        PermsInput("Domain 権限の割当 (任意)", domainText) { domainText = it; error = null }
+        PermsInput("Scoped 権限の割当 (任意)", scopedText) { scopedText = it; error = null }
         error?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !busy,
@@ -175,12 +186,12 @@ fun OrderCreateForm(activityId: String, parentOrderId: String?, onCreated: (Stri
                 }
                 val (domainBinds, domainError) = parsePermLines(domainText)
                 if (domainError != null) {
-                    error = "Domain Bind $domainError"
+                    error = "Domain 権限の割当: $domainError"
                     return@Button
                 }
                 val (scopedBinds, scopedError) = parsePermLines(scopedText)
                 if (scopedError != null) {
-                    error = "Scoped Bind $scopedError"
+                    error = "Scoped 権限の割当: $scopedError"
                     return@Button
                 }
                 busy = true
@@ -202,7 +213,7 @@ fun OrderCreateForm(activityId: String, parentOrderId: String?, onCreated: (Stri
                     }
                 }
             },
-        ) { SelectableText("作成する") }
+        ) { SelectableText(if (busy) "作成中…" else "作成する") }
     }
 }
 
@@ -224,7 +235,7 @@ fun TaskCreateForm(orderId: String, parentTaskId: String?, onCreated: (String) -
             value = description, onValueChange = { description = it; error = null },
             label = { SelectableText("説明") }, modifier = Modifier.fillMaxWidth(),
         )
-        PermsInput("Exec Perm (任意、Order の Domain 範囲内)", execText) { execText = it; error = null }
+        PermsInput("実行権限の割当 (任意・Order の Domain 範囲内)", execText) { execText = it; error = null }
         error?.let { SelectableText("エラー: $it", color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !busy,
@@ -236,7 +247,7 @@ fun TaskCreateForm(orderId: String, parentTaskId: String?, onCreated: (String) -
                 }
                 val (execPerms, execError) = parsePermLines(execText)
                 if (execError != null) {
-                    error = "Exec Perm $execError"
+                    error = "実行権限の割当: $execError"
                     return@Button
                 }
                 busy = true
@@ -257,7 +268,7 @@ fun TaskCreateForm(orderId: String, parentTaskId: String?, onCreated: (String) -
                     }
                 }
             },
-        ) { SelectableText("作成する") }
+        ) { SelectableText(if (busy) "作成中…" else "作成する") }
     }
 }
 
@@ -278,7 +289,7 @@ fun MessageSendForm(senderKind: String, senderId: String, onSent: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OptionDropdown("宛先の種別", listOf("ACTIVITY", "ORDER", "TASK"), recipientKind) { recipientKind = it }
+        OptionDropdown("宛先の種別", listOf("ACTIVITY", "ORDER", "TASK"), recipientKind, display = ::hierarchyEntityKindText) { recipientKind = it }
         OutlinedTextField(
             value = recipientId, onValueChange = { recipientId = it; error = null },
             label = { SelectableText("宛先の ID") }, modifier = Modifier.fillMaxWidth(),
@@ -287,6 +298,7 @@ fun MessageSendForm(senderKind: String, senderId: String, onSent: () -> Unit) {
             "用途",
             listOf("INFO_SHARE", "QUESTION", "RESPONSE", "REQUEST", "PROPOSAL", "REPORT", "NOTIFY"),
             type,
+            display = ::hierarchyMessageTypeText,
         ) { type = it }
         OutlinedTextField(
             value = content, onValueChange = { content = it; error = null },
@@ -315,7 +327,7 @@ fun MessageSendForm(senderKind: String, senderId: String, onSent: () -> Unit) {
                     }
                 }
             },
-        ) { SelectableText("送信する") }
+        ) { SelectableText(if (busy) "送信中…" else "送信する") }
     }
 }
 
@@ -376,7 +388,7 @@ fun ModificationRequestForm(
                     }
                 }
             },
-        ) { SelectableText("改変を要求する") }
+        ) { SelectableText(if (busy) "要求中…" else "改変を要求する") }
     }
 }
 
@@ -397,11 +409,17 @@ fun OperationUpdateForm(
     HoldAutoRefreshWhileShown()
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectableText(
-            "現在: $currentKind" + currentConfig.entries.joinToString(prefix = " (", postfix = ")", transform = { "${it.key}=${it.value}" }).takeIf { currentConfig.isNotEmpty() }.orEmpty(),
+            "現在: ${operationKindLabel(currentKind)}" + currentConfig.entries.joinToString(prefix = " (", postfix = ")", transform = { "${it.key}=${it.value}" }).takeIf { currentConfig.isNotEmpty() }.orEmpty(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OptionDropdown("種別", listOf("noop", "manual", "polling", "reactive", "custom"), kind) { kind = it }
+        OptionDropdown(
+            label = "種別",
+            options = listOf("noop", "manual", "polling", "reactive", "custom"),
+            value = kind,
+            display = { operationKindLabel(it) },
+            onChange = { kind = it },
+        )
         if (kind == "polling") {
             OutlinedTextField(
                 value = interval, onValueChange = { interval = it; error = null },
@@ -518,9 +536,21 @@ fun DepsSection(
 
 /** 作成フォームの開閉ボタン。権限が無い利用者には出さない。 */
 @Composable
-fun CreateToggle(label: String, canCreate: Boolean, content: @Composable () -> Unit) {
+fun CreateToggle(
+    label: String,
+    canCreate: Boolean,
+    openSignal: Int = 0,
+    onOpened: () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
     if (!canCreate) return
     var open by remember { mutableStateOf(false) }
+    LaunchedEffect(openSignal) {
+        if (openSignal > 0) {
+            open = true
+            onOpened()
+        }
+    }
     Column {
         TextButton(onClick = { open = !open }) { SelectableText(if (open) "閉じる" else label) }
         if (open) content()

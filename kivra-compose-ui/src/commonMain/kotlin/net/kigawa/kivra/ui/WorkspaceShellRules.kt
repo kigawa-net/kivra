@@ -170,9 +170,23 @@ fun WorkspaceTabs.closeTab(hash: String): WorkspaceTabs {
 fun WorkspaceTabs.selectTab(hash: String): WorkspaceTabs =
     if (hash in open) copy(selected = hash) else this
 
-/** タブの表示名。ページタイトルの「Kivra — 」を外し、長い名前は 20 文字で切る。 */
-fun tabLabelOf(route: Route): String {
-    val title = documentTitleOf(route).removePrefix("Kivra — ").ifEmpty { "Kivra" }
+/**
+ * タブの表示名。ページタイトルの「Kivra — 」を外し、長い名前は 20 文字で切る。
+ * [entityName] を渡すと、Activity / Order / Task / Plan / Project の詳細タブにその名前を添える
+ * (同じ「Activity」というタブが並ばないようにする)。読めていないときは種別だけを出す。
+ */
+fun tabLabelOf(route: Route, entityName: (String) -> String? = { null }): String {
+    val title = when (route) {
+        is Route.ActivityDetail -> entityName(route.activityId)?.let { "Activity: $it" } ?: "Activity"
+        is Route.HierarchyOrderDetail -> entityName(route.orderId)?.let { "Order: $it" } ?: "Order"
+        is Route.HierarchyTaskDetail -> entityName(route.taskId)?.let { "Task: $it" } ?: "Task"
+        is Route.HierarchyRunDetail -> "Run"
+        is Route.HierarchyModificationDetail -> "改変要求"
+        is Route.PlanDetail -> entityName(route.planId)?.let { "計画: $it" } ?: "計画"
+        is Route.PlanRevision -> entityName(route.planId)?.let { "計画: $it" } ?: "計画"
+        is Route.ProjectPage -> entityName(route.projectId)?.let { "プロジェクト: $it" } ?: "プロジェクト"
+        else -> documentTitleOf(route).removePrefix("Kivra — ").ifEmpty { "Kivra" }
+    }
     return if (title.length > 20) title.take(19) + "…" else title
 }
 

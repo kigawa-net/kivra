@@ -47,8 +47,19 @@ class HierarchyRouteTest {
         assertEquals(NavDestination.Activities, route.nav)
         assertEquals(null, route.projectIdOrNull)
         assertEquals(
-            listOf("全体", "Activity", "a1", "o1", "t1", "r1"),
+            listOf("Activity", "Activity", "Order", "Task", "Run"),
             route.breadcrumbs().map { it.label },
+        )
+        assertEquals(
+            listOf("Activity", "Kivra 開発", "OIDC 対応", "トークン検証", "Run"),
+            route.breadcrumbsWithNames(entityName = { id ->
+                when (id) {
+                    "a1" -> "Kivra 開発"
+                    "o1" -> "OIDC 対応"
+                    "t1" -> "トークン検証"
+                    else -> null
+                }
+            }).map { it.label },
         )
     }
 

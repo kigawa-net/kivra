@@ -115,6 +115,37 @@ Activity 詳細であること、「全体グラフ」チップで従来の Grap
   (OFF/SHADOW でも `can()` が常に true になる規則を流用しない)。
 - 操作コンテキスト (通常の User Activity / 特権) の切替時は Activity Tree も前の木を残さず読み直す。
 
+実装済み (2027-01-02、操作画面の直感性改善。確定設計・API 認可・ルートは不変):
+- 表示文言は `UiIntuitiveRules.kt` に集約し、生コード (USER/ACTIVE/OPEN/PENDING/RUNNING/SUCCEEDED 等) を
+  Activity 種別・状態・Order/Task/Run 状態・改変種別/パス・Operation 種別で日本語ラベルにする。ID・Revision は
+  主画面から減らし、詳細情報 (Inspector) と各「設定」タブに寄せる。時刻は短い形式 (`shortTimestamp`)。
+- パンくずは実体名を表示する (`breadcrumbsWithNames`。名前が読めないときは種別名)。Activity/Order/Task/Run/Plan/
+  改変要求の UUID はパンくずに出さない。Workspace タブ名にも実体名を添える (`tabLabelOf(route, entityName)`)。
+- ヘッダーは主要操作だけに整理: スマホはメニュー / 戻る / 検索 / 操作主体メニュー / 更新 / 詳細 (コンパクトな
+  ボタン)、PC はプロジェクト切替 / 検索 / 承認待ち / 操作主体メニュー / 更新 / 表示メニュー。役割・接続・最終更新と
+  サイドバー・詳細情報・状態パネルの開閉は PC の「表示」メニューに格納し、特権モード開始は操作主体メニューに統合
+  (特権中は既存の警告バナーで明示)。Inspector は「詳細情報」、Bottom Panel は「状態パネル」と呼ぶ。
+- スマホ/タブレットではタブ列 (`WorkspaceTabBar`) を出さず、パンくず + 「戻る」で 1 画面ずつ遷移する。
+- 左 Activity Tree は選択中の行を背景で強調し、操作主体の行に「操作中」バッジを付ける。サイドバー上部に
+  「操作主体: <名前>」を表示する。
+- Activity 概要は重複フィールドを廃止し、「次の操作」(子 Activity 作成 / Order 作成 / 予算確認 / 改変申請) +
+  子 Activity・Order のプレビュー + 承認待ち + 予算 + 最近のイベント + Project 導線にする。タブは日本語
+  (概要 / 子Activity / Order / メッセージ / 権限 / 予算 / 改変 / 設定)。子 Activity から親へのリンクを出す。
+- Order 詳細は 概要 / 子Order / Task / メッセージ / 権限 / 改変 / 依存 / 費用、Task 詳細は 概要 / 子Task / Run /
+  メッセージ / 権限 / 改変 / 依存 / 費用。概要に「Task を作成」「子 Order を作成」「Run を開始」などの次の操作、
+  Task / Run / 子 Order / 子 Task のプレビュー、親 Order / Activity への名前リンクを置く。Run の停止要求・終了は
+  日本語ボタン + 確認ダイアログ、成果物名の検証を出す。
+- Plan 詳細は 概要 / 参加者 / 招待 / 議論 / 提案 / 決定 / 履歴 / 適用 の日本語タブ。状態ごとの次工程を
+  `planNextStepText` で案内する。確定・適用・取り消し・アーカイブは確認ダイアログを経る。主要な前進操作は塗り
+  ボタン、取り消しは赤枠、その他は枠ボタン。参加者・提案者・発言者・操作主体は Activity 名で表示する。
+  Plans 一覧は状態フィルタが 1 種類だけなら重複表示しない。
+- 権限不足で操作を出せないときは黙って隠さず「表示のみ: 作成・変更には ORDER_MANAGE 権限が必要です。」を添える
+  (`writePermissionHint`)。作成・送信・改変・Run 開始の成功時は画面内に短い通知を出す。空一覧は
+  `emptyListHint` で次の操作を案内する。
+- 回帰確認: `UiIntuitiveRulesTest` / `RouteTest` / `HierarchyRouteTest` / 既存 `jvmTest` 全件、Wasm コンパイル、
+  ローカル実サーバ (oidc-jwt + H2) で PC 1280×900・スマホ 390×844・ダークのスクリーンショットと横溢れ 0・
+  コンソール例外 0 を確認。
+
 ### 3.1 旧トップレベル (2026-12-23 確定、上記に統合)
 
 - **トップレベルは Root Operation (最上位 Activity の Operation とその階層) と独立した Plans のみ**。
@@ -146,9 +177,9 @@ Activity 詳細であること、「全体グラフ」チップで従来の Grap
 URL 追加案 (hash、16 §3 の流儀):
 
 - `#/activities` (全体の Tree)
-- `#/activities/<activityId>` (Activity 詳細: Overview/Activities/Orders/Messages/Permissions/Budget/Modifications/Settings タブ)
-- `#/activities/<aid>/orders/<oid>` (Order 詳細: Overview/Orders/Tasks/Messages/Permissions/Modifications/Deps/Costs)
-- `#/activities/<aid>/orders/<oid>/tasks/<tid>` (Task 詳細: Overview/Tasks/Runs/Messages/Permissions/Deps/Costs)
+- `#/activities/<activityId>` (Activity 詳細: 概要/子Activity/Order/メッセージ/権限/予算/改変/設定 タブ)
+- `#/activities/<aid>/orders/<oid>` (Order 詳細: 概要/子Order/Task/メッセージ/権限/改変/依存/費用)
+- `#/activities/<aid>/orders/<oid>/tasks/<tid>` (Task 詳細: 概要/子Task/Run/メッセージ/権限/改変/依存/費用)
 - `#/activities/<aid>/orders/<oid>/tasks/<tid>/runs/<rid>` (Run 詳細: 状態 (CANCELLING を含む)・成果物・停止/終了)
 
 `Route.kt` / `Navigation.kt` に追加し、`resolveLegacy`・`breadcrumbs`・`sidebarSections` は 16 の規則に従う。

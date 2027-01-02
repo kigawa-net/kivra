@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -453,6 +456,43 @@ private fun KivraAppContent(
     var mobileInspectorOpen by remember { mutableStateOf(false) }
     // 操作コンテキスト (User Activity / 特権) の切替世代。画面のローカル状態を捨てて読み直すために使う。
     var contextEpoch by remember { mutableStateOf(0) }
+    // パンくず・タブに出す Activity / Order / Task / Plan の名前。ID をそのまま画面に出さないため、
+    // 表示中のルートが指す実体の名前だけを読み足す。操作コンテキストが変わったら捨てる。
+    val entityNames = remember(contextEpoch) { mutableStateMapOf<String, String>() }
+    val refreshKey = LocalRefreshCount.current
+    LaunchedEffect(route, contextEpoch, refreshKey, contextLoaded) {
+        if (!contextLoaded) return@LaunchedEffect
+        suspend fun loadName(id: String, block: suspend () -> String) {
+            if (id in entityNames) return
+            try {
+                entityNames[id] = block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 名前が読めなくても画面は種別名で表示を続ける。
+            }
+        }
+        when (val r = route) {
+            is Route.ActivityDetail -> loadName(r.activityId) { ApiClient.getHierarchyActivity(r.activityId).name }
+            is Route.HierarchyOrderDetail -> {
+                loadName(r.activityId) { ApiClient.getHierarchyActivity(r.activityId).name }
+                loadName(r.orderId) { ApiClient.getHierarchyOrder(r.orderId).title }
+            }
+            is Route.HierarchyTaskDetail -> {
+                loadName(r.activityId) { ApiClient.getHierarchyActivity(r.activityId).name }
+                loadName(r.orderId) { ApiClient.getHierarchyOrder(r.orderId).title }
+                loadName(r.taskId) { ApiClient.getHierarchyTask(r.taskId).title }
+            }
+            is Route.HierarchyRunDetail -> {
+                loadName(r.activityId) { ApiClient.getHierarchyActivity(r.activityId).name }
+                loadName(r.orderId) { ApiClient.getHierarchyOrder(r.orderId).title }
+                loadName(r.taskId) { ApiClient.getHierarchyTask(r.taskId).title }
+            }
+            is Route.PlanDetail -> loadName(r.planId) { ApiClient.getPlan(r.planId).name }
+            is Route.PlanRevision -> loadName(r.planId) { ApiClient.getPlan(r.planId).name }
+            else -> Unit
+        }
+    }
     // 特権の開始・終了はコルーチンでサーバーとやり取りする。終了 API がトークンを失効させた後に
     // 旧トークン付きの読み直しが飛ばないよう、モードが実際に切り替わってから画面を作り直す。
     val privilegedNow = ApiOperationContext.isPrivileged
@@ -585,13 +625,13 @@ private fun KivraAppContent(
                                 modifier = Modifier.padding(16.dp)
                             )
                             else -> Breadcrumb(
-                                crumbs = r.breadcrumbs(labelOf),
+                                crumbs = r.breadcrumbsWithNames(labelOf, entityNames::get),
                                 onNavigate = navigate,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        // ヘッダーの 2 段目: 今いるプロジェクトの切替、検索、承認待ち、役割、更新。
-                        // 横に溢れないよう FlowRow で折り返す (PC でも狭い幅では 2 行になるが、操作はすべて残る)。
+                        // ヘッダーの 2 段目: 主要操作だけを並べる。役割・接続・最終更新・ペインの開閉は
+                        // PC は「表示」メニュー、スマホはメニュー/詳細へ寄せ、ヘッダーを短く保つ。
                         FlowRow(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.End,
@@ -601,12 +641,13 @@ private fun KivraAppContent(
                                 OutlinedButton(
                                     onClick = { mobileNavOpen = true },
                                     modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 ) { Text("メニュー") }
                                 parentRouteOf(route)?.let { parent ->
                                     TextButton(
                                         onClick = { navigate(parent) },
                                         modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
-                                    ) { Text("戻る") }
+                                    ) { Text("← 戻る") }
                                 }
                             }
                             // 今いるプロジェクトの切替(絞り込みではない)。全体の画面では「プロジェクトを選ぶ」。
@@ -631,34 +672,17 @@ private fun KivraAppContent(
                                 TextButton(onClick = { projectsReload += 1 }) { Text("再試行") }
                             }
 
-                            TextButton(onClick = { searchOpen = true }) { Text("検索") }
+                            TextButton(
+                                onClick = { searchOpen = true },
+                                modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                            ) { Text("検索") }
 
-                            if (!phone) {
-                                Text(
-                                    text = connection,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                )
-                            }
                             // 改変の承認待ちの件数(1 件以上のとき)。承認キューは Activities 画面にある。
                             headerApprovalsText(pendingApprovals)?.let { text ->
                                 TextButton(onClick = { navigate(Route.Page(NavDestination.Activities)) }) { Text(text) }
                             }
-                            // 役割と、判定の状態の補足(読めた時だけ)。スマートフォンでは省略する。
-                            if (!phone) roleHeader?.let { role ->
-                                Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                                    Text(role.roleText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    role.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                }
-                            }
-                            // 通常/特権の状態と、通常モードの操作主体 (User Activity) 切替 (V87)。
-                            Text(
-                                text = if (ApiOperationContext.isPrivileged) "特権モード" else "通常モード",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (ApiOperationContext.isPrivileged) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            )
+                            // 操作主体 (通常モード) の切替。特権モードの開始もこのメニューにまとめ、
+                            // 通常モードのヘッダーに管理操作のボタンを並べない (特権中は上のバナーで明示する)。
                             if (!ApiOperationContext.isPrivileged) {
                                 var actingMenu by remember { mutableStateOf(false) }
                                 Box {
@@ -666,10 +690,16 @@ private fun KivraAppContent(
                                         onClick = { actingMenu = true },
                                         enabled = actingOptions.isNotEmpty(),
                                         modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                                        contentPadding = if (phone) PaddingValues(horizontal = 12.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
                                     ) {
                                         Text("操作: " + acting.label.take(18))
                                     }
                                     DropdownMenu(expanded = actingMenu, onDismissRequest = { actingMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("通常モードの操作主体") },
+                                            enabled = false,
+                                            onClick = {},
+                                        )
                                         actingOptions.forEach { option ->
                                             DropdownMenuItem(
                                                 text = { Text(option.label) },
@@ -682,13 +712,59 @@ private fun KivraAppContent(
                                                 },
                                             )
                                         }
+                                        if (canStartPrivileged) {
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = { Text("特権モードを開始（全操作）") },
+                                                onClick = {
+                                                    actingMenu = false
+                                                    onStartPrivileged()
+                                                },
+                                            )
+                                        }
                                     }
                                 }
-                                if (canStartPrivileged) {
-                                    OutlinedButton(
-                                        onClick = { onStartPrivileged() },
-                                        modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
-                                    ) { Text("特権モードを開始") }
+                            }
+                            OutlinedButton(
+                                onClick = onRefresh,
+                                modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
+                                contentPadding = if (phone) PaddingValues(horizontal = 12.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
+                            ) { Text("更新") }
+                            if (phone) {
+                                if (inspector != null) {
+                                    TextButton(
+                                        onClick = { mobileInspectorOpen = true },
+                                        modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
+                                    ) { Text("詳細") }
+                                }
+                            } else {
+                                var viewMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    OutlinedButton(onClick = { viewMenu = true }) { Text("表示") }
+                                    DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (shellLayout.explorerVisible) "サイドバーを隠す" else "サイドバーを表示") },
+                                            onClick = { viewMenu = false; toggleExplorer() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (shellLayout.inspectorVisible) "詳細情報を隠す" else "詳細情報を表示") },
+                                            onClick = { viewMenu = false; toggleInspector() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (shellLayout.bottomVisible) "状態パネルを隠す" else "状態パネルを表示") },
+                                            onClick = { viewMenu = false; toggleBottom() },
+                                        )
+                                        HorizontalDivider()
+                                        roleHeader?.let { role ->
+                                            DropdownMenuItem(
+                                                text = { Text(role.roleText + (role.note?.let { " — $it" } ?: "")) },
+                                                enabled = false,
+                                                onClick = {},
+                                            )
+                                        }
+                                        DropdownMenuItem(text = { Text(connection) }, enabled = false, onClick = {})
+                                        DropdownMenuItem(text = { Text(lastRefreshText) }, enabled = false, onClick = {})
+                                    }
                                 }
                             }
                             if (subjectEmpty) {
@@ -715,51 +791,23 @@ private fun KivraAppContent(
                                     modifier = Modifier.padding(horizontal = 8.dp),
                                 )
                             }
-                            if (!phone) {
-                                TextButton(onClick = toggleExplorer) {
-                                    Text(if (shellLayout.explorerVisible) "サイドバーを隠す" else "サイドバーを表示")
-                                }
-                            }
-                            if (phone || pane == PaneLayout.TWO) {
-                                if (inspector != null) {
-                                    TextButton(
-                                        onClick = { mobileInspectorOpen = true },
-                                        modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),
-                                    ) { Text("Inspector") }
-                                }
-                            } else {
-                                TextButton(onClick = toggleInspector) {
-                                    Text(if (shellLayout.inspectorVisible) "Inspector を隠す" else "Inspector を表示")
-                                }
-                            }
-                            TextButton(onClick = toggleBottom) {
-                                Text(if (shellLayout.bottomVisible) "Bottom を隠す" else "Bottom を表示")
-                            }
-                            OutlinedButton(
-                                onClick = onRefresh,
-                                modifier = if (phone) Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp) else Modifier,
-                            ) { Text("更新") }
-                            if (!phone) {
-                                Text(
-                                    text = lastRefreshText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 8.dp, end = 16.dp)
-                                )
-                            }
                         }
-                        WorkspaceTabBar(
-                            tabs = workspaceTabs,
-                            onSelect = { hash -> navigate(parseRoute(hash)) },
-                            onClose = { hash ->
-                                val next = workspaceTabs.closeTab(hash)
-                                workspaceTabs = next
-                                saveWorkspaceTabs(encodeWorkspaceTabs(next))
-                                if (hash == route.toHash()) {
-                                    navigate(next.selected?.let { parseRoute(it) } ?: Route.Page(NavDestination.Home))
-                                }
-                            },
-                        )
+                        // タブ列は PC/タブレットだけ。スマホは 1 画面ずつ遷移し、パンくずと「戻る」で移動する。
+                        if (!phone) {
+                            WorkspaceTabBar(
+                                tabs = workspaceTabs,
+                                entityName = { id -> entityNames[id] },
+                                onSelect = { hash -> navigate(parseRoute(hash)) },
+                                onClose = { hash ->
+                                    val next = workspaceTabs.closeTab(hash)
+                                    workspaceTabs = next
+                                    saveWorkspaceTabs(encodeWorkspaceTabs(next))
+                                    if (hash == route.toHash()) {
+                                        navigate(next.selected?.let { parseRoute(it) } ?: Route.Page(NavDestination.Home))
+                                    }
+                                },
+                            )
+                        }
                         HorizontalDivider()
 
                         // プロジェクト配下の画面へのリンク列。退役した画面 (order / 承認) は出さない。
@@ -878,6 +926,7 @@ private fun KivraAppContent(
                                 connection = connection,
                                 lastRefreshText = lastRefreshText,
                                 realtimeStatus = realtimeStatus,
+                                roleText = roleHeader?.roleText,
                                 tabs = workspaceTabs,
                                 onClose = toggleBottom,
                             )
@@ -1040,8 +1089,18 @@ private fun SidebarNavContent(
     onNavigate: (Route) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val acting = LocalActingIdentity.current
     Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
         Text("Kivra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
+        // 今の操作主体を常に見えるようにする (通常は対応付けられた User Activity、特権中はその旨)。
+        Text(
+            text = if (ApiOperationContext.isPrivileged) "特権モード（全操作）"
+            else "操作主体: ${acting.label}",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (ApiOperationContext.isPrivileged) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
         HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
         navSections.forEach { section ->
             section.title?.let { title ->
@@ -1122,7 +1181,7 @@ private fun MobileInspectorOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SelectableText("Inspector", style = MaterialTheme.typography.titleMedium)
+                SelectableText("詳細情報", style = MaterialTheme.typography.titleMedium)
                 TextButton(
                     onClick = onClose,
                     modifier = Modifier.heightIn(min = TOUCH_TARGET_MIN_DP.dp),

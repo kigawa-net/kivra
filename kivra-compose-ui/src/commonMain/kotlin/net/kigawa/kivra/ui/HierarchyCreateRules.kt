@@ -12,16 +12,16 @@ const val HIERARCHY_TEXT_MAX = 256
 /** Activity の種別。サーバーの `ActivityType` と同じ。 */
 val HIERARCHY_ACTIVITY_TYPES: List<Pair<String, String>> = listOf(
     "AI" to "AI",
-    "USER" to "User (人間)",
-    "SYSTEM" to "System",
+    "USER" to "人",
+    "SYSTEM" to "システム",
 )
 
 /** Activity の実行方式。サーバーの `OperationKind` の名前と一致させる (Custom は UI では扱わない)。 */
 val HIERARCHY_OPERATION_KINDS: List<Pair<String, String>> = listOf(
-    "Manual" to "Manual (人間駆動)",
-    "Noop" to "Noop (なし)",
-    "Polling" to "Polling (定期実行・未配線)",
-    "Reactive" to "Reactive (Message 駆動・未配線)",
+    "Manual" to "手動 (人間が操作)",
+    "Noop" to "なし",
+    "Polling" to "定期実行 (未配線)",
+    "Reactive" to "メッセージ駆動 (未配線)",
 )
 
 const val HIERARCHY_CREATE_BAD_MESSAGE = "題名 (1〜256 文字) を確認してください。制御文字は使えません。"
